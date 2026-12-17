@@ -35,6 +35,7 @@
     <string name="mirroring_title">Notification mirroring</string>
     <string name="mirroring_apps">Select apps</string>
     <string name="mirroring_apps_guidance">Apps you turn off are never mirrored, and their notifications leave your browsers at the next sync. New apps start turned on.</string>
+    <string name="mirroring_apps_first">Every app starts selected. Turn off the ones you don’t want in your browsers, then allow notification access.</string>
     <string name="mirroring_apps_loading">Loading installed apps…</string>
     <string name="mirroring_apps_failed">Couldn’t load your apps. Come back to this screen to try again.</string>
     <string name="mirroring_stopped">Mirroring is off. Your browsers stay paired.</string>
@@ -112,6 +113,7 @@
     <string name="home_mirroring_recipients">Updating browsers…</string>
     <string name="home_mirroring_cleanup">Clearing browsers…</string>
     <string name="home_mirroring_unlock">Waiting for unlock</string>
+    <string name="home_mirroring_apps">Select apps to mirror</string>
     <string name="home_mirroring_access">Allow notification access</string>
     <string name="home_mirroring_pair">Pair a browser</string>
     <string name="home_mirroring_unapproved">Unapproved browser listed</string>

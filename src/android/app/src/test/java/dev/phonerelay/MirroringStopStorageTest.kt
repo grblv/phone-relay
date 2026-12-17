@@ -10,6 +10,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -101,6 +102,15 @@ class MirroringStopStorageTest {
     }
 
     @Test
+    fun reviewingTheAppsIsRememberedAcrossPlatformRecreation() {
+        val context = RuntimeEnvironment.getApplication()
+        val platform = AndroidMirroringPlatform(context)
+        assertFalse(platform.appsReviewed)
+        platform.appsReviewed = true
+        assertTrue(AndroidMirroringPlatform(context).appsReviewed)
+    }
+
+    @Test
     fun recreationFinishesLocalDiscardIfProcessDiedAfterSavingCleanupIntent() {
         val context = RuntimeEnvironment.getApplication()
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
@@ -119,6 +129,7 @@ class MirroringStopStorageTest {
         val context = RuntimeEnvironment.getApplication()
         val platform = AndroidMirroringPlatform(context)
         assertFalse(platform.enabled)
+        assertTrue(platform.undecided)
         assertNull(platform.cleanup)
         platform.enabled = true
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
@@ -128,6 +139,7 @@ class MirroringStopStorageTest {
         assertNull(checkpoint.read())
         val recreated = AndroidMirroringPlatform(context)
         assertFalse(recreated.enabled)
+        assertFalse(recreated.undecided)
         assertEquals(MirroringCleanup(MirroringCleanupState.STOPPED), recreated.cleanup)
         recreated.enabled = true
         assertEquals(MirroringCleanup(MirroringCleanupState.STOPPED), recreated.cleanup)

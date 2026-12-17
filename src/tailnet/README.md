@@ -343,7 +343,7 @@ cannot be enabled or disabled: the `[Install]` section enables startup at each
    **Notification mirroring** settings from the home screen, then **Browser
    pairing**; on a phone that is not set up, **Set up this phone** on the
    **Phone connection** card opens the same screen. There is no sign-in: the
-   phone takes the owner ID from the enrollment code. Mirroring defaults off.
+   phone takes the owner ID from the enrollment code.
    Independently verify and enter the exact `https://host.tailnet.ts.net` origin
    (no slash, port, query or path). Scan the operator PNG, grant camera access,
    check the origin and explicitly approve while unlocked. No image is saved.
@@ -373,9 +373,10 @@ cannot be enabled or disabled: the `[Install]` section enables startup at each
    intent pauses uploads until acknowledged. Refresh/reopen management to retry;
    background recovery also retries saved intent. Final-browser removal clears
    remote content at acknowledgement.
-5. Before turning on capture, review all active personal-profile notifications,
-   then use **Notification mirroring → Notification access** on the phone to
-   grant access manually and turn on **Mirror notifications**. Publication encrypts to every
+5. Pairing the first browser turns mirroring on, and nothing is captured before
+   notification access. Every app starts selected, so first use **Notification mirroring →
+   Select apps** on the phone and review its active notifications, then
+   grant **Notification access** there. Publication encrypts to every
    approved recipient key, including profiles that were only forgotten locally;
    revoke those under **Paired browsers**. Publication continues while the phone is
    locked unless **Sync only while unlocked** is on or the phone was paired before

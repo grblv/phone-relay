@@ -55,8 +55,8 @@ class PhoneConnectionActivity : ComponentActivity() {
                     render()
                 }
             // phoneConnectionStatus never offers these.
-            HomeAction.OPEN_NOTIFICATION_ACCESS, HomeAction.PAIR_BROWSER, HomeAction.REVIEW_BROWSERS, HomeAction.OPEN_MIRRORING,
-            HomeAction.SYNC_NOW, HomeAction.OPEN_PHONE_CONNECTION,
+            HomeAction.OPEN_NOTIFICATION_ACCESS, HomeAction.SELECT_APPS, HomeAction.PAIR_BROWSER, HomeAction.REVIEW_BROWSERS,
+            HomeAction.OPEN_MIRRORING, HomeAction.SYNC_NOW, HomeAction.OPEN_PHONE_CONNECTION,
             -> Unit
         }
     }

@@ -88,6 +88,7 @@ class MirroringAppsActivity : ComponentActivity() {
                     try {
                         apps = withContext(Dispatchers.IO) { runtime.mirror.appSelection() }
                         show()
+                        runtime.mirror.appsReviewed()
                     } catch (exception: Exception) {
                         if (exception is CancellationException) throw exception
                         // Inventory errors must not be mistaken for an empty or launcher-only list.

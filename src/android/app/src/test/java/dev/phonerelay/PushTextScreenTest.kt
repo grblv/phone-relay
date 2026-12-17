@@ -1,5 +1,6 @@
 package dev.phonerelay
 
+import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import android.provider.Settings
@@ -46,6 +47,7 @@ class PushTextScreenTest {
         // The process-wide runtime would keep the previous test's files.
         MirroringRuntime::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
         platform.enabled = true
+        platform.appsReviewed = true
     }
 
     @After
@@ -205,6 +207,17 @@ class PushTextScreenTest {
         // Some apps repeat the title in the text.
         assertEquals("A page https://example.com", share("A page https://example.com", "A page").field.text.toString())
         assertEquals(emptyList<String>(), saved())
+    }
+
+    @Test
+    fun beforeTheFirstBrowserIsPairedPushAsksForOne() {
+        context.getSharedPreferences("notification-mirroring", Context.MODE_PRIVATE).edit().remove("enabled").commit()
+        val screen = share("https://example.com")
+        assertEquals(View.GONE, screen.push.visibility)
+        assertEquals(
+            context.getString(R.string.home_mirroring_pair),
+            screen.card.findViewById<TextView>(R.id.status_headline).text.toString(),
+        )
     }
 
     @Test

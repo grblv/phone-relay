@@ -78,7 +78,7 @@ class PhoneConnectionScreenTest {
             assertNotEquals(PhoneResetStatus.NONE, AndroidPhoneSecurityReset.get(context).status.value)
             // The remote destruction is still to be sent, by the saved authority alone.
             assertTrue(resets.hasAuthority)
-            assertFalse(mirroring.getBoolean("enabled", true))
+            assertFalse(mirroring.contains("enabled"))
             assertNull(RegistrationStateStore(context).read().expectedOwner)
         } finally {
             controller.pause().stop().destroy()

@@ -101,7 +101,7 @@ class HomeScreenTest {
             activity.findViewById<StatusCard>(R.id.home_mirroring_status).performClick()
             shadowOf(Looper.getMainLooper()).idle()
             val sheet = ShadowDialog.getLatestDialog() as BottomSheetDialog
-            val action = sheet.findViewById<Button>(R.id.status_details_action)!!
+            val action = sheet.findViewById<Button>(R.id.status_details_settings)!!
             assertEquals(activity.getString(R.string.home_action_open_mirroring), action.text.toString())
             action.performClick()
             assertEquals(MirroringActivity::class.java.name, shadowOf(activity).nextStartedActivity.component!!.className)

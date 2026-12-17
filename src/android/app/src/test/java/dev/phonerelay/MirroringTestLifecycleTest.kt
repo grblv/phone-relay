@@ -31,6 +31,7 @@ class MirroringTestLifecycleTest {
             WorkManager.initialize(context, Configuration.Builder().build())
         }
         shadowOf(context).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        MirroringRuntime.get(context).setEnabled(false)
         val controller = Robolectric.buildActivity(MirroringActivity::class.java).setup()
         try {
             val activity = controller.get()

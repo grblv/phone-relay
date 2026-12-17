@@ -15,7 +15,7 @@ import {
   type PublicKey,
 } from '../../src/tailnet/contracts.js';
 import { bindingCommitment } from '../../src/web/mirroringPairing.js';
-import { softwarePhone } from './softwarePhone.js';
+import { softwarePhone, type Notification } from './softwarePhone.js';
 
 let browser: Browser | undefined;
 let vite: ViteDevServer | undefined;
@@ -134,12 +134,14 @@ async function createFixture() {
     revision: 0,
     serverNow: Date.now(),
   };
-  let recordJws = '';
+  const recordJws = new Map<string, string>();
   browser = await (process.env.PAIRING_BROWSER === 'firefox'
     ? firefox
     : chromium
   ).launch({ headless: true });
-  const context = await browser.newContext();
+  const context = await browser.newContext({
+    deviceScaleFactor: process.env.DASHBOARD_SCREENSHOTS ? 2 : 1,
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   const errors: string[] = [];
@@ -168,9 +170,11 @@ async function createFixture() {
         },
         recipients,
         captureAvailable: true,
+        texts: [],
       };
     else if (path.endsWith('/snapshots')) response = snapshot;
-    else if (path.includes('/records/')) response = { jws: recordJws };
+    else if (path.includes('/records/'))
+      response = { jws: recordJws.get(path.split('/').at(-1)!) };
     else if (path.endsWith('/pairings')) {
       expect(body.secret).toBeUndefined();
       expect(body.confirmationToken).toBeUndefined();
@@ -238,22 +242,31 @@ async function createFixture() {
       holdConfirmations = false;
     },
     async publish(body: string) {
+      await this.publishAll([
+        {
+          id: 'record',
+          appName: 'Synthetic',
+          title: 'Private fixture',
+          body,
+          notificationTime: 1,
+          truncated: false,
+        },
+      ]);
+    },
+    async publishAll(notifications: Notification[], textKey?: string) {
       if (!result || !active) throw new Error('Pair the fixture first');
       const publication = await phone.publish(
-        [
-          {
-            id: 'record',
-            appName: 'Synthetic',
-            title: 'Private fixture',
-            body,
-            notificationTime: 1,
-            truncated: false,
-          },
-        ],
+        notifications,
         [result],
-        { epoch: 1, revision: ++revision },
+        {
+          epoch: 1,
+          revision: ++revision,
+        },
+        textKey ? { [result.browserId]: textKey } : undefined,
       );
-      recordJws = publication.records[0]!.jws;
+      recordJws.clear();
+      for (const [index, { id }] of notifications.entries())
+        recordJws.set(id, publication.records[index]!.jws);
       const manifest = publication.snapshot.jws;
       const acceptedAt = Date.now();
       snapshot = {
@@ -822,3 +835,96 @@ test('rendered private setup shows real QR, verifies/acknowledges approval, relo
   expect(await image.count()).toBe(0);
   expect(errors).toEqual([]);
 });
+
+// Writes the README's dashboard screenshots to the folder DASHBOARD_SCREENSHOTS names.
+test.runIf(process.env.DASHBOARD_SCREENSHOTS)(
+  'captures the dashboard with made-up notifications',
+  async () => {
+    const fixture = await createFixture();
+    const { page, errors } = fixture;
+    await pairRendered(fixture);
+    const minute = 60_000;
+    const samples = [
+      [
+        'Messages',
+        '#1a73e8',
+        'Sam',
+        'Running ten minutes late, save me a seat.',
+        2,
+      ],
+      [
+        'Mail',
+        '#d93025',
+        'Your order has shipped',
+        'Arriving Thursday between 9:00 and 13:00.',
+        18,
+      ],
+      ['Calendar', '#188038', 'Team standup', 'Starts at 10:00 in Room 2', 41],
+      [
+        'Weather',
+        '#f29900',
+        'Rain this afternoon',
+        'Showers likely after 16:00.',
+        130,
+      ],
+    ] as const;
+    const icons = await page.evaluate(
+      (apps) =>
+        apps.map(([name, colour]) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 48;
+          const draw = canvas.getContext('2d')!;
+          draw.fillStyle = colour;
+          draw.beginPath();
+          draw.roundRect(0, 0, 48, 48, 12);
+          draw.fill();
+          draw.fillStyle = '#fff';
+          draw.font = '600 28px sans-serif';
+          draw.textAlign = 'center';
+          draw.textBaseline = 'middle';
+          draw.fillText(name[0]!, 24, 26);
+          return canvas.toDataURL('image/png').split(',')[1]!;
+        }),
+      samples.map(([name, colour]) => [name, colour] as const),
+    );
+    const now = Date.now();
+    await fixture.publishAll(
+      [
+        ...samples.map(([appName, , title, body, age], index) => ({
+          id: `sample-${index}`,
+          appName,
+          title,
+          body,
+          notificationTime: now - age * minute,
+          truncated: false,
+          appIcon: icons[index]!,
+        })),
+        {
+          id: 'sample-text',
+          appName: '',
+          title: '',
+          body: 'Recipe for tonight: https://example.com/pumpkin-soup',
+          notificationTime: now - 25 * minute,
+          truncated: false,
+          pushedText: true,
+        },
+      ],
+      'A'.repeat(43),
+    );
+    await checkPairing(page);
+    await page.getByText('Rain this afternoon').waitFor();
+    await page.getByRole('button', { name: 'Push text' }).waitFor();
+    await page.setViewportSize({ width: 680, height: 660 });
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.mouse.move(0, 0);
+      await page.screenshot({
+        path: resolve(
+          process.env.DASHBOARD_SCREENSHOTS!,
+          `dashboard-${colorScheme}.png`,
+        ),
+      });
+    }
+    expect(errors).toEqual([]);
+  },
+);

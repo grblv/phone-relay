@@ -14,6 +14,71 @@ import java.net.HttpURLConnection
 
 class NotificationMirroringTest {
     @Test
+    fun mirroringTurnsItselfOnOnceABrowserIsPairedAndSendsOnlyWithNotificationAccess() =
+        runBlocking {
+            val platform = Platform()
+            platform.paired = false
+            platform.access = false
+            platform.sources = listOf(MirroringSource("one", "App", "Title", "Body", 1))
+            val mirror = NotificationMirroring(platform)
+            assertEquals(MirroringReadiness.PAIRING_REQUIRED, mirror.status.value.readiness)
+            mirror.sourceChanged()
+            assertEquals(MirroringReadiness.PAIRING_REQUIRED, mirror.status.value.readiness)
+            assertTrue(platform.undecided)
+
+            platform.paired = true
+            mirror.recipientsChanged()
+            mirror.sourceChanged()
+            assertTrue(platform.enabled)
+            assertEquals(MirroringReadiness.ACCESS_REQUIRED, mirror.status.value.readiness)
+            assertEquals(0, platform.attempts)
+
+            platform.access = true
+            mirror.sourceObserved()
+            mirror.sourceChanged()
+            assertEquals(listOf("one"), platform.published.last().map { it.id })
+            assertEquals(MirroringReadiness.SYNCED, mirror.status.value.readiness)
+        }
+
+    @Test
+    fun theAppsAreOfferedBeforeAccessUntilTheOwnerOpensThemOrAllowsAccess() =
+        runBlocking {
+            for (opened in listOf(true, false)) {
+                val platform = Platform()
+                platform.access = false
+                val mirror = NotificationMirroring(platform)
+                mirror.sourceChanged()
+                assertEquals(MirroringReadiness.ACCESS_REQUIRED, mirror.status.value.readiness)
+                assertEquals(false, mirror.status.value.appsReviewed)
+                if (opened) {
+                    mirror.appsReviewed()
+                } else {
+                    platform.access = true
+                    mirror.sourceChanged()
+                    platform.access = false
+                    mirror.sourceObserved()
+                }
+                assertEquals(MirroringReadiness.ACCESS_REQUIRED, mirror.status.value.readiness)
+                assertEquals(true, mirror.status.value.appsReviewed)
+            }
+        }
+
+    @Test
+    fun aSwitchTheOwnerTurnedOffStaysOffWhenABrowserIsPaired() =
+        runBlocking {
+            val platform = Platform()
+            platform.paired = false
+            val mirror = NotificationMirroring(platform)
+            mirror.settingsChanged(false)
+            platform.paired = true
+            mirror.recipientsChanged()
+            mirror.sourceChanged()
+            assertEquals(false, platform.choice)
+            assertEquals(MirroringReadiness.STOPPED, mirror.status.value.readiness)
+            assertTrue(platform.published.all { it.isEmpty() })
+        }
+
+    @Test
     fun aBoundedOutTestNeverClaimsPendingUploadEvenWhenPublicationFailsOrBacksOff() =
         runBlocking {
             val platform = Platform()
@@ -682,6 +747,7 @@ class NotificationMirroringTest {
     fun fullPersonalInventoryDefaultsToSelectedAndPersistsExclusionsAcrossServiceRecreation() =
         runBlocking {
             val platform = Platform()
+            platform.enabled = false
             platform.apps =
                 listOf(
                     InstalledMirroringApp("dev.synthetic.background", "Background service"),
@@ -705,9 +771,10 @@ class NotificationMirroringTest {
         }
 
     @Test
-    fun installationIsOffAndCaptureRequiresEveryReadinessGate() =
+    fun captureRequiresEveryReadinessGate() =
         runBlocking {
             val platform = Platform()
+            platform.enabled = false
             val mirror = NotificationMirroring(platform)
             mirror.sourceChanged()
             assertEquals(MirroringReadiness.STOPPED, mirror.status.value.readiness)
@@ -846,7 +913,15 @@ class NotificationMirroringTest {
 
         override fun installedApps() = apps
 
-        override var enabled = false
+        /** Null until the owner, or a first pairing, sets the switch. */
+        var choice: Boolean? = null
+        override var enabled: Boolean
+            get() = choice == true
+            set(value) {
+                choice = value
+            }
+        override val undecided get() = choice == null
+        override var appsReviewed = false
         override var cleanup: MirroringCleanup? = null
         var resetFinished = true
         var access = true

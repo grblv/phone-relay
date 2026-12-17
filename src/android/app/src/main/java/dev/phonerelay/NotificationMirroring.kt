@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
@@ -83,6 +84,7 @@ data class MirroringStatus(
     val readiness: MirroringReadiness,
     val acceptedAt: Long? = null,
     val cleanupPending: Boolean = false,
+    val appsReviewed: Boolean = true,
 )
 
 enum class TestNotificationStage {
@@ -122,6 +124,19 @@ enum class MirroringCleanupState(val wireValue: String) {
 /** External inputs only. Implementations must not persist readable source content. */
 interface MirroringPlatform {
     var enabled: Boolean
+
+    /** The switch was never used on this setup, so the first paired browser turns mirroring on. */
+    val undecided: Boolean get() = false
+
+    /** Whether the switch shows on: it is on, or turns on with the first paired browser. */
+    val switchedOn: Boolean get() = enabled || undecided
+
+    /** The owner has opened **Select apps** or allowed notification access before. */
+    var appsReviewed: Boolean
+        get() = true
+        set(
+        @Suppress("UNUSED_PARAMETER") value
+        ) {}
 
     /** Persist control only; a new pending value must fence and discard content checkpoints immediately. */
     var cleanup: MirroringCleanup?
@@ -184,7 +199,9 @@ private val BACKOFF_READINESS =
 
 /** Current-state observation and truthful acknowledgement behind one native seam. */
 class NotificationMirroring(private val platform: MirroringPlatform) {
-    private val mutableStatus = MutableStateFlow(MirroringStatus(MirroringReadiness.STOPPED))
+    /** Why mirroring does not run while the switch is not on. */
+    private val notRunning get() = if (platform.undecided) MirroringReadiness.PAIRING_REQUIRED else MirroringReadiness.STOPPED
+    private val mutableStatus = MutableStateFlow(MirroringStatus(notRunning))
     val status: StateFlow<MirroringStatus> = mutableStatus
     private val mutableTestStatus = MutableStateFlow(TestNotificationStatus(TestNotificationStage.IDLE))
     val testStatus: StateFlow<TestNotificationStatus> = mutableTestStatus
@@ -200,7 +217,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
         readiness: MirroringReadiness,
         acceptedAt: Long? = null,
     ) {
-        mutableStatus.value = MirroringStatus(readiness, acceptedAt, platform.cleanup?.pending == true)
+        mutableStatus.value = MirroringStatus(readiness, acceptedAt, platform.cleanup?.pending == true, platform.appsReviewed)
         refreshTestStatus()
     }
 
@@ -220,7 +237,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
         val blocker =
             when {
                 !platform.resetFinished() -> MirroringReadiness.RESETTING
-                !platform.enabled -> MirroringReadiness.STOPPED
+                !platform.enabled -> notRunning
                 !platform.storageAvailable() -> MirroringReadiness.UNLOCK_REQUIRED
                 !platform.hasAccess() -> MirroringReadiness.ACCESS_REQUIRED
                 !platform.listenerConnected() -> MirroringReadiness.AWAITING_LISTENER
@@ -293,6 +310,11 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
         platform.excludedPackages =
             if (selected) platform.excludedPackages - packageNames.toSet() else platform.excludedPackages + packageNames
         observationChanged()
+    }
+
+    fun appsReviewed() {
+        platform.appsReviewed = true
+        mutableStatus.update { it.copy(appsReviewed = true) }
     }
 
     fun observationChanged() {
@@ -404,14 +426,17 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
                     platform.cleanup = cleanup.copy(pending = false)
                     platform.retryState = MirroringRetryState()
                 }
+                // Asked again after the wait: the owner may have used the switch meanwhile.
+                if (platform.undecided && platform.hasPairing() && platform.undecided) platform.enabled = true
                 if (!platform.enabled) {
-                    show(MirroringReadiness.STOPPED)
+                    show(notRunning)
                     return@withLock
                 }
                 if (!platform.hasAccess()) {
                     show(MirroringReadiness.ACCESS_REQUIRED)
                     return@withLock
                 }
+                platform.appsReviewed = true
                 if (!platform.hasPairing()) {
                     show(MirroringReadiness.PAIRING_REQUIRED)
                     return@withLock

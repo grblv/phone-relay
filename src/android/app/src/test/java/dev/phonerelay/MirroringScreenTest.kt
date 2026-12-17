@@ -77,10 +77,10 @@ class MirroringScreenTest {
         withScreen(MirroringActivity::class.java) { activity ->
             val card = activity.findViewById<StatusCard>(R.id.mirroring_status)
             assertEquals(
-                activity.getString(R.string.home_mirroring_off),
+                activity.getString(R.string.home_mirroring_pair),
                 card.findViewById<TextView>(R.id.status_headline).text.toString(),
             )
-            assertEquals(activity.getString(R.string.status_tone_off), ViewCompat.getStateDescription(card).toString())
+            assertEquals(activity.getString(R.string.status_tone_action), ViewCompat.getStateDescription(card).toString())
             val content = card.parent as android.view.ViewGroup
             // The settings sit on a panel below the card.
             var settings: View = activity.findViewById(R.id.mirroring_master)

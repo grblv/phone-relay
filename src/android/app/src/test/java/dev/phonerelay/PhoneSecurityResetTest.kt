@@ -205,7 +205,8 @@ class PhoneSecurityResetTest {
             context.getSharedPreferences("notification-mirroring", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
             lost = true
             assertNull(store.read())
-            assertFalse(context.getSharedPreferences("notification-mirroring", Context.MODE_PRIVATE).getBoolean("enabled", true))
+            assertFalse(AndroidMirroringPlatform(context).enabled)
+            assertTrue(AndroidMirroringPlatform(context).undecided)
             val recovery =
                 PhoneSecurityReset(resets, { error("No keys") }, { error("Preserve the connection tracking") }) { _, _ ->
                     JSONObject().put("installation", "phone").put("reset", true)
@@ -325,7 +326,8 @@ class PhoneSecurityResetTest {
             assertThrows(IllegalStateException::class.java) { oldStore.save(identity) }
             assertNull(content.read())
             assertNull(cleanup.read())
-            assertFalse(context.getSharedPreferences("notification-mirroring", Context.MODE_PRIVATE).getBoolean("enabled", true))
+            assertFalse(AndroidMirroringPlatform(context).enabled)
+            assertTrue(AndroidMirroringPlatform(context).undecided)
             assertTrue(reset.recover())
             assertEquals(PhoneResetStatus.FAILED, reset.status.value)
             val pending = store().pending()!!

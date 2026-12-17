@@ -31,11 +31,13 @@ import java.util.Date
 
 /** Why a push can't be sent even later without the owner, or null when pushing works. */
 internal fun pushTextBlocker(
+    undecided: Boolean,
     enabled: Boolean,
     access: Boolean,
     readiness: MirroringReadiness,
 ): MirroringReadiness? =
     when {
+        undecided -> MirroringReadiness.PAIRING_REQUIRED
         !enabled -> MirroringReadiness.STOPPED
         !access -> MirroringReadiness.ACCESS_REQUIRED
         readiness == MirroringReadiness.PAIRING_REQUIRED -> readiness
@@ -164,11 +166,12 @@ class PushTextActivity : ComponentActivity() {
         status: MirroringStatus,
         reset: PhoneResetStatus,
     ) {
-        val blocker = pushTextBlocker(runtime.platform.enabled, runtime.platform.hasAccess(), status.readiness)
+        val platform = runtime.platform
+        val blocker = pushTextBlocker(platform.undecided, platform.enabled, platform.hasAccess(), status.readiness)
         push.isVisible = blocker == null
         findViewById<View>(R.id.push_text_blocked).isVisible = blocker == null && ReceivedTextNotifications(this).blocked()
         showPicker()
-        val shown = mirroringHomeStatus(blocker?.let(::MirroringStatus) ?: status, reset)
+        val shown = mirroringHomeStatus(blocker?.let { status.copy(readiness = it) } ?: status, reset)
         val problem = blocker != null || shown.tone == StatusTone.ACTION || shown.tone == StatusTone.FAILED
         findViewById<View>(R.id.push_text_problem).isVisible = problem
         if (problem) findViewById<StatusCard>(R.id.push_text_status).show(shown.content(this, run = ::run))
@@ -281,6 +284,7 @@ class PushTextActivity : ComponentActivity() {
     private fun run(action: HomeAction) {
         when (action) {
             HomeAction.OPEN_NOTIFICATION_ACCESS -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            HomeAction.SELECT_APPS -> startActivity(Intent(this, MirroringAppsActivity::class.java))
             HomeAction.PAIR_BROWSER -> startActivity(Intent(this, PairingActivity::class.java))
             HomeAction.REVIEW_BROWSERS -> startActivity(Intent(this, PairedBrowsersActivity::class.java))
             HomeAction.OPEN_MIRRORING -> startActivity(Intent(this, MirroringActivity::class.java))

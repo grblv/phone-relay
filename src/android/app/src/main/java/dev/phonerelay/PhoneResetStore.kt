@@ -136,7 +136,7 @@ internal class PhoneResetStore(
                     {
                         check(
                             context.getSharedPreferences("notification-mirroring", Context.MODE_PRIVATE).edit()
-                                .putBoolean("enabled", false).remove("cleanup-state").remove("cleanup-pending")
+                                .remove("enabled").remove("cleanup-state").remove("cleanup-pending")
                                 .remove("retry-failures").remove("retry-at").remove("credentials-rejected").remove("retry-reason").commit(),
                         )
                     },

@@ -110,6 +110,17 @@ class HomeStatusTest {
     }
 
     @Test
+    fun beforeNotificationAccessTheCardOffersSelectApps() {
+        val status = mirroringHomeStatus(MirroringStatus(MirroringReadiness.ACCESS_REQUIRED, appsReviewed = false), PhoneResetStatus.NONE)
+        assertEquals("Select apps to mirror", status.headline(context))
+        assertEquals(Pair(StatusTone.ACTION, HomeAction.SELECT_APPS), Pair(status.tone, status.action))
+        assertEquals(
+            "Every app starts selected. Turn off the ones you don’t want in your browsers, then allow notification access.",
+            status.reason(context),
+        )
+    }
+
+    @Test
     fun aPhoneResetInProgressOverridesEveryMirroringState() {
         val tones =
             mapOf(

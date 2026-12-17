@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
+import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -35,12 +36,15 @@ class HomeShowcase {
             val states =
                 mapOf(
                     "synced" to MirroringStatus(MirroringReadiness.SYNCED, acceptedAt = System.currentTimeMillis() - 120_000),
+                    "select-apps" to MirroringStatus(MirroringReadiness.ACCESS_REQUIRED, appsReviewed = false),
+                    "access" to MirroringStatus(MirroringReadiness.ACCESS_REQUIRED),
                     "unlock" to MirroringStatus(MirroringReadiness.UNLOCK_REQUIRED),
                     "failed" to MirroringStatus(MirroringReadiness.FAILED),
                 )
             for ((state, status) in states) {
                 instrumentation.runOnMainSync {
                     (activity as MainActivity).showPhone(connected, PhoneResetStatus.NONE)
+                    activity.findViewById<View>(R.id.home_push_text_panel).visibility = View.VISIBLE
                     activity.findViewById<StatusCard>(R.id.home_mirroring_status)
                         .show(mirroringHomeStatus(status, PhoneResetStatus.NONE).content(activity) {})
                     activity.findViewById<RelayLine>(R.id.home_relay)

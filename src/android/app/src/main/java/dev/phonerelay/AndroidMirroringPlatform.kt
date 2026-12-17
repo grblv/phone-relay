@@ -89,6 +89,14 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
             }
         }
 
+    override val undecided: Boolean get() = !settings.contains("enabled")
+
+    override var appsReviewed: Boolean
+        get() = settings.getBoolean("apps-reviewed", false)
+        set(value) {
+            if (value != appsReviewed) settings.edit().putBoolean("apps-reviewed", value).apply()
+        }
+
     override var cleanup: MirroringCleanup?
         get() =
             settings.getString("cleanup-state", null)?.let { saved ->

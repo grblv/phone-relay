@@ -12,6 +12,7 @@ enum class HomeAction(
     SET_UP(R.string.home_action_set_up),
     RETRY_CONNECTION(R.string.home_action_retry),
     OPEN_NOTIFICATION_ACCESS(R.string.home_action_open_access),
+    SELECT_APPS(R.string.mirroring_apps),
     PAIR_BROWSER(R.string.home_action_pair),
     REVIEW_BROWSERS(R.string.home_action_review_browsers),
     OPEN_MIRRORING(R.string.home_action_open_mirroring),
@@ -122,6 +123,10 @@ internal fun mirroringHomeStatus(
         tone: StatusTone,
         action: HomeAction? = null,
     ) = HomeStatus(headline, tone, action, reason)
+    // Every app starts selected, so the owner sees the list before anything can be sent.
+    if (readiness == MirroringReadiness.ACCESS_REQUIRED && !status.appsReviewed) {
+        return HomeStatus(R.string.home_mirroring_apps, StatusTone.ACTION, HomeAction.SELECT_APPS, R.string.mirroring_apps_first)
+    }
     return when (readiness) {
         MirroringReadiness.SYNCED -> {
             val time = status.acceptedAt?.takeIf { it > 0 }

@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity() {
                 checkConnection()
             }
             HomeAction.OPEN_NOTIFICATION_ACCESS -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            HomeAction.SELECT_APPS -> startActivity(Intent(this, MirroringAppsActivity::class.java))
             HomeAction.REVIEW_BROWSERS -> startActivity(Intent(this, PairedBrowsersActivity::class.java))
             HomeAction.OPEN_MIRRORING -> startActivity(Intent(this, MirroringActivity::class.java))
             HomeAction.OPEN_PHONE_CONNECTION -> startActivity(Intent(this, PhoneConnectionActivity::class.java))

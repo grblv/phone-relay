@@ -33,9 +33,9 @@ class MirroringActivity : ComponentActivity() {
         runtime = MirroringRuntime.get(applicationContext)
         master =
             findViewById<SettingItem>(R.id.mirroring_master).apply {
-                setChecked(runtime.platform.enabled)
+                setChecked(runtime.platform.switchedOn)
                 setDetails(StatusDetails(getString(R.string.mirroring_guidance)))
-                setOnToggle { checked -> if (checked != runtime.platform.enabled) runtime.setEnabled(checked) }
+                setOnToggle { checked -> if (checked != runtime.platform.switchedOn) runtime.setEnabled(checked) }
             }
         findViewById<SettingItem>(R.id.mirroring_skip_silent).apply {
             setChecked(runtime.mirror.skipSilentNotifications)
@@ -50,7 +50,7 @@ class MirroringActivity : ComponentActivity() {
         findViewById<SettingItem>(R.id.mirroring_access).setOnClickListener { run(HomeAction.OPEN_NOTIFICATION_ACCESS) }
         findViewById<SettingItem>(R.id.mirroring_pair).setOnClickListener { run(HomeAction.PAIR_BROWSER) }
         findViewById<SettingItem>(R.id.mirroring_browsers).setOnClickListener { run(HomeAction.REVIEW_BROWSERS) }
-        findViewById<SettingItem>(R.id.mirroring_apps).setOnClickListener { startActivity(Intent(this, MirroringAppsActivity::class.java)) }
+        findViewById<SettingItem>(R.id.mirroring_apps).setOnClickListener { run(HomeAction.SELECT_APPS) }
         findViewById<SettingItem>(R.id.mirroring_sync).setOnClickListener { run(HomeAction.SYNC_NOW) }
         findViewById<SettingItem>(R.id.mirroring_test).apply {
             setDetails(StatusDetails(getString(R.string.mirroring_test_guidance)))
@@ -66,7 +66,7 @@ class MirroringActivity : ComponentActivity() {
                     runtime.mirror.testStatus,
                 ) { state, reset, test -> Triple(state, reset, test) }.collect { (state, reset, test) ->
                     master.isEnabled = reset in setOf(PhoneResetStatus.NONE, PhoneResetStatus.UNAVAILABLE)
-                    master.setChecked(runtime.platform.enabled)
+                    master.setChecked(runtime.platform.switchedOn)
                     status.show(mirroringSettingsStatus(state, reset).content(this@MirroringActivity, run = ::run))
                     progress.show(testNotificationProgress(test))
                 }
@@ -96,6 +96,7 @@ class MirroringActivity : ComponentActivity() {
     private fun run(action: HomeAction) {
         when (action) {
             HomeAction.OPEN_NOTIFICATION_ACCESS -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            HomeAction.SELECT_APPS -> startActivity(Intent(this, MirroringAppsActivity::class.java))
             HomeAction.PAIR_BROWSER -> startActivity(Intent(this, PairingActivity::class.java))
             HomeAction.REVIEW_BROWSERS -> startActivity(Intent(this, PairedBrowsersActivity::class.java))
             HomeAction.SYNC_NOW -> runtime.syncNow()
