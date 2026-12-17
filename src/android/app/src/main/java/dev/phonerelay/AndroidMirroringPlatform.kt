@@ -242,7 +242,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
     suspend fun collectTexts(
         after: String?,
         received: () -> Unit,
-    ): String =
+    ): String? =
         withContext(Dispatchers.IO) {
             check(collectsTexts())
             val identities = PairingIdentityStore(context)
@@ -262,8 +262,11 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                     override fun knows(id: String) = ReceivedTexts(receivedTextStore).knows(id)
 
                     override fun receive(text: ReceivedText) {
-                        changeReceivedTexts { it.add(text) }
-                        receivedTextNotifications.show(text, browsers[text.browserId])
+                        // One lock with the save, so turning mirroring off can't erase the text before it shows.
+                        synchronized(publicationLock) {
+                            changeReceivedTexts { it.add(text) }
+                            receivedTextNotifications.show(text, browsers[text.browserId])
+                        }
                         received()
                     }
 

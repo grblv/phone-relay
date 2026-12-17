@@ -100,9 +100,15 @@ class PushTextActivity : ComponentActivity() {
             val text = field.text.toString()
             val browserId = target
             push.isEnabled = false
+            // Text typed meanwhile would be cleared with the pushed text.
+            field.isEnabled = false
             change(R.string.push_text_failed) {
-                runtime.pushText(text, browserId)
-                field.text.clear()
+                try {
+                    runtime.pushText(text, browserId)
+                    field.text.clear()
+                } finally {
+                    field.isEnabled = true
+                }
             }
         }
         val reset = AndroidPhoneSecurityReset.get(applicationContext)

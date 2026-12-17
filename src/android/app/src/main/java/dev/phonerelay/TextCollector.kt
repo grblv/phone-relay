@@ -36,8 +36,11 @@ class TextCollector(
     private val ports: TextCollectionPorts,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    /** Returns the version to pass as [after] next time, which makes the receiver answer only once something changed. */
-    suspend fun collect(after: String? = null): String {
+    /**
+     * Returns the version to pass as [after] next time, which makes the receiver answer only once something changed;
+     * null when a text waits for a browser this phone has not listed yet, so the next call reads the list again.
+     */
+    suspend fun collect(after: String? = null): String? {
         val waiting = ports.call("/api/mirroring/texts" + after?.let { "?after=$it" }.orEmpty())
         val version = waiting.getString("version")
         // Held as long as the receiver allows: what is still there, this phone refused before.
@@ -46,10 +49,16 @@ class TextCollector(
         val identity = ports.identity()
         val browsers = ports.pairedBrowsers()
         val saved = JSONArray()
+        var unlisted = false
         for (entry in (0 until texts.length()).map(texts::getJSONObject)) {
             val id = entry.getString("id")
             val browserId = entry.getString("browserId")
-            if (!Regex("[\\w-]{1,100}").matches(id) || browserId !in browsers) continue
+            if (!Regex("[\\w-]{1,100}").matches(id)) continue
+            // The receiver only takes texts from browsers it lists, so the phone's next sync lists this one too.
+            if (browserId !in browsers) {
+                unlisted = true
+                continue
+            }
             // A known text only lost its acknowledgement.
             if (!ports.knows(id)) ports.receive(read(id, browserId, identity) ?: continue)
             saved.put(id)
@@ -61,7 +70,7 @@ class TextCollector(
                     .put("installation", identity.getString("installation"))
             ports.call("/api/mirroring/texts/collected", JSONObject().put("jws", ports.sign(command)))
         }
-        return version
+        return version.takeUnless { unlisted }
     }
 
     /** The text, or null when it is gone, too old or not written by that browser for this phone. */
@@ -114,7 +123,7 @@ internal suspend fun watchTexts(
     inUse: () -> Boolean,
     pause: suspend (Long) -> Unit,
     elapsed: () -> Long,
-    collect: suspend (after: String?) -> String,
+    collect: suspend (after: String?) -> String?,
 ) {
     var version: String? = null
     do {

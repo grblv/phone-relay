@@ -110,6 +110,17 @@ class PushTextScreenTest {
         assertEquals(listOf("Waiting to sync · All browsers"), screen.subtitles())
     }
 
+    @Test
+    fun theFieldTakesNoTypingWhileItsTextIsPushed() {
+        val screen = open()
+        screen.field.setText("hello")
+        screen.push.performClick()
+        // Typing now would be cleared with the pushed text.
+        assertFalse(screen.field.isEnabled)
+        settle()
+        assertTrue(screen.field.isEnabled)
+    }
+
     private val PushTextActivity.picker get() = findViewById<TextInputLayout>(R.id.push_text_target_input)
     private val PushTextActivity.target get() = findViewById<AutoCompleteTextView>(R.id.push_text_target)
 

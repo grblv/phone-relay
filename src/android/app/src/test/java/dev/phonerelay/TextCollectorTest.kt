@@ -165,6 +165,22 @@ class TextCollectorTest {
     }
 
     @Test
+    fun aTextFromABrowserThisPhoneHasNotListedYetIsReadAgainOnceItIs() {
+        send("a", browserId = "desktop", key = keys.getValue("desktop"))
+        var paired = setOf("laptop")
+        val listing =
+            object : TextCollectionPorts by ports {
+                override fun pairedBrowsers() = paired
+            }
+        val next = runBlocking { TextCollector(listing) { now }.collect("v0") }
+        assertEquals(emptyList<ReceivedText>(), received)
+        paired = keys.keys
+        // The receiver's list is unchanged, so waiting on its version would hold until the next text.
+        runBlocking { TextCollector(listing) { now }.collect(next) }
+        assertEquals(listOf("a"), received.map { it.id })
+    }
+
+    @Test
     fun aTextRemovedInTheBrowserMeanwhileIsSkipped() {
         send("a")
         send("b")

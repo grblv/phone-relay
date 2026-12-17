@@ -14,12 +14,16 @@ export type TextsView = Readonly<{
   items: readonly TextItem[];
 }>;
 
-/** Only the phone and this browser know `key`, so it both hides the text and proves who wrote it. */
+/**
+ * Only the phone and this browser know `key`, so it both hides the text and proves who wrote it. `sentAt` is the
+ * receiver's time, as the phone judges a text's age by it and a browser's clock may be wrong.
+ */
 export function sealText(
   profile: PairedBrowser,
   key: string,
   id: string,
   text: string,
+  sentAt: number,
 ) {
   const content: TextToPhoneContent = {
     protocol,
@@ -30,7 +34,7 @@ export function sealText(
     browserId: profile.browserId,
     id,
     text,
-    sentAt: Date.now(),
+    sentAt,
   };
   return new CompactEncrypt(new TextEncoder().encode(JSON.stringify(content)))
     .setProtectedHeader({ alg: 'dir', enc: 'A256GCM', kid: profile.browserId })

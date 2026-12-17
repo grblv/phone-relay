@@ -6,7 +6,7 @@ export class MirroringAuthorizationError extends Error {}
 export type RequestOptions = { timeoutMs?: number; signal?: AbortSignal };
 
 // Shared transport adapter. Tailscale Serve attaches the owner's login, so requests
-// carry no credentials of their own. No server/library error text reaches the UI.
+// carry no credentials of their own. Only the receiver's own refusal reason reaches the UI.
 export function mirroringRequest(authorized: () => boolean) {
   return async <T>(
     path: string,
@@ -29,14 +29,23 @@ export function mirroringRequest(authorized: () => boolean) {
           ])
         : AbortSignal.timeout(options.timeoutMs ?? 15_000),
     });
-    // An unknown phone or a revoked browser also gets 401 or 403; only the receiver's code marks a refused login.
-    if (
-      (response.status === 401 || response.status === 403) &&
-      (await response.json().catch(() => undefined))?.code === loginRefusedCode
-    )
-      throw new MirroringAuthorizationError();
-    if (!response.ok || !(await live()))
-      throw new Error('Receiver unavailable.');
+    if (!response.ok) {
+      const refusal = (await response.json().catch(() => undefined)) as
+        | { error?: unknown; code?: unknown }
+        | undefined;
+      // An unknown phone or a revoked browser also gets 401 or 403; only the receiver's code marks a refused login.
+      if (
+        (response.status === 401 || response.status === 403) &&
+        refusal?.code === loginRefusedCode
+      )
+        throw new MirroringAuthorizationError();
+      throw new Error(
+        typeof refusal?.error === 'string'
+          ? refusal.error
+          : 'Receiver unavailable.',
+      );
+    }
+    if (!(await live())) throw new Error('Receiver unavailable.');
     const reader = response.body?.getReader();
     if (!reader) throw new Error('Receiver response unavailable.');
     const chunks: Uint8Array[] = [];

@@ -830,7 +830,13 @@ export class MirroringLifetime {
     const { profile } = await this.load(epoch);
     if (!profile || !('phoneKey' in profile) || !this.textKey)
       throw new Error('This browser isn’t synced with the phone.');
-    const jwe = await sealText(profile, this.textKey, id, text);
+    const jwe = await sealText(
+      profile,
+      this.textKey,
+      id,
+      text,
+      this.estimatedServerNow(),
+    );
     this.knownTexts.set(id, text);
     await this.send(epoch, '/texts', { browserId: profile.browserId, id, jwe });
   };

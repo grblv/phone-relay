@@ -419,6 +419,23 @@ test('a pushed text reaches the phone readable and bound to its browser, and lea
   reloaded.close();
 });
 
+test('a pushed text carries the receiver’s time, not a wrong browser clock', async () => {
+  // The browser's clock is two days behind the receiver's, which the phone shares.
+  ahead = 48 * hour;
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await sync(phone, browser);
+  const tab = dashboard(browser);
+  await tab.check();
+  const id = randomUUID();
+  await tab.pushText(id, 'synthetic');
+  const { jwe } = (await call(`/texts/${id}`)).body;
+  const opened = await compactDecrypt(jwe, Buffer.from(textKey, 'base64url'));
+  const { sentAt } = JSON.parse(new TextDecoder().decode(opened.plaintext));
+  expect(Math.abs(sentAt - (Date.now() + ahead))).toBeLessThan(60_000);
+  tab.close();
+});
+
 test('a waiting text can be removed, also while mirroring is off', async () => {
   const phone = await enrolledPhone();
   const browser = await pairBrowser(phone);
@@ -475,6 +492,7 @@ test.runIf(process.env.TEXT_INTEROP_FILE)(
       textKey,
       'sealed',
       ' Zażółć 😀\n"https://example.com"\u0001 ',
+      Date.now(),
     );
     await writeFile(
       process.env.TEXT_INTEROP_FILE!,

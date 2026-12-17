@@ -99,3 +99,25 @@ test('only a refused Tailscale login reads as one, not a revoked browser or an u
   expect(revoked).toBeInstanceOf(Error);
   expect(revoked).not.toBeInstanceOf(MirroringAuthorizationError);
 });
+
+test('a refused request carries the receiver’s reason', async () => {
+  const request = mirroringRequest(() => true);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ error: 'Too many texts wait for the phone' }),
+          { status: 409 },
+        ),
+    ),
+  );
+  await expect(request('/texts', {})).rejects.toThrow(
+    'Too many texts wait for the phone',
+  );
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response('Bad gateway', { status: 502 })),
+  );
+  await expect(request('/texts', {})).rejects.toThrow('Receiver unavailable.');
+});
