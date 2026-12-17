@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Builds the Android app from GitHub's master, signs it and drafts a GitHub release.
+# Needs the Android tools, the release key and a signed-in `gh`. The release stays
+# private until it is published on GitHub.
+set -euo pipefail
+
+repository=grblv/phone-relay
+key=${XDG_DATA_HOME:-$HOME/.local/share}/phone-relay/release.jks
+
+refuse() {
+  echo "Not released: $*" >&2
+  exit 1
+}
+
+[[ -f $key ]] || refuse "$key is missing"
+work=$(mktemp -d "${TMPDIR:-/var/tmp}/phone-relay-release.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+git clone --quiet "https://github.com/$repository.git" "$work/source"
+cd "$work/source"
+gradle_file=src/android/app/build.gradle.kts
+version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' "$gradle_file")
+[[ $version ]] || refuse "no versionName in $gradle_file"
+tag=v$version
+version_code() { sed -n 's/^ *versionCode = \([0-9]*\)$/\1/p'; }
+code=$(version_code <"$gradle_file")
+
+# Lists drafts too, which have no tag yet.
+releases=$(gh release list --repo "$repository" --limit 1000 --json tagName --jq '.[].tagName')
+if grep -qxF -e "$tag" <<<"$releases"; then refuse "$tag already exists on GitHub"; fi
+last=$(git describe --tags --abbrev=0 2>/dev/null || true)
+if [[ $last ]]; then
+  last_code=$(git show "$last:$gradle_file" | version_code)
+  ((code > last_code)) || refuse "versionCode $code is not higher than in $last"
+fi
+
+# shellcheck source=src/android/env.sh
+source src/android/env.sh
+(cd src/android && nice -n 15 ionice -c 3 ./gradlew :app:assembleRelease)
+
+apk=$work/phone-relay-$version.apk
+apksigner=$ANDROID_HOME/build-tools/35.0.0/apksigner
+"$apksigner" sign --ks "$key" --out "$apk" \
+  src/android/app/build/outputs/apk/release/app-release-unsigned.apk
+"$apksigner" verify "$apk"
+
+{
+  git log --format='- %s%n%b' "${last:+$last..}HEAD" | sed '/^$/d'
+  printf '\nSHA-256: %s\n' "$(sha256sum <"$apk" | cut -d' ' -f1)"
+} |
+  gh release create "$tag" "$apk" --repo "$repository" --draft \
+    --target "$(git rev-parse HEAD)" --title "Phone Relay $version" --notes-file -

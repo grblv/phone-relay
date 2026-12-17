@@ -34,6 +34,12 @@ A mirrored notification or pushed text from the phone that the dashboard shows t
 A listed item the owner has hidden in one paired browser. Dismissal never changes the phone or another browser, and an item the phone publishes anew, as it does when the content changes, is no longer dismissed.
 _Avoid_: Cleared, deleted, seen
 
+### Distribution
+
+**App release**:
+A numbered version of the Android app the owner has published for others to install. A version of the receiver deployed on its host is not an app release.
+_Avoid_: Build, release (on its own)
+
 ### Pairing and authority
 
 **Owner**:
