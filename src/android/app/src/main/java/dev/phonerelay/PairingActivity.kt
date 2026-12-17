@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
@@ -86,6 +87,9 @@ class PairingActivity : ComponentActivity() {
                 if (runCatching { PairingProtocol.origin(origin.text.toString()) }.isFailure) {
                     return@runIfIdle show(current.with(PairingProblem.ADDRESS))
                 }
+                // The keyboard would cover the camera preview below the address.
+                getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(origin.windowToken, 0)
+                origin.clearFocus()
                 val granted = ContextCompat.checkSelfPermission(this@PairingActivity, Manifest.permission.CAMERA)
                 if (granted == PackageManager.PERMISSION_GRANTED) {
                     startCamera()

@@ -4,10 +4,12 @@ import android.Manifest
 import android.os.Looper
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -68,6 +70,21 @@ class PairingLifecycleTest {
                 assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.pairing_camera).visibility)
                 assertEquals(headline, activity.headline())
             }
+        }
+
+    @Test
+    fun scanningClosesTheKeyboardThatWouldCoverTheCamera() =
+        withScreen { activity, _ ->
+            shadowOf(activity.application).grantPermissions(Manifest.permission.CAMERA)
+            val address = activity.findViewById<EditText>(R.id.pairing_origin)
+            val keyboard = activity.getSystemService(InputMethodManager::class.java)
+            address.setText("https://relay.example.ts.net")
+            address.requestFocus()
+            keyboard.showSoftInput(address, 0)
+            assertTrue(shadowOf(keyboard).isSoftInputVisible)
+            activity.scan()
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.pairing_camera).visibility)
+            assertFalse(shadowOf(keyboard).isSoftInputVisible)
         }
 
     @Test
