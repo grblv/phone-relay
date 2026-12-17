@@ -126,6 +126,20 @@ Relay again, set the phone up again.
 
 Reinstalling the app or clearing its data means setting the phone up again.
 
+### Show sensitive notifications
+
+Android 15 and later hide one-time codes and other sensitive content from apps like this
+one. The dashboard marks those notifications **Hidden by Android**. To show their content
+too, connect the phone to your computer with USB debugging on and run:
+
+```bash
+adb shell appops set io.github.grblv.phonerelay RECEIVE_SENSITIVE_NOTIFICATIONS allow
+```
+
+Every paired browser can then read your one-time codes. To hide them again, run the command
+with `default` instead of `allow`. Updates keep the setting, but reinstalling the app clears
+it.
+
 ## More
 
 - [Development](DEVELOPMENT.md): build, run and test it
