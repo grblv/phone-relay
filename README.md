@@ -67,17 +67,13 @@ Sign the phone, the Linux machine and your computers in to the same Tailscale ac
    adb install -r app/build/outputs/apk/debug/app-debug.apk
    ```
 
-4. **Connect the phone.** Open Phone Relay, tap **Set up this phone** and scan the
-   enrollment code from your receiver.
-5. **Pair a browser.** Open the dashboard, choose **Pair this browser** and scan its code
-   with the phone.
-6. **Choose your apps.** Back in Phone Relay, the **Notification mirroring** card opens
-   **Select apps**. Every app starts selected, so turn off any you want to leave out.
-7. **Allow notification access** from the same card. Your notifications now appear in the
-   dashboard.
+4. **Open Phone Relay** and follow its five steps: scan the enrollment code from your
+   receiver, pair a browser, choose your apps, allow notification access and wait for the
+   first sync. Your notifications then appear in the dashboard.
 
+If you leave partway, the app continues where you stopped.
 [Android and dashboard setup](src/tailnet/README.md#android-and-dashboard-setup) covers
-each of the last four steps in more detail.
+each step in more detail.
 
 ## Using it
 

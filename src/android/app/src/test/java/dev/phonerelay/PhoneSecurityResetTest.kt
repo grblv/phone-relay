@@ -284,8 +284,8 @@ class PhoneSecurityResetTest {
                     }
                 }
             val setup = PhonePairing(platform).setup
-            val preview = (setup.preview(platform.enrollment(), platform.origin) as ScanOutcome.Ready).preview
-            assertEquals(SetupPhase.FAILED, setup.approve(preview, platform.origin).phase)
+            val preview = (setup.preview(platform.enrollment()) as ScanOutcome.Ready).preview
+            assertEquals(SetupPhase.FAILED, setup.approve(preview).phase)
             assertTrue(platform.prepared)
             assertTrue(platform.sent.isEmpty())
         }

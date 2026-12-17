@@ -106,22 +106,29 @@ object PairingProtocol {
         return ECKey.parse(value.toString()).also { it.toECPublicKey() }
     }
 
-    /** [owner] is the saved identity's owner ID, which the code must name; null accepts the code's well-formed owner ID. */
+    /**
+     * [trustedOrigin] and [owner] are the saved identity's, which the code must name; null accepts the code's own
+     * well-formed ones, for a phone that is not set up: the owner approves that address instead of typing it.
+     */
     fun scan(
         text: String,
-        trustedOrigin: String,
+        trustedOrigin: String?,
         owner: String?,
         now: Long,
     ): JSONObject {
         require(text.length <= 8192)
         val code = JSONObject(text)
         require(code.getString("protocol") == VERSION && code.get("owner") is String)
-        require(ownerId.matches(code.getString("owner")) && (owner == null || code.getString("owner") == owner))
-        require(origin(code.getString("origin")) == origin(trustedOrigin))
+        require(ownerId.matches(code.getString("owner")))
+        val origin = origin(code.getString("origin"))
         val enrollment = code.getString("type") == "enroll-phone"
         require(enrollment || code.getString("type") == "pair-browser")
+        if ((owner != null && code.getString("owner") != owner) || (trustedOrigin != null && origin != trustedOrigin)) {
+            throw ScanRefusedException(ScanRefusal.OTHER_RECEIVER)
+        }
         val remaining = code.getLong("expiresAt") - now
-        require(remaining > 0 && remaining <= if (enrollment) 600_000 else 300_000)
+        if (remaining <= 0) throw ScanRefusedException(ScanRefusal.EXPIRED)
+        require(remaining <= if (enrollment) 600_000 else 300_000)
         if (enrollment) {
             require(secret.matches(code.getString("token")))
         } else {

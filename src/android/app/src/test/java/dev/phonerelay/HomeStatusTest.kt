@@ -32,7 +32,7 @@ class HomeStatusTest {
                 phone(ConnectionStatus.Failed(failure)) to
                     Triple(R.string.home_phone_failed, StatusTone.FAILED, HomeAction.RETRY_CONNECTION),
                 phone(ConnectionStatus.Failed(lost)) to
-                    Triple(R.string.home_phone_set_up_again, StatusTone.ACTION, HomeAction.SET_UP),
+                    Triple(R.string.home_phone_set_up_again, StatusTone.ACTION, HomeAction.SET_UP_AGAIN),
                 phone(ConnectionStatus.NotEnrolled, checkFailure = "Connection check failed: offline") to
                     Triple(R.string.home_phone_check_failed, StatusTone.FAILED, HomeAction.RETRY_CONNECTION),
             )

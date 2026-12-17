@@ -19,6 +19,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class PhonePairingTest {
     @Test
@@ -28,9 +29,9 @@ class PhonePairingTest {
             val setup = PhonePairing(platform).setup
             assertEquals(SetupStatus(SetupPhase.EMPTY), setup.saved())
             // A rejection names only the source location that rejected it, never QR content.
-            val rejected = setup.preview("malformed QR with private details", platform.origin) as ScanOutcome.Failed
+            val rejected = setup.preview("malformed QR with private details") as ScanOutcome.Failed
             assertTrue(rejected.check.orEmpty(), rejected.check.orEmpty().matches(Regex("\\w+\\.kt:\\d+")))
-            val preview = (setup.preview(platform.enrollment(), platform.origin) as ScanOutcome.Ready).preview
+            val preview = (setup.preview(platform.enrollment()) as ScanOutcome.Ready).preview
             assertTrue(!preview.toString().contains("t".repeat(43)))
             assertTrue(platform.sent.isEmpty())
             assertEquals(SetupPhase.EMPTY, setup.saved().phase)
@@ -49,11 +50,96 @@ class PhonePairingTest {
 
             platform.codeOwner = "another-owner"
             val sent = platform.sent.size
-            assertTrue(setup.preview(platform.approval(), platform.origin) is ScanOutcome.Failed)
-            assertTrue(setup.preview(platform.enrollment(), platform.origin) is ScanOutcome.Failed)
+            assertTrue(setup.preview(platform.approval()) is ScanOutcome.Failed)
+            assertTrue(setup.preview(platform.enrollment()) is ScanOutcome.Failed)
             assertEquals(sent, platform.sent.size)
             assertEquals("firebase-era-owner-id", platform.state!!.getString("owner"))
         }
+
+    @Test
+    fun onlyAnEnrollmentCodeOnAPhoneNotSetUpDecidesTheReceiverAddress() =
+        runBlocking {
+            val platform = Platform()
+            val setup = PhonePairing(platform).setup
+            val preview = (setup.preview(platform.enrollment()) as ScanOutcome.Ready).preview
+            assertEquals("https://skylab.example.ts.net", preview.origin)
+            setup.approve(preview)
+            assertEquals("https://skylab.example.ts.net", platform.state!!.getString("origin"))
+
+            for (code in listOf(platform.enrollment(), platform.approval())) {
+                val elsewhere = JSONObject(code).put("origin", "https://other.example.ts.net").toString()
+                assertEquals(ScanRefusal.OTHER_RECEIVER, refusal(setup, elsewhere))
+            }
+            assertEquals("https://skylab.example.ts.net", platform.state!!.getString("origin"))
+        }
+
+    @Test
+    fun anEnrollmentCodeForAnAddressOutsideATailnetIsRefused() =
+        runBlocking {
+            val platform = Platform()
+            val setup = PhonePairing(platform).setup
+            for (address in listOf("http://skylab.example.ts.net", "https://skylab.example.com", "https://skylab.example.ts.net/path")) {
+                val code = JSONObject(platform.enrollment()).put("origin", address).toString()
+                assertEquals(address, ScanRefusal.UNREADABLE, refusal(setup, code))
+            }
+        }
+
+    @Test
+    fun aRefusedCodeSaysWhy() =
+        runBlocking {
+            val platform = Platform()
+            val setup = PhonePairing(platform).setup
+            val enrollment = platform.enrollment()
+            assertEquals(ScanRefusal.UNREADABLE, refusal(setup, "https://example.com"))
+            platform.state = JSONObject().put("installation", "phone")
+            val browser = platform.approval()
+            platform.state = null
+            assertEquals(ScanRefusal.ENROLLMENT_NEEDED, refusal(setup, browser))
+            platform.now += 600_000
+            assertEquals(ScanRefusal.EXPIRED, refusal(setup, enrollment))
+
+            platform.enroll(setup)
+            assertEquals(ScanRefusal.BROWSER_NEEDED, refusal(setup, platform.enrollment()))
+            val replaced = JSONObject(platform.approval()).put("installation", "replaced").toString()
+            assertEquals(ScanRefusal.OTHER_RECEIVER, refusal(setup, replaced))
+            val expired = platform.approval()
+            platform.now += 300_000
+            assertEquals(ScanRefusal.EXPIRED, refusal(setup, expired))
+        }
+
+    @Test
+    fun aFailedOperationKeepsTheNetworkReasonAndSaysWhetherTheReceiverRefusedIt() =
+        runBlocking {
+            val platform = Platform()
+            val setup = PhonePairing(platform).setup
+            val preview = (setup.preview(platform.enrollment()) as ScanOutcome.Ready).preview
+            platform.rejection = IOException("Unable to resolve host")
+            assertEquals(SetupFailure(reason = "Unable to resolve host"), setup.approve(preview).failure)
+            platform.rejection = ReceiverOperationRejected(410)
+            assertEquals(SetupFailure(reason = "Receiver rejected the operation [HTTP 410]", refused = true), setup.retry().failure)
+            platform.rejection = ReceiverOperationRejected(403, loginRefused = true)
+            assertEquals(true, setup.retry().failure!!.loginRefused)
+            assertEquals(false, setup.retry().failure!!.refused)
+            // Anything else could hold what the code contained.
+            platform.rejection = null
+            platform.loseAcknowledgement = true
+            assertEquals(SetupFailure(), setup.retry().failure)
+        }
+
+    @Test
+    fun aCodeThatExpiresBeforeItIsApprovedSaysSo() =
+        runBlocking {
+            val platform = Platform()
+            val setup = PhonePairing(platform).setup
+            val preview = (setup.preview(platform.enrollment()) as ScanOutcome.Ready).preview
+            platform.now += 600_000
+            assertEquals(SetupFailure(refusal = ScanRefusal.EXPIRED), setup.approve(preview).failure)
+        }
+
+    private suspend fun refusal(
+        setup: PhoneSetup,
+        code: String,
+    ) = (setup.preview(code) as ScanOutcome.Failed).refusal
 
     @Test
     fun completedEnrollmentAsksForAConnectionCheckOnceAndBrowserApprovalDoesNot() =
@@ -62,8 +148,8 @@ class PhonePairingTest {
             val setup = PhonePairing(platform).setup
             platform.enroll(setup)
             assertEquals(1, platform.enrollments)
-            val preview = (setup.preview(platform.approval(), platform.origin) as ScanOutcome.Ready).preview
-            setup.approve(preview, platform.origin)
+            val preview = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
+            setup.approve(preview)
             assertEquals(1, platform.enrollments)
         }
 
@@ -73,11 +159,11 @@ class PhonePairingTest {
             val platform = Platform()
             val setup = PhonePairing(platform).setup
             platform.enroll(setup)
-            val preview = (setup.preview(platform.approval(), platform.origin) as ScanOutcome.Ready).preview
+            val preview = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
             assertEquals(ScanTask.APPROVE_BROWSER, preview.task)
             assertEquals("browser", preview.browserId)
             assertEquals("request", preview.requestId)
-            assertEquals(SetupPhase.AWAIT_BROWSER, setup.approve(preview, platform.origin).phase)
+            assertEquals(SetupPhase.AWAIT_BROWSER, setup.approve(preview).phase)
             val signed = JWSObject.parse(platform.sent.last())
             assertTrue(signed.verify(ECDSAVerifier(platform.phone.toECPublicKey())))
             val command = JSONObject(signed.payload.toString())
@@ -112,9 +198,9 @@ class PhonePairingTest {
             val setup = PhonePairing(platform).setup
             platform.enroll(setup)
             platform.description = "Chrome on Linux"
-            val preview = (setup.preview(platform.approval(), platform.origin) as ScanOutcome.Ready).preview
+            val preview = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
             assertEquals("Chrome on Linux", preview.suggestedName)
-            assertEquals(SetupPhase.AWAIT_BROWSER, setup.approve(preview, platform.origin, "  Laptop Chromium ").phase)
+            assertEquals(SetupPhase.AWAIT_BROWSER, setup.approve(preview, "  Laptop Chromium ").phase)
             val command = JSONObject(JWSObject.parse(platform.sent.last()).payload.toString())
             assertTrue(!command.toString().contains("Laptop"))
             assertEquals("Laptop Chromium", platform.proof(command).getString("name"))
@@ -137,7 +223,7 @@ class PhonePairingTest {
                 val setup = PhonePairing(platform).setup
                 platform.enroll(setup)
                 platform.description = suggested
-                val preview = (setup.preview(platform.approval(), platform.origin) as ScanOutcome.Ready).preview
+                val preview = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
                 assertEquals(offered, preview.suggestedName)
             }
             for (name in listOf("", "   ", "x".repeat(41), "Bad\u0007name")) {
@@ -145,8 +231,8 @@ class PhonePairingTest {
                 val setup = PhonePairing(platform).setup
                 platform.enroll(setup)
                 val sent = platform.sent.size
-                val preview = (setup.preview(platform.approval(), platform.origin) as ScanOutcome.Ready).preview
-                assertEquals(SetupPhase.FAILED, setup.approve(preview, platform.origin, name).phase)
+                val preview = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
+                assertEquals(SetupPhase.FAILED, setup.approve(preview, name).phase)
                 assertEquals(sent, platform.sent.size)
                 assertTrue(!platform.state!!.has(PairingProtocol.BROWSER_NAMES))
             }
@@ -229,9 +315,9 @@ class PhonePairingTest {
             val platform = Platform()
             val pairing = PhonePairing(platform)
             platform.enroll(pairing.setup)
-            val preview = (pairing.setup.preview(platform.approval(), platform.origin) as ScanOutcome.Ready).preview
+            val preview = (pairing.setup.preview(platform.approval()) as ScanOutcome.Ready).preview
             platform.rejection = ReceiverOperationRejected(500)
-            assertEquals(SetupPhase.FAILED, pairing.setup.approve(preview, platform.origin).phase)
+            assertEquals(SetupPhase.FAILED, pairing.setup.approve(preview).phase)
             val requests = platform.requests.size
             assertEquals(BrowserConfirmation.STOPPED, pairing.confirmation.await(platform.now + PhonePairing.APPROVAL_LIFETIME_MILLIS))
             assertEquals(requests, platform.requests.size)
@@ -251,8 +337,8 @@ class PhonePairingTest {
             assertEquals(0, platform.state!!.getJSONObject(PairingProtocol.APPROVED_BROWSERS).length())
             // A new enrollment's signing key works while the phone is locked.
             assertTrue(PairingProtocol.signsWhileLocked(platform.state!!))
-            val preview = (setup.preview(platform.approval(), platform.origin) as ScanOutcome.Ready).preview
-            setup.approve(preview, platform.origin)
+            val preview = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
+            setup.approve(preview)
             val approved = platform.state!!.getJSONObject(PairingProtocol.APPROVED_BROWSERS)
             assertEquals(platform.browser.toPublicJWK().toJSONString(), approved.getJSONObject("browser").toString())
 
@@ -272,9 +358,9 @@ class PhonePairingTest {
                 val setup = PhonePairing(platform).setup
                 if (approval) platform.enroll(setup)
                 val code = if (approval) platform.approval() else platform.enrollment()
-                val preview = (setup.preview(code, platform.origin) as ScanOutcome.Ready).preview
+                val preview = (setup.preview(code) as ScanOutcome.Ready).preview
                 platform.rejection = ReceiverOperationRejected(500)
-                setup.approve(preview, platform.origin)
+                setup.approve(preview)
                 val saved = PhonePairing(platform).setup.saved()
                 assertEquals(SetupPhase.PENDING, saved.phase)
                 assertEquals(!approval, saved.enrolling)
@@ -291,9 +377,9 @@ class PhonePairingTest {
                     val setup = PhonePairing(platform).setup
                     if (approval) platform.enroll(setup)
                     val code = if (approval) platform.approval() else platform.enrollment()
-                    val preview = (setup.preview(code, platform.origin) as ScanOutcome.Ready).preview
+                    val preview = (setup.preview(code) as ScanOutcome.Ready).preview
                     platform.rejection = ReceiverOperationRejected(status)
-                    assertEquals(SetupPhase.FAILED, setup.approve(preview, platform.origin).phase)
+                    assertEquals(SetupPhase.FAILED, setup.approve(preview).phase)
                     val rejected = platform.sent.last()
                     assertEquals(SetupPhase.PENDING, PhonePairing(platform).setup.saved().phase)
                     platform.rejection = null
@@ -314,14 +400,14 @@ class PhonePairingTest {
             val setup = PhonePairing(platform).setup
             platform.enroll(setup)
             val code = platform.approval()
-            val preview = (setup.preview(code, platform.origin) as ScanOutcome.Ready).preview
+            val preview = (setup.preview(code) as ScanOutcome.Ready).preview
             platform.now += 300_000
-            assertTrue(setup.preview(code, platform.origin) is ScanOutcome.Failed)
-            assertEquals(SetupPhase.FAILED, setup.approve(preview, platform.origin).phase)
+            assertTrue(setup.preview(code) is ScanOutcome.Failed)
+            assertEquals(SetupPhase.FAILED, setup.approve(preview).phase)
             assertEquals(1, platform.sent.size)
-            val fresh = (setup.preview(platform.approval(), platform.origin) as ScanOutcome.Ready).preview
+            val fresh = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
             platform.loseAcknowledgement = true
-            assertEquals(SetupPhase.FAILED, setup.approve(fresh, platform.origin).phase)
+            assertEquals(SetupPhase.FAILED, setup.approve(fresh).phase)
             val first = platform.sent.last()
             platform.now += 700_000
             platform.loseAcknowledgement = false
@@ -335,15 +421,15 @@ class PhonePairingTest {
             val platform = Platform()
             val setup = PhonePairing(platform).setup
             platform.loseAcknowledgement = true
-            val enrollment = (setup.preview(platform.enrollment(), platform.origin) as ScanOutcome.Ready).preview
-            setup.approve(enrollment, platform.origin)
+            val enrollment = (setup.preview(platform.enrollment()) as ScanOutcome.Ready).preview
+            setup.approve(enrollment)
             assertEquals(SetupPhase.FAILED, setup.discardApproval().phase)
             assertEquals(SetupPhase.PENDING, setup.saved().phase)
             platform.loseAcknowledgement = false
             setup.retry()
-            val approval = (setup.preview(platform.approval(), platform.origin) as ScanOutcome.Ready).preview
+            val approval = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
             platform.loseAcknowledgement = true
-            setup.approve(approval, platform.origin)
+            setup.approve(approval)
             val requests = platform.requests.size
             assertEquals(SetupPhase.ENROLLED, setup.discardApproval().phase)
             assertEquals(requests, platform.requests.size)
@@ -362,10 +448,10 @@ class PhonePairingTest {
                     val setup = PhonePairing(platform).setup
                     if (approval) platform.enroll(setup)
                     val code = if (approval) platform.approval() else platform.enrollment()
-                    val preview = (setup.preview(code, platform.origin) as ScanOutcome.Ready).preview
+                    val preview = (setup.preview(code) as ScanOutcome.Ready).preview
                     platform.badAcknowledgement = !diskFailure
                     platform.failAcknowledgementSave = diskFailure
-                    assertEquals(SetupPhase.FAILED, setup.approve(preview, platform.origin).phase)
+                    assertEquals(SetupPhase.FAILED, setup.approve(preview).phase)
                     assertEquals(SetupPhase.PENDING, setup.saved().phase)
                     val first = platform.sent.last()
                     platform.badAcknowledgement = false
@@ -386,16 +472,15 @@ class PhonePairingTest {
                 val platform = Platform()
                 val setup = PhonePairing(platform).setup
                 platform.enroll(setup)
-                val preview = (setup.preview(platform.approval(), platform.origin) as ScanOutcome.Ready).preview
-                var origin = platform.origin
+                val preview = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
                 when (change) {
                     "locked" -> platform.allowed = false
-                    "origin" -> origin = "https://other.example.ts.net"
+                    "origin" -> platform.state!!.put("origin", "https://other.example.ts.net")
                     "identity" -> platform.state!!.put("installation", "replacement")
                     "live" -> platform.liveChange = { it.put("browserId", "substituted") }
                     "session" -> platform.sessionChange = { it.put("owner", "other") }
                 }
-                assertEquals(SetupPhase.FAILED, setup.approve(preview, origin).phase)
+                assertEquals(SetupPhase.FAILED, setup.approve(preview).phase)
                 assertEquals(1, platform.sent.size)
             }
         }
@@ -406,10 +491,10 @@ class PhonePairingTest {
             val platform = Platform()
             val first = PhonePairing(platform).setup
             val second = PhonePairing(platform).setup
-            val a = (first.preview(platform.enrollment(), platform.origin) as ScanOutcome.Ready).preview
-            val b = (second.preview(platform.enrollment(), platform.origin) as ScanOutcome.Ready).preview
+            val a = (first.preview(platform.enrollment()) as ScanOutcome.Ready).preview
+            val b = (second.preview(platform.enrollment()) as ScanOutcome.Ready).preview
             platform.failPendingSave = true
-            assertEquals(SetupPhase.FAILED, first.approve(a, platform.origin).phase)
+            assertEquals(SetupPhase.FAILED, first.approve(a).phase)
             assertTrue(platform.sent.isEmpty())
             platform.failPendingSave = false
             val saved = CompletableDeferred<Unit>()
@@ -418,9 +503,9 @@ class PhonePairingTest {
                 saved.complete(Unit)
                 release.await()
             }
-            val enrolling = async { first.approve(a, platform.origin) }
+            val enrolling = async { first.approve(a) }
             saved.await()
-            val competing = async(start = CoroutineStart.UNDISPATCHED) { second.approve(b, platform.origin) }
+            val competing = async(start = CoroutineStart.UNDISPATCHED) { second.approve(b) }
             assertTrue(!competing.isCompleted)
             release.complete(Unit)
             assertEquals(SetupPhase.ENROLLED, enrolling.await().phase)
@@ -435,14 +520,14 @@ class PhonePairingTest {
                 val platform = Platform()
                 val setup = PhonePairing(platform).setup
                 platform.enroll(setup)
-                val preview = (setup.preview(platform.approval(), platform.origin) as ScanOutcome.Ready).preview
+                val preview = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
                 val reached = CompletableDeferred<Unit>()
                 val suspendOperation: suspend () -> Unit = {
                     reached.complete(Unit)
                     awaitCancellation()
                 }
                 if (duringTransmission) platform.afterTransmission = suspendOperation else platform.afterSave = suspendOperation
-                val operation = launch { setup.approve(preview, platform.origin) }
+                val operation = launch { setup.approve(preview) }
                 reached.await()
                 operation.cancelAndJoin()
                 assertTrue(operation.isCancelled)
@@ -459,9 +544,9 @@ class PhonePairingTest {
         runBlocking {
             val platform = Platform()
             val setup = PhonePairing(platform).setup
-            val preview = (setup.preview(platform.enrollment(), platform.origin) as ScanOutcome.Ready).preview
+            val preview = (setup.preview(platform.enrollment()) as ScanOutcome.Ready).preview
             platform.loseAcknowledgement = true
-            assertEquals(SetupPhase.FAILED, setup.approve(preview, platform.origin).phase)
+            assertEquals(SetupPhase.FAILED, setup.approve(preview).phase)
             assertEquals(SetupPhase.PENDING, PhonePairing(platform).setup.saved().phase)
             val first = platform.sent.single()
             assertTrue(JWSObject.parse(first).verify(ECDSAVerifier(platform.phone.toECPublicKey())))
@@ -506,14 +591,14 @@ class PhonePairingTest {
         val requests = mutableListOf<String>()
 
         suspend fun enroll(setup: PhoneSetup) {
-            val preview = (setup.preview(enrollment(), origin) as ScanOutcome.Ready).preview
-            assertEquals(SetupPhase.ENROLLED, setup.approve(preview, origin).phase)
+            val preview = (setup.preview(enrollment()) as ScanOutcome.Ready).preview
+            assertEquals(SetupPhase.ENROLLED, setup.approve(preview).phase)
         }
 
         suspend fun approveBrowser(setup: PhoneSetup) {
             enroll(setup)
-            val preview = (setup.preview(approval(), origin) as ScanOutcome.Ready).preview
-            assertEquals(SetupPhase.AWAIT_BROWSER, setup.approve(preview, origin).phase)
+            val preview = (setup.preview(approval()) as ScanOutcome.Ready).preview
+            assertEquals(SetupPhase.AWAIT_BROWSER, setup.approve(preview).phase)
         }
 
         fun approval(): String {

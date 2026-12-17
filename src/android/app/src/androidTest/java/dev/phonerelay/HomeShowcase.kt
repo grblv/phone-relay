@@ -11,10 +11,9 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Screenshots of the home screen in the states the redesign names, and of the phone connection screen, for
- * review. Runs only on an emulator and only when asked with `-e homeShowcase <name>`; the first captures are the
- * real not-set-up states, the others show a connected phone's row, the mirroring card and the relay row through
- * the same functions the app uses. Writes PNGs to the app's files directory.
+ * Screenshots of the home screen's states for review. Runs only on an emulator whose app has finished setup, since
+ * the guide replaces the home screen before that, and only when asked with `-e homeShowcase <name>`. Shows each
+ * state through the same functions the app uses. Writes PNGs to the app's files directory.
  */
 class HomeShowcase {
     @Test
@@ -30,8 +29,6 @@ class HomeShowcase {
             )
         try {
             instrumentation.waitForIdleSync()
-            SystemClock.sleep(1_500)
-            save(instrumentation.uiAutomation.takeScreenshot(), File(context.filesDir, "home-not-set-up-$name.png"))
             val connected = phoneConnectionStatus(ConnectionStatus.Registered, null)
             val states =
                 mapOf(
@@ -56,17 +53,6 @@ class HomeShowcase {
             }
         } finally {
             activity.finish()
-        }
-        val connection =
-            instrumentation.startActivitySync(
-                Intent(context, PhoneConnectionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        try {
-            instrumentation.waitForIdleSync()
-            SystemClock.sleep(1_000)
-            save(instrumentation.uiAutomation.takeScreenshot(), File(context.filesDir, "connection-not-set-up-$name.png"))
-        } finally {
-            connection.finish()
         }
     }
 

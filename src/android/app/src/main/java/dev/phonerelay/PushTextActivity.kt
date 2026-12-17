@@ -283,14 +283,14 @@ class PushTextActivity : ComponentActivity() {
 
     private fun run(action: HomeAction) {
         when (action) {
-            HomeAction.OPEN_NOTIFICATION_ACCESS -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            HomeAction.OPEN_NOTIFICATION_ACCESS -> openNotificationAccess()
             HomeAction.SELECT_APPS -> startActivity(Intent(this, MirroringAppsActivity::class.java))
-            HomeAction.PAIR_BROWSER -> startActivity(Intent(this, PairingActivity::class.java))
+            HomeAction.PAIR_BROWSER -> startActivity(SetupActivity.pairBrowser(this))
             HomeAction.REVIEW_BROWSERS -> startActivity(Intent(this, PairedBrowsersActivity::class.java))
             HomeAction.OPEN_MIRRORING -> startActivity(Intent(this, MirroringActivity::class.java))
             HomeAction.SYNC_NOW -> runtime.syncNow()
             // mirroringHomeStatus never offers these.
-            HomeAction.SET_UP, HomeAction.RETRY_CONNECTION, HomeAction.OPEN_PHONE_CONNECTION -> Unit
+            HomeAction.SET_UP, HomeAction.SET_UP_AGAIN, HomeAction.RETRY_CONNECTION, HomeAction.OPEN_PHONE_CONNECTION -> Unit
         }
     }
 

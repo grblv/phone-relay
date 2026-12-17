@@ -16,7 +16,7 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
 /**
- * Disposable-emulator check for ADR 0004, run in phases around an adb screen lock:
+ * Disposable-emulator check that new keys sign while the phone is locked, run in phases around an adb screen lock:
  * `prepare` while unlocked, `sign` while locked, `cleanup` afterwards. A new installation key
  * signs while locked; a key made the way older installations were cannot.
  */

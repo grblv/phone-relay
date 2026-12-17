@@ -32,13 +32,14 @@ class MaterialThemeScreensTest {
             WorkManager.initialize(context, Configuration.Builder().build())
         }
         shadowOf(context).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        saveIdentity(context, enrolled = false)
         val screens: Map<Class<out Activity>, Boolean> =
             mapOf(
                 MainActivity::class.java to false,
                 PhoneConnectionActivity::class.java to false,
                 MirroringActivity::class.java to false,
                 MirroringAppsActivity::class.java to false,
-                PairingActivity::class.java to true,
+                SetupActivity::class.java to true,
                 PairedBrowsersActivity::class.java to true,
             )
         for ((screen, secure) in screens) {

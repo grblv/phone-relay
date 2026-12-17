@@ -165,7 +165,7 @@ class MirroringScreenTest {
         withScreen(MirroringActivity::class.java) { activity ->
             val targets =
                 mapOf(
-                    R.id.mirroring_pair to PairingActivity::class.java.name,
+                    R.id.mirroring_pair to SetupActivity::class.java.name,
                     R.id.mirroring_browsers to PairedBrowsersActivity::class.java.name,
                     R.id.mirroring_apps to MirroringAppsActivity::class.java.name,
                 )

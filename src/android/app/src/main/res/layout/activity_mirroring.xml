@@ -76,8 +76,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:settingKind="link"
-                app:settingSubtitle="@string/mirroring_pair_subtitle"
-                app:settingTitle="@string/pairing_title" />
+                app:settingTitle="@string/home_mirroring_pair" />
             <dev.phonerelay.SettingItem
                 style="@style/RelayRow"
                 android:id="@+id/mirroring_browsers"

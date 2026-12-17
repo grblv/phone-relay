@@ -27,6 +27,7 @@ class HomeScreenConnectedTest {
     fun aConnectedPhoneIsAPlainRowThatOpensThePhoneConnectionScreen() {
         WorkManager.initialize(context, Configuration.Builder().build())
         shadowOf(context).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        saveIdentity(context, enrolled = false)
         RegistrationStateStore(context).update { it.copy(expectedOwner = "owner", receipt = RegistrationReceipt("owner")) }
         val controller = Robolectric.buildActivity(MainActivity::class.java).create().start().visible()
         try {

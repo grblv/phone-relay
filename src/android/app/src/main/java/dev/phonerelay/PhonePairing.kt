@@ -35,8 +35,24 @@ data class BrowserDetails(val name: String? = null, val pairedAt: Long? = null, 
 
 enum class SetupPhase { EMPTY, PENDING, ENROLLED, AWAIT_BROWSER, PAIRED, FAILED }
 
+/** Why a [SetupPhase.FAILED] operation failed. [reason] is a network failure's text, never one that could hold a code. */
+data class SetupFailure(
+    val reason: String? = null,
+    val refusal: ScanRefusal? = null,
+    /** The receiver refused the operation for good, so repeating it cannot help. */
+    val refused: Boolean = false,
+    val loginRefused: Boolean = false,
+    /** The browser never confirmed the approval. */
+    val unfinished: Boolean = false,
+)
+
 /** [enrolling]: a [SetupPhase.PENDING] operation is this phone's own enrollment rather than a browser approval. */
-data class SetupStatus(val phase: SetupPhase, val origin: String? = null, val enrolling: Boolean = false)
+data class SetupStatus(
+    val phase: SetupPhase,
+    val origin: String? = null,
+    val enrolling: Boolean = false,
+    val failure: SetupFailure? = null,
+)
 
 enum class ScanTask { ENROLL_PHONE, APPROVE_BROWSER }
 
@@ -60,25 +76,26 @@ private class ScannedPreview(
     suggestedName: String?,
 ) : PairingPreview(task, origin, browserId, requestId, suggestedName)
 
+enum class ScanRefusal { UNREADABLE, ENROLLMENT_NEEDED, BROWSER_NEEDED, EXPIRED, OTHER_RECEIVER, REVOKING }
+
+internal class ScanRefusedException(val refusal: ScanRefusal) : IllegalArgumentException()
+
 sealed interface ScanOutcome {
     data class Ready(val preview: PairingPreview) : ScanOutcome
 
     /** [check] is the app source location that rejected the code, never exception text that could hold QR content. */
-    data class Failed(val check: String? = null) : ScanOutcome
+    data class Failed(val refusal: ScanRefusal, val check: String? = null) : ScanOutcome
 }
 
 interface PhoneSetup {
     suspend fun saved(): SetupStatus
 
-    suspend fun preview(
-        text: String,
-        trustedOrigin: String,
-    ): ScanOutcome
+    /** An enrollment code on a phone with no identity also supplies the receiver's address; every other code must match it. */
+    suspend fun preview(text: String): ScanOutcome
 
     /** [name] is the owner's name for an approved browser; a browser approval without one stores none. */
     suspend fun approve(
         preview: PairingPreview,
-        trustedOrigin: String,
         name: String? = null,
     ): SetupStatus
 
@@ -218,23 +235,24 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                     }
                 }
 
-            override suspend fun preview(
-                text: String,
-                trustedOrigin: String,
-            ): ScanOutcome =
+            override suspend fun preview(text: String): ScanOutcome =
                 commands.withLock {
                     try {
                         platform.requireConsent()
                         val state = platform.read()
-                        // A phone with no identity takes its owner ID from the enrollment code.
-                        val code = PairingProtocol.scan(text, trustedOrigin, state?.getString("owner"), platform.now())
+                        // A phone with no identity takes its owner ID and receiver address from the enrollment code.
+                        val code = PairingProtocol.scan(text, state?.getString("origin"), state?.getString("owner"), platform.now())
                         val owner = code.getString("owner")
                         val enrollment = code.getString("type") == "enroll-phone"
                         if (enrollment) {
-                            require(state == null)
+                            if (state != null) throw ScanRefusedException(ScanRefusal.BROWSER_NEEDED)
                         } else {
+                            if (state == null) throw ScanRefusedException(ScanRefusal.ENROLLMENT_NEEDED)
+                            if (state.has("revocation")) throw ScanRefusedException(ScanRefusal.REVOKING)
                             requireApprovalIdentity(state, code, owner)
-                            require(state!!.getString("installation") == code.getString("installation"))
+                            if (state.getString("installation") != code.getString("installation")) {
+                                throw ScanRefusedException(ScanRefusal.OTHER_RECEIVER)
+                            }
                         }
                         platform.requireConsent()
                         ScanOutcome.Ready(
@@ -251,6 +269,7 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                     } catch (exception: Exception) {
                         if (exception is CancellationException) throw exception
                         ScanOutcome.Failed(
+                            (exception as? ScanRefusedException)?.refusal ?: ScanRefusal.UNREADABLE,
                             exception.stackTrace.firstOrNull { it.className.startsWith("dev.phonerelay") }
                                 ?.let { "${it.fileName}:${it.lineNumber}" },
                         )
@@ -259,7 +278,6 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
 
             override suspend fun approve(
                 preview: PairingPreview,
-                trustedOrigin: String,
                 name: String?,
             ): SetupStatus =
                 setupOperation {
@@ -267,7 +285,13 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                     val owner = scanned.owner
                     platform.requireConsent()
                     var state = platform.read()
-                    val code = PairingProtocol.scan(scanned.code, trustedOrigin, state?.getString("owner") ?: owner, platform.now())
+                    val code =
+                        PairingProtocol.scan(
+                            scanned.code,
+                            state?.getString("origin"),
+                            state?.getString("owner") ?: owner,
+                            platform.now(),
+                        )
                     val enrollment = code.getString("type") == "enroll-phone"
                     if (enrollment) {
                         require(state == null)
@@ -408,7 +432,18 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                 block()
             } catch (exception: Exception) {
                 if (exception is CancellationException) throw exception
-                SetupStatus(SetupPhase.FAILED)
+                val rejection = exception as? ReceiverOperationRejected
+                SetupStatus(
+                    SetupPhase.FAILED,
+                    failure =
+                        SetupFailure(
+                            // Only transport failures: a parser or signing error could quote the scanned code.
+                            reason = exception.takeIf { it is IOException || rejection != null }?.let(::failureReason),
+                            refusal = (exception as? ScanRefusedException)?.refusal,
+                            refused = rejection?.definitive == true && !rejection.loginRefused,
+                            loginRefused = rejection?.loginRefused == true,
+                        ),
+                )
             }
         }
 

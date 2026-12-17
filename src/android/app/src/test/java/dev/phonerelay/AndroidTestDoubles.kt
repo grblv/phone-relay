@@ -183,3 +183,18 @@ internal fun pairBrowsers(
             .put("recipients", JSONArray(listed.map { JSONObject().put("browserId", it) }))
     }
 }
+
+/** A phone that holds an identity, as it does from the moment it sends its enrollment. */
+internal fun saveIdentity(
+    context: Context,
+    enrolled: Boolean,
+) {
+    SoftwareKeyStore.install()
+    SoftwareKeyStore.entries["phone-relay-pairing-storage"] = SecretKeySpec(ByteArray(32) { 3 }, "AES")
+    val phone = ECKeyGenerator(Curve.P_256).keyID("phone").generate()
+    SoftwareKeyStore.entries["phone-relay-pairing-phone"] = phone.toECPrivateKey()
+    PairingIdentityStore(context).save(
+        JSONObject().put("installation", "phone").put("owner", "owner").put("origin", "https://skylab.example.ts.net")
+            .put("publicKey", JSONObject(phone.toPublicJWK().toJSONString())).put("enrolled", enrolled).put("enrollmentHash", "hash"),
+    )
+}

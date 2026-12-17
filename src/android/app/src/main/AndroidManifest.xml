@@ -34,7 +34,7 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
-        <activity android:name=".PairingActivity" android:exported="false" />
+        <activity android:name=".SetupActivity" android:exported="false" />
         <activity android:name=".PhoneConnectionActivity" android:exported="false" />
         <activity android:name=".PairedBrowsersActivity" android:exported="false" />
         <activity android:name=".MirroringActivity" android:exported="false" />

@@ -10,6 +10,7 @@ enum class HomeAction(
     @StringRes val label: Int,
 ) {
     SET_UP(R.string.home_action_set_up),
+    SET_UP_AGAIN(R.string.home_phone_set_up_again),
     RETRY_CONNECTION(R.string.home_action_retry),
     OPEN_NOTIFICATION_ACCESS(R.string.home_action_open_access),
     SELECT_APPS(R.string.mirroring_apps),
@@ -88,7 +89,7 @@ fun phoneConnectionStatus(
             HomeStatus(
                 if (problem.requiresSetup) R.string.home_phone_set_up_again else R.string.home_phone_failed,
                 if (problem.requiresSetup) StatusTone.ACTION else StatusTone.FAILED,
-                if (problem.requiresSetup) HomeAction.SET_UP else HomeAction.RETRY_CONNECTION,
+                if (problem.requiresSetup) HomeAction.SET_UP_AGAIN else HomeAction.RETRY_CONNECTION,
                 R.string.connection_failed,
                 reasonArgument = problem.reason,
             )

@@ -1,0 +1,164 @@
+package dev.phonerelay
+
+import android.content.Context
+import android.os.Build
+import androidx.annotation.StringRes
+
+/** Setup's steps in order, from first opening to the first successful phone sync. */
+internal enum class SetupStep(
+    @StringRes val title: Int,
+) {
+    ENROLL(R.string.setup_enroll_title),
+    PAIR(R.string.home_mirroring_pair),
+    APPS(R.string.mirroring_apps),
+    ACCESS(R.string.home_mirroring_access),
+    SYNC(R.string.setup_sync_title),
+    ;
+
+    fun count(context: Context): String = context.getString(R.string.setup_step, ordinal + 1, entries.size)
+}
+
+/** Read from what the phone holds, so reopening the app finds the same step. */
+internal fun setupStep(
+    status: SetupStatus,
+    paired: Boolean,
+    appsReviewed: Boolean,
+    access: Boolean,
+): SetupStep =
+    when {
+        status.phase == SetupPhase.EMPTY || status.enrolling -> SetupStep.ENROLL
+        !paired && status.phase != SetupPhase.PAIRED -> SetupStep.PAIR
+        !appsReviewed -> SetupStep.APPS
+        !access -> SetupStep.ACCESS
+        else -> SetupStep.SYNC
+    }
+
+internal enum class SetupButton(
+    @StringRes val label: Int,
+) {
+    SCAN(R.string.setup_scan),
+    RETRY(R.string.home_action_retry),
+    SET_UP_AGAIN(R.string.home_phone_set_up_again),
+    DISCARD(R.string.pairing_discard),
+    OPEN_ACCESS(R.string.home_action_open_access),
+    OPEN_APP_INFO(R.string.setup_open_app_info),
+    GO_HOME(R.string.setup_go_home),
+}
+
+/** What a step says: one line on what to do, a [problem] when something stopped it, and its buttons. */
+internal class SetupPage(
+    val step: SetupStep,
+    val text: ((Context) -> String)?,
+    val problem: ((Context) -> String)? = null,
+    val primary: SetupButton? = null,
+    val secondary: SetupButton? = null,
+)
+
+private fun text(
+    @StringRes resource: Int,
+    vararg arguments: String,
+): (Context) -> String = { it.getString(resource, *arguments) }
+
+internal fun enrollPage(
+    status: SetupStatus,
+    reset: PhoneResetStatus,
+): SetupPage {
+    val resetMessage = reset.messageResource?.let { text(it) }
+    val line = text(R.string.setup_enroll_text)
+    return when {
+        // The phone cannot save a new identity until the receiver has confirmed the old one's deletion.
+        resetMessage != null && reset != PhoneResetStatus.UNAVAILABLE ->
+            SetupPage(SetupStep.ENROLL, line, resetMessage, SetupButton.RETRY)
+        status.phase == SetupPhase.EMPTY ->
+            SetupPage(SetupStep.ENROLL, line, status.failure?.message() ?: resetMessage, SetupButton.SCAN)
+        status.failure?.refused == true ->
+            SetupPage(SetupStep.ENROLL, line, text(R.string.setup_enroll_refused), SetupButton.SET_UP_AGAIN)
+        else ->
+            SetupPage(
+                SetupStep.ENROLL,
+                line,
+                status.failure?.message() ?: text(R.string.setup_enroll_pending),
+                SetupButton.RETRY,
+                SetupButton.SET_UP_AGAIN,
+            )
+    }
+}
+
+/** [enrollmentLost]: the receiver answered that it no longer knows this phone, so no browser can pair with it. */
+internal fun pairPage(
+    status: SetupStatus,
+    enrollmentLost: Boolean,
+): SetupPage {
+    val line = text(R.string.setup_pair_text, status.origin.orEmpty())
+    val problem = status.failure?.message()
+    return when {
+        enrollmentLost -> SetupPage(SetupStep.PAIR, line, text(R.string.setup_enrollment_lost), SetupButton.SET_UP_AGAIN)
+        status.phase == SetupPhase.AWAIT_BROWSER || status.phase == SetupPhase.PAIRED ->
+            SetupPage(SetupStep.PAIR, text(R.string.setup_pair_waiting), problem)
+        status.phase == SetupPhase.PENDING ->
+            SetupPage(
+                SetupStep.PAIR,
+                line,
+                problem ?: text(R.string.setup_approval_pending),
+                SetupButton.RETRY,
+                SetupButton.DISCARD,
+            )
+        else -> SetupPage(SetupStep.PAIR, line, problem, SetupButton.SCAN)
+    }
+}
+
+/** [cameBack]: the owner has been to Android's settings and access is still off, which Android may have blocked. */
+internal fun accessPage(
+    cameBack: Boolean,
+    sdk: Int = Build.VERSION.SDK_INT,
+): SetupPage {
+    val restricted = cameBack && sdk >= Build.VERSION_CODES.TIRAMISU
+    return SetupPage(
+        SetupStep.ACCESS,
+        text(R.string.setup_access_text),
+        if (restricted) text(R.string.setup_access_blocked) else null,
+        SetupButton.OPEN_ACCESS,
+        if (restricted) SetupButton.OPEN_APP_INFO else null,
+    )
+}
+
+/** [slow]: the wait has gone on long enough to offer the home screen, which follows the sync as well. */
+internal fun syncPage(
+    status: MirroringStatus,
+    slow: Boolean,
+): SetupPage {
+    val failed =
+        status.readiness in
+            setOf(
+                MirroringReadiness.FAILED,
+                MirroringReadiness.CREDENTIALS_REJECTED,
+                MirroringReadiness.UNAPPROVED_RECIPIENT,
+                MirroringReadiness.PAYLOAD_TOO_LARGE,
+            )
+    return SetupPage(
+        SetupStep.SYNC,
+        if (failed) null else text(R.string.setup_sync_text),
+        if (failed) text(status.readiness.messageResource) else null,
+        if (failed) SetupButton.RETRY else null,
+        if (failed || slow) SetupButton.GO_HOME else null,
+    )
+}
+
+private fun SetupFailure.message(): (Context) -> String =
+    when {
+        refusal != null ->
+            text(
+                when (refusal) {
+                    ScanRefusal.UNREADABLE -> R.string.setup_scan_unreadable
+                    ScanRefusal.ENROLLMENT_NEEDED -> R.string.setup_scan_enrollment_needed
+                    ScanRefusal.BROWSER_NEEDED -> R.string.setup_scan_browser_needed
+                    ScanRefusal.EXPIRED -> R.string.setup_scan_expired
+                    ScanRefusal.OTHER_RECEIVER -> R.string.setup_scan_other_receiver
+                    ScanRefusal.REVOKING -> R.string.setup_scan_revoking
+                },
+            )
+        loginRefused -> text(R.string.setup_login_refused)
+        unfinished -> text(R.string.setup_pair_unfinished)
+        reason != null -> text(R.string.setup_failed_reason, reason)
+        else -> text(R.string.setup_failed)
+    }

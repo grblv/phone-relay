@@ -91,6 +91,11 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
 
     override val undecided: Boolean get() = !settings.contains("enabled")
 
+    /** Enrolled through the setup guide and not yet through to its end. */
+    var settingUp: Boolean
+        get() = settings.getBoolean("setting-up", false)
+        set(value) = check(settings.edit().putBoolean("setting-up", value).commit())
+
     override var appsReviewed: Boolean
         get() = settings.getBoolean("apps-reviewed", false)
         set(value) {

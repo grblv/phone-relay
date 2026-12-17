@@ -339,32 +339,31 @@ cannot be enabled or disabled: the `[Install]` section enables startup at each
 
 ## Android and dashboard setup
 
-1. Connect the phone to the owner's Tailscale account. In Phone Relay, open
-   **Notification mirroring** settings from the home screen, then **Browser
-   pairing**; on a phone that is not set up, **Set up this phone** on the
-   **Phone connection** card opens the same screen. There is no sign-in: the
-   phone takes the owner ID from the enrollment code.
-   Independently verify and enter the exact `https://host.tailnet.ts.net` origin
-   (no slash, port, query or path). Scan the operator PNG, grant camera access,
-   check the origin and explicitly approve while unlocked. No image is saved.
+1. Connect the phone to the owner's Tailscale account and open Phone Relay. Until
+   its first sync the app guides you through these steps in place of the home
+   screen. There is no sign-in: the phone takes the owner ID and the receiver's
+   `https://host.tailnet.ts.net` address from the enrollment code. Scan the operator
+   PNG, grant camera access, check that the address shown is your receiver's, and
+   explicitly approve while unlocked. That check is what stops someone else's code.
+   No image is saved.
 2. Open the dashboard on that same private origin from a device signed in to the
    owner's Tailscale account, and choose
-   **Pair this browser**. Scan its QR in Phone Relay and approve the displayed
+   **Pair this browser**. The app shows the address. Scan the QR in Phone Relay and approve the displayed
    origin/browser/request. Only the camera path accepts QR content; no Intent/ADB
    approval hook is exported.
 3. The phone initially reports approval, not pairing. Keep the browser open for
-   encrypted proof verification and confirmation. The dashboard recovers
-   acknowledgements by itself; on Android, **Check pairing status** does.
+   encrypted proof verification and confirmation. Both sides recover
+   acknowledgements by themselves, and the app moves on once the browser confirms.
    Pairing acknowledgement alone does not claim capture has started.
 4. **Forget this browser** deletes local keys, not
    receiver recipients. An abandoned approval reserves its epoch until completion
    or five-minute expiry. On Android, retry a saved operation unchanged after network
    loss. A rejected browser retry can be explicitly discarded locally without
-   resetting trust/counters or revoking anything. Enrollment retries cannot be
-   discarded that way: expired/corrupt/lost enrollment state needs operator recovery
-   (and, if already committed, explicit installation-scoped replacement), not a
-   silently generated second identity. **Disconnect this phone** performs the full
-   installation reset.
+   resetting trust/counters or revoking anything. An enrollment the receiver refused
+   or no longer recognizes cannot be discarded that way: **Set up again** confirms,
+   performs the same full installation reset as **Disconnect this phone**, and starts
+   over with a new enrollment code. The phone can enroll again once the receiver has
+   confirmed the reset.
    **Paired browsers** lists the profile IDs the receiver reports, flags keys the
    phone has not pinned, and offers individual unlocked revocation. The phone pins
    new keys by QR scan; installations paired before key pinning adopt the receiver's
@@ -374,9 +373,9 @@ cannot be enabled or disabled: the `[Install]` section enables startup at each
    background recovery also retries saved intent. Final-browser removal clears
    remote content at acknowledgement.
 5. Pairing the first browser turns mirroring on, and nothing is captured before
-   notification access. Every app starts selected, so first use **Notification mirroring →
-   Select apps** on the phone and review its active notifications, then
-   grant **Notification access** there. Publication encrypts to every
+   notification access. Every app starts selected, so the app shows **Select apps**
+   before it asks for access. To add a browser later, use **Pair a browser** in the
+   **Notification mirroring** settings. Publication encrypts to every
    approved recipient key, including profiles that were only forgotten locally;
    revoke those under **Paired browsers**. Publication continues while the phone is
    locked unless **Sync only while unlocked** is on or the phone was paired before

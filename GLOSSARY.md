@@ -48,6 +48,10 @@ The one person Phone Relay serves, recognized by their Tailscale login. The owne
 **Phone installation**:
 A distinct instance of Phone Relay on a phone, recognized as a source and approval authority for notification mirroring. A replacement installation on the same physical phone has a separate mirroring identity.
 
+**Setup**:
+Everything from first opening Phone Relay on a phone to its first successful phone sync: phone enrollment, pairing the first browser, choosing apps and allowing notification access. A phone that is only enrolled is not set up.
+_Avoid_: Onboarding, setup (for phone enrollment alone)
+
 **Phone enrollment**:
 The establishment of a phone installation as the trusted phone authority for notification mirroring.
 _Avoid_: Phone registration, registered phone

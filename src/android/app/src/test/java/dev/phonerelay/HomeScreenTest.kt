@@ -35,6 +35,7 @@ class HomeScreenTest {
             WorkManager.initialize(context, Configuration.Builder().build())
         }
         shadowOf(context).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        saveIdentity(context, enrolled = false)
     }
 
     private fun headline(card: StatusCard) = card.findViewById<TextView>(R.id.status_headline).text.toString()

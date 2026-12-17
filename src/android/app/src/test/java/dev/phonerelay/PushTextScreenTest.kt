@@ -248,6 +248,8 @@ class PushTextScreenTest {
 
     @Test
     fun theHomeOffersPushTextOnlyWhileMirroringIsOn() {
+        saveIdentity(context, enrolled = false)
+
         fun home() =
             Robolectric.buildActivity(MainActivity::class.java).setup().also {
                 opened.add(it)

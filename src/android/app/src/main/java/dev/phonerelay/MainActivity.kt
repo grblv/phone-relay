@@ -1,16 +1,12 @@
 package dev.phonerelay
 
-import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
@@ -31,14 +27,10 @@ class MainActivity : ComponentActivity() {
     private var checkInProgress = false
     private var checkFailure: String? = null
     private lateinit var reset: PhoneSecurityReset
-    private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-            renderConnection()
-            checkConnection()
-        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (openGuide()) return
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             // In dark mode the navigation bar scrim is the dark page colour.
@@ -76,14 +68,21 @@ class MainActivity : ComponentActivity() {
         }
         // Battery requests moved to their own app; drop the channel an earlier install created.
         getSystemService(NotificationManager::class.java).deleteNotificationChannel("battery-requests")
-        if (Build.VERSION.SDK_INT >= 33 && !getPreferences(MODE_PRIVATE).getBoolean("notificationPermissionRequested", false)) {
-            getPreferences(MODE_PRIVATE).edit().putBoolean("notificationPermissionRequested", true).apply()
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
     }
+
+    /** The setup guide stands in for this screen until setup is finished. */
+    private fun openGuide(): Boolean =
+        SetupActivity.needed(applicationContext).also { needed ->
+            if (needed) {
+                startActivity(SetupActivity.guide(this))
+                finish()
+            }
+        }
 
     override fun onResume() {
         super.onResume()
+        // Disconnecting on another screen leaves nothing for this one to show.
+        if (isFinishing || openGuide()) return
         // Settings, permissions and enrollment may have changed on another screen.
         renderConnection()
         lifecycleScope.launch {
@@ -135,12 +134,14 @@ class MainActivity : ComponentActivity() {
 
     private fun run(action: HomeAction) {
         when (action) {
-            HomeAction.SET_UP, HomeAction.PAIR_BROWSER -> startActivity(Intent(this, PairingActivity::class.java))
+            HomeAction.SET_UP -> startActivity(SetupActivity.guide(this))
+            HomeAction.SET_UP_AGAIN -> confirmSetUpAgain()
+            HomeAction.PAIR_BROWSER -> startActivity(SetupActivity.pairBrowser(this))
             HomeAction.RETRY_CONNECTION -> {
                 checkFailure = null
                 checkConnection()
             }
-            HomeAction.OPEN_NOTIFICATION_ACCESS -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            HomeAction.OPEN_NOTIFICATION_ACCESS -> openNotificationAccess()
             HomeAction.SELECT_APPS -> startActivity(Intent(this, MirroringAppsActivity::class.java))
             HomeAction.REVIEW_BROWSERS -> startActivity(Intent(this, PairedBrowsersActivity::class.java))
             HomeAction.OPEN_MIRRORING -> startActivity(Intent(this, MirroringActivity::class.java))

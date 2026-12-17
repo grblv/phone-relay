@@ -1,6 +1,5 @@
 package dev.phonerelay
 
-import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -41,7 +40,8 @@ class PhoneConnectionActivity : ComponentActivity() {
 
     private fun run(action: HomeAction) {
         when (action) {
-            HomeAction.SET_UP -> startActivity(Intent(this, PairingActivity::class.java))
+            HomeAction.SET_UP -> startActivity(SetupActivity.guide(this))
+            HomeAction.SET_UP_AGAIN -> confirmSetUpAgain()
             HomeAction.RETRY_CONNECTION ->
                 lifecycleScope.launch {
                     checkFailure =

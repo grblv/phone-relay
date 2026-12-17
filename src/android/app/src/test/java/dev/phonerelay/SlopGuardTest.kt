@@ -6,7 +6,7 @@ import org.w3c.dom.Element
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
-/** Owner-facing copy stays free of protocol words, and monospace stays on identifiers. See the UI slop cleanup spec. */
+/** Owner-facing copy stays free of protocol words, and monospace stays on identifiers. */
 class SlopGuardTest {
     // Gradle runs unit tests from the module directory.
     private val main = File("src/main")
@@ -18,8 +18,8 @@ class SlopGuardTest {
             "later slice", "Keystore",
         )
 
-    // The receiver address field. Browser IDs sit in prose subtitles, so they are not monospace today.
-    private val monospaceAllowed = setOf("@+id/pairing_origin")
+    // Browser IDs and addresses sit in prose, so nothing is monospace today.
+    private val monospaceAllowed = emptySet<String>()
 
     private fun xml(file: File) = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file).documentElement
 

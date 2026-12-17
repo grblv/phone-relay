@@ -1,6 +1,5 @@
 package dev.phonerelay
 
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,107 +17,6 @@ class PairingStatusTest {
     private val none = StepState.NOT_REACHED
     private val done = StepState.DONE
     private val current = StepState.IN_PROGRESS
-
-    private class Expected(
-        val headline: Int,
-        val tone: StatusTone,
-        val steps: List<StepState>,
-        val reason: Int,
-        val checkStatus: Boolean,
-    )
-
-    @Test
-    fun everySetupPhaseShowsItsHeadlineToneAndStep() {
-        val expected =
-            mapOf(
-                SetupStatus(SetupPhase.EMPTY) to
-                    Expected(
-                        R.string.pairing_status_empty,
-                        StatusTone.ACTION,
-                        listOf(current, none, none),
-                        R.string.pairing_guidance,
-                        false,
-                    ),
-                SetupStatus(SetupPhase.PENDING, enrolling = true) to
-                    Expected(
-                        R.string.pairing_status_enrollment_pending,
-                        StatusTone.ACTION,
-                        listOf(current, none, none),
-                        R.string.pairing_retry_pending,
-                        true,
-                    ),
-                SetupStatus(SetupPhase.PENDING) to
-                    Expected(
-                        R.string.pairing_status_approval_pending,
-                        StatusTone.ACTION,
-                        listOf(done, current, none),
-                        R.string.pairing_retry_pending,
-                        true,
-                    ),
-                SetupStatus(SetupPhase.ENROLLED) to
-                    Expected(
-                        R.string.pairing_status_enrolled,
-                        StatusTone.OK,
-                        listOf(done, current, none),
-                        R.string.pairing_enrolled,
-                        false,
-                    ),
-                SetupStatus(SetupPhase.AWAIT_BROWSER) to
-                    Expected(
-                        R.string.pairing_status_await_browser,
-                        StatusTone.WAITING,
-                        listOf(done, done, current),
-                        R.string.pairing_await_browser,
-                        true,
-                    ),
-                SetupStatus(SetupPhase.PAIRED) to
-                    Expected(R.string.pairing_status_paired, StatusTone.OK, listOf(done, done, done), R.string.pairing_paired, false),
-                SetupStatus(SetupPhase.FAILED) to
-                    Expected(R.string.pairing_status_failed, StatusTone.FAILED, listOf(none, none, none), R.string.pairing_failed, true),
-            )
-        assertEquals(SetupPhase.entries.toSet(), expected.keys.map { it.phase }.toSet())
-        for ((status, want) in expected) {
-            val shown = pairingPresentation(status)
-            assertEquals(status.toString(), want.headline, shown.headline)
-            assertEquals(status.toString(), want.tone, shown.tone)
-            assertEquals(status.toString(), want.steps, shown.steps)
-            assertEquals(status.toString(), want.reason, shown.reason)
-            assertEquals(status.toString(), want.checkStatus, shown.checkStatus)
-            assertTrue(context.getString(shown.headline).length <= 40)
-        }
-        val loading = pairingPresentation(null)
-        assertEquals(StatusTone.WAITING, loading.tone)
-        assertEquals(listOf(none, none, none), loading.steps)
-    }
-
-    @Test
-    fun aProblemReplacesTheHeadlineButKeepsTheStepsReached() {
-        val enrolled = pairingPresentation(SetupStatus(SetupPhase.ENROLLED))
-        val denied = enrolled.with(PairingProblem.CAMERA_DENIED)
-        assertEquals(R.string.pairing_status_camera_denied, denied.headline)
-        assertEquals(StatusTone.ACTION, denied.tone)
-        assertEquals(R.string.pairing_camera_denied, denied.reason)
-        assertEquals(enrolled.steps, denied.steps)
-        val failed = enrolled.with(PairingProblem.FAILED)
-        assertEquals(R.string.pairing_status_failed, failed.headline)
-        assertEquals(StatusTone.FAILED, failed.tone)
-        assertEquals(R.string.pairing_failed, failed.reason)
-        assertEquals(enrolled.steps, failed.steps)
-    }
-
-    @Test
-    fun aFailedApprovalStillSavedOnThePhoneCanBeCheckedAndDiscarded() =
-        runBlocking {
-            val enrolled = pairingPresentation(SetupStatus(SetupPhase.ENROLLED))
-            val failed = enrolled.after(SetupStatus(SetupPhase.FAILED)) { SetupStatus(SetupPhase.PENDING) }
-            assertEquals(R.string.pairing_status_failed, failed.headline)
-            assertEquals(enrolled.steps, failed.steps)
-            assertTrue(failed.canCheck)
-            assertTrue(failed.canDiscard)
-
-            val unsaved = enrolled.after(SetupStatus(SetupPhase.FAILED)) { SetupStatus(SetupPhase.ENROLLED) }
-            assertFalse(unsaved.canDiscard)
-        }
 
     @Test
     fun everyPairedBrowsersStateShowsAStatus() {
@@ -219,15 +117,7 @@ class PairingStatusTest {
     }
 
     @Test
-    fun pairingMessagesSayOnlyWhatHappenedInPairing() {
-        val pending = pairingPresentation(SetupStatus(SetupPhase.PENDING))
-        assertEquals("Approval pending. Check pairing status to finish it.", context.getString(pending.reason))
-        assertEquals("Approve", context.getString(R.string.pairing_approve))
-        assertEquals("Browser pairing", context.getString(R.string.pairing_title))
-        // Approving needs the phone unlocked; a locked phone is asked to unlock, not told that pairing failed.
-        val locked = pairingPresentation(SetupStatus(SetupPhase.ENROLLED)).with(PairingProblem.LOCKED)
-        assertEquals("Unlock to approve", context.getString(locked.headline))
-        assertEquals("Unlock the phone, then scan the code again to approve.", context.getString(locked.reason))
+    fun revokingSaysWhatTheBrowserKeeps() {
         assertEquals(
             "Revoke Laptop? It stops getting new notifications, but it can’t erase what it already showed or copied.",
             context.getString(R.string.browsers_confirm, "Laptop"),

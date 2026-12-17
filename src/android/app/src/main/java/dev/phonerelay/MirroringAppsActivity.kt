@@ -18,6 +18,7 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -37,6 +38,10 @@ class MirroringAppsActivity : ComponentActivity() {
     private lateinit var selectAll: Button
     private lateinit var deselectAll: Button
     private lateinit var icons: AppIcons
+    private lateinit var next: Button
+
+    /** Opened as the setup guide's step: only **Continue** counts as having reviewed the apps. */
+    private var setup = false
 
     /** Every installed app with its current selection, and the ones the search shows. */
     private var apps: List<MirroringAppSelection>? = null
@@ -73,6 +78,20 @@ class MirroringAppsActivity : ComponentActivity() {
             runtime.setAppSelected(app.packageName, selected)
             remember(setOf(app.packageName), selected)
         }
+        setup = intent.getBooleanExtra(SETUP, false)
+        findViewById<TextView>(R.id.mirroring_apps_step).apply {
+            isVisible = setup
+            text = SetupStep.APPS.count(context)
+        }
+        if (setup) findViewById<TextView>(R.id.mirroring_apps_summary).setText(R.string.setup_apps_text)
+        next =
+            findViewById<Button>(R.id.mirroring_apps_continue).apply {
+                isVisible = setup
+                setOnClickListener {
+                    runtime.mirror.appsReviewed()
+                    startActivity(SetupActivity.guide(this@MirroringAppsActivity))
+                }
+            }
         selectAll.setOnClickListener { setShown(true) }
         deselectAll.setOnClickListener { setShown(false) }
         findViewById<EditText>(R.id.mirroring_apps_search).doAfterTextChanged {
@@ -88,7 +107,7 @@ class MirroringAppsActivity : ComponentActivity() {
                     try {
                         apps = withContext(Dispatchers.IO) { runtime.mirror.appSelection() }
                         show()
-                        runtime.mirror.appsReviewed()
+                        if (setup) next.isEnabled = true else runtime.mirror.appsReviewed()
                     } catch (exception: Exception) {
                         if (exception is CancellationException) throw exception
                         // Inventory errors must not be mistaken for an empty or launcher-only list.
@@ -136,6 +155,10 @@ class MirroringAppsActivity : ComponentActivity() {
                 shown.isEmpty() -> getString(R.string.mirroring_apps_no_matches)
                 else -> resources.getQuantityString(R.plurals.mirroring_apps_matches, shown.size, shown.size)
             }
+    }
+
+    companion object {
+        const val SETUP = "setup"
     }
 }
 

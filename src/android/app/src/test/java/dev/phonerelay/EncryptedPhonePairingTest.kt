@@ -38,9 +38,9 @@ class EncryptedPhonePairingTest {
             for (approval in listOf(false, true)) {
                 val setup = PhonePairing(platform).setup
                 val code = if (approval) platform.approval() else platform.enrollment()
-                val preview = (setup.preview(code, platform.origin) as ScanOutcome.Ready).preview
+                val preview = (setup.preview(code) as ScanOutcome.Ready).preview
                 platform.loseAcknowledgement = true
-                assertEquals(SetupPhase.FAILED, setup.approve(preview, platform.origin).phase)
+                assertEquals(SetupPhase.FAILED, setup.approve(preview).phase)
                 val sent = platform.sent.last()
                 assertFalse(file.readText().contains(sent))
                 assertFalse(file.readText().contains("t".repeat(43)))

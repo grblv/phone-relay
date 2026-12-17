@@ -2,7 +2,6 @@ package dev.phonerelay
 
 import android.content.Intent
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -95,13 +94,13 @@ class MirroringActivity : ComponentActivity() {
 
     private fun run(action: HomeAction) {
         when (action) {
-            HomeAction.OPEN_NOTIFICATION_ACCESS -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            HomeAction.OPEN_NOTIFICATION_ACCESS -> openNotificationAccess()
             HomeAction.SELECT_APPS -> startActivity(Intent(this, MirroringAppsActivity::class.java))
-            HomeAction.PAIR_BROWSER -> startActivity(Intent(this, PairingActivity::class.java))
+            HomeAction.PAIR_BROWSER -> startActivity(SetupActivity.pairBrowser(this))
             HomeAction.REVIEW_BROWSERS -> startActivity(Intent(this, PairedBrowsersActivity::class.java))
             HomeAction.SYNC_NOW -> runtime.syncNow()
             // mirroringSettingsStatus never offers these here.
-            HomeAction.SET_UP, HomeAction.RETRY_CONNECTION, HomeAction.OPEN_MIRRORING,
+            HomeAction.SET_UP, HomeAction.SET_UP_AGAIN, HomeAction.RETRY_CONNECTION, HomeAction.OPEN_MIRRORING,
             HomeAction.OPEN_PHONE_CONNECTION,
             -> Unit
         }

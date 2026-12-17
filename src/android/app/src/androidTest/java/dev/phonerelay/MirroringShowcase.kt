@@ -12,7 +12,7 @@ import java.io.File
 
 /**
  * Screenshots of the **Notification mirroring** and **Select apps** screens for review. Runs only on an emulator
- * and only when asked with `-e mirroringShowcase <name>`. The first captures are the real not-set-up screen,
+ * and only when asked with `-e mirroringShowcase <name>`. The first captures are the real screen,
  * top and bottom; the others show states through the same mapping functions the app uses. Writes PNGs to the
  * app's files directory and changes no setting.
  */
@@ -29,10 +29,10 @@ class MirroringShowcase {
             instrumentation.startActivitySync(Intent(context, MirroringActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             settle()
-            capture("mirroring-not-set-up-$name")
+            capture("mirroring-current-$name")
             scroll(activity, bottom = true)
             settle()
-            capture("mirroring-not-set-up-bottom-$name")
+            capture("mirroring-current-bottom-$name")
             val states =
                 mapOf(
                     "synced" to

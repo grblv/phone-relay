@@ -2,7 +2,6 @@ package dev.phonerelay
 
 import android.app.AlertDialog
 import android.app.KeyguardManager
-import android.content.Intent
 import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -82,7 +81,7 @@ open class PairedBrowsersActivity : ComponentActivity() {
                 StatusAction(getString(action.label)) {
                     when (action) {
                         BrowsersAction.RETRY -> refresh()
-                        BrowsersAction.PAIR -> startActivity(Intent(this, PairingActivity::class.java))
+                        BrowsersAction.PAIR -> startActivity(SetupActivity.pairBrowser(this))
                     }
                 }
             }
