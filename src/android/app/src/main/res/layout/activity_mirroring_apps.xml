@@ -1,0 +1,112 @@
+<!-- The root takes the system bar insets as padding; the inner layout holds the screen's own gutter. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/mirroring_apps_screen"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/relay_background"
+    android:orientation="vertical">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingTop="20dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="16dp">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                style="@style/RelayTitle"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:accessibilityHeading="true"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="@string/mirroring_apps"
+                tools:targetApi="p" />
+            <ImageButton
+                android:id="@+id/mirroring_apps_info"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/mirroring_apps_about"
+                android:src="@drawable/ic_info" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/mirroring_apps_summary"
+            style="@style/RelayMeta"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:text="@string/mirroring_apps_summary" />
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/mirroring_apps_search_layout"
+            style="@style/Widget.PhoneRelay.TextInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:hint="@string/mirroring_apps_search"
+            app:endIconMode="clear_text"
+            app:startIconDrawable="@drawable/ic_search">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/mirroring_apps_search"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:maxLines="1"
+                android:textSize="14sp" />
+        </com.google.android.material.textfield.TextInputLayout>
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal">
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/mirroring_apps_select_all"
+                style="@style/Widget.PhoneRelay.Button.Small"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:enabled="false"
+                android:text="@string/mirroring_apps_select_all" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/mirroring_apps_deselect_all"
+                style="@style/Widget.PhoneRelay.Button.Small"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:enabled="false"
+                android:text="@string/mirroring_apps_deselect_all" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/mirroring_apps_status"
+            style="@style/RelaySettingSubtitle"
+            android:layout_marginTop="10dp"
+            android:accessibilityLiveRegion="polite"
+            android:maxLines="3"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:text="@string/mirroring_apps_loading" />
+        <!-- The panel wraps the list and stops at the bottom of the screen, where the list scrolls. -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="10dp"
+            android:layout_weight="1">
+            <ListView
+                android:id="@+id/mirroring_apps_list"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/panel"
+                android:choiceMode="multipleChoice"
+                android:divider="@color/relay_divider"
+                android:dividerHeight="1dp"
+                android:padding="1dp"
+                android:clipToPadding="true" />
+        </FrameLayout>
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,101 @@
+// @vitest-environment happy-dom
+import { afterEach, expect, test, vi } from 'vitest';
+import {
+  MirroringAuthorizationError,
+  mirroringRequest,
+} from '../../src/web/mirroringRequest';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** A JSON response streamed in many small chunks, with a hook before each one. */
+function streamedResponse(value: unknown, beforeChunk: () => void = () => {}) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const chunks = Array.from({ length: Math.ceil(bytes.length / 16) }, (_, i) =>
+    bytes.slice(i * 16, (i + 1) * 16),
+  );
+  let index = 0;
+  return {
+    chunks: chunks.length,
+    response: new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (index === chunks.length) return controller.close();
+          beforeChunk();
+          controller.enqueue(chunks[index++]!);
+        },
+      }),
+    ),
+  };
+}
+
+const payload = { records: Array.from({ length: 40 }, (_, i) => `r${i}`) };
+
+test('durable current checks do not grow with the number of response chunks', async () => {
+  const streamed = streamedResponse(payload);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => streamed.response),
+  );
+  const current = vi.fn(async () => true);
+  const request = mirroringRequest(() => true);
+  expect(await request('/snapshots', undefined, current)).toEqual(payload);
+  expect(streamed.chunks).toBeGreaterThan(10);
+  // Before HTTP, after headers and after the complete body.
+  expect(current).toHaveBeenCalledTimes(3);
+});
+
+test('sign-out while a response streams stops reading it', async () => {
+  let authorized = true;
+  let read = 0;
+  const streamed = streamedResponse(payload, () => {
+    if (++read === 3) authorized = false;
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => streamed.response),
+  );
+  const request = mirroringRequest(() => authorized);
+  await expect(request('/snapshots')).rejects.toThrow(
+    'Receiver response rejected.',
+  );
+  expect(read).toBeLessThan(streamed.chunks);
+});
+
+test('a lifetime superseded while its response streams gets no result', async () => {
+  let live = true;
+  let chunks = 0;
+  const streamed = streamedResponse(payload, () => {
+    // The stream can prefetch one chunk. By the third pull the reader is active.
+    if (++chunks === 3) live = false;
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => streamed.response),
+  );
+  const request = mirroringRequest(() => true);
+  await expect(
+    request('/snapshots', undefined, async () => live),
+  ).rejects.toBeInstanceOf(MirroringAuthorizationError);
+  expect(chunks).toBe(streamed.chunks);
+});
+
+test('only a refused Tailscale login reads as one, not a revoked browser or an unknown phone', async () => {
+  const request = mirroringRequest(() => true);
+  const answer = (status: number, body: unknown) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(body), { status })),
+    );
+  for (const status of [401, 403]) {
+    answer(status, { error: 'Refused', code: 'tailscale-login' });
+    await expect(request('/session')).rejects.toBeInstanceOf(
+      MirroringAuthorizationError,
+    );
+  }
+  answer(403, { error: 'Active paired browser required' });
+  const revoked = await request('/snapshots').catch((error: unknown) => error);
+  expect(revoked).toBeInstanceOf(Error);
+  expect(revoked).not.toBeInstanceOf(MirroringAuthorizationError);
+});

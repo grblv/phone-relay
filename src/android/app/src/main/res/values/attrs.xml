@@ -1,0 +1,17 @@
+<resources>
+    <!-- Default style of StatusCard, set by Theme.PhoneRelay. -->
+    <attr name="statusCardStyle" format="reference" />
+
+    <declare-styleable name="SettingItem">
+        <attr name="settingTitle" format="string" />
+        <attr name="settingSubtitle" format="string" />
+        <attr name="settingKind" format="enum">
+            <!-- A switch: tapping the row changes it. -->
+            <enum name="toggle" value="0" />
+            <!-- Opens another screen. -->
+            <enum name="link" value="1" />
+            <!-- Does something on this screen. -->
+            <enum name="action" value="2" />
+        </attr>
+    </declare-styleable>
+</resources>

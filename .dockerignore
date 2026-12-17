@@ -1,0 +1,16 @@
+# Allowlist: the app package build needs only the receiver and the dashboard. Local
+# configuration, receiver state and enrollment codes never enter the build context.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/web/
+!src/tailnet/
+**/node_modules
+**/dist
+**/lib
+**/.env*
+**/*.sqlite*
+**/enrollment-code.*
+src/tailnet/runtime
+src/tailnet/config.json

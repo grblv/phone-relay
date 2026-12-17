@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source src/android/env.sh
+
+umask 077
+run=$(mktemp -d)
+trap 'rm -rf -- "$run"' EXIT
+export NOTIFICATION_INTEROP_FILE="$run/notification.json"
+export SILENT_INTEROP_FILE="$run/silent.json"
+export RICH_INTEROP_FILE="$run/rich.json"
+export BOUNDED_INTEROP_DIRECTORY="$run/bounded"
+export TEXT_INTEROP_FILE="$run/text.json"
+export TEXT_OPENED_FILE="$run/text-opened.json"
+export INTEROP_ARTIFACT_DIRECTORY="$run"
+
+npm exec -- vitest run tests/tailnet/software-phone.test.ts -t '^\[interop:text\]'
+[[ -s "$TEXT_INTEROP_FILE" ]] || { echo "Missing sealed text" >&2; exit 1; }
+
+nice -n 15 ionice -c 3 src/android/gradlew -p src/android \
+  :app:testDebugUnitTest --rerun \
+  --tests dev.phonerelay.NotificationPublicationTest \
+  --tests dev.phonerelay.SilentNotificationPublicationTest \
+  --tests dev.phonerelay.RichNotificationPublicationTest \
+  --tests dev.phonerelay.BoundedNotificationPublicationTest \
+  --tests dev.phonerelay.TextCollectorTest
+
+for file in "$run"/{notification,silent,rich,text-opened}.json \
+  "$run"/bounded/{keys,native-evidence,revocation-1,revocation-2}.json \
+  "$run"/bounded/publication-{1..4}.jsonl; do
+  [[ -s "$file" ]] || { echo "Missing JVM export: ${file#"$run"/}" >&2; exit 1; }
+done
+
+npm run build --workspace @phone-relay/web
+cases=(publication silent rich bounded)
+pattern=$(IFS='|'; echo "${cases[*]}")
+npm exec -- vitest run tests/tailnet/pairing.test.ts -t "^\\[interop:($pattern)\\]" \
+  --reporter=default --reporter=json --outputFile.json="$run/results.json"
+
+# Vitest can exit successfully with skipped or filtered-out tests.
+node --input-type=commonjs - "$run/results.json" "${cases[@]}" <<'JS'
+const [report, ...cases] = process.argv.slice(2);
+const tests = require(report).testResults.flatMap(file => file.assertionResults);
+for (const name of cases) {
+  const found = tests.filter(test => test.title.startsWith(`[interop:${name}]`));
+  if (found.length !== 1 || found[0].status !== 'passed') {
+    throw new Error(`Expected one passing interop test: ${name}`);
+  }
+}
+console.log(`Interop: the sealed text and all ${cases.length} required JVM-to-Chromium cases passed.`);
+JS

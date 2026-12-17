@@ -1,0 +1,26 @@
+[Unit]
+Description=Phone Relay private receiver (container)
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Container]
+Image=localhost/phone-relay-receiver:@TAG@
+ContainerName=phone-relay-receiver
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+UserNS=keep-id
+Volume=@DATA_DIR@/container-config.json:/config/config.json:ro,z
+Volume=@DATA_DIR@/state:/data:z
+PublishPort=127.0.0.1:@PORT@:3000
+
+[Service]
+Slice=app.slice
+MemoryMax=256M
+CPUQuota=50%
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

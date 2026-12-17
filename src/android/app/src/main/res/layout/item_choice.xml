@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One choice in a drop-down list. -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/RelayText"
+    android:gravity="center_vertical"
+    android:minHeight="48dp"
+    android:paddingStart="16dp"
+    android:paddingEnd="16dp" />

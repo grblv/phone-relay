@@ -1,0 +1,16 @@
+<resources>
+    <color name="relay_background">#0B0B0C</color>
+    <color name="relay_surface">#141415</color>
+    <color name="relay_border">#262628</color>
+    <color name="relay_divider">#1F1F21</color>
+    <color name="relay_line">#3A3A3D</color>
+    <color name="relay_text">#EDEDED</color>
+    <color name="relay_muted">#A1A1A6</color>
+    <color name="relay_faint">#8A8A8F</color>
+    <color name="relay_on_accent">#0B0B0C</color>
+    <color name="relay_unknown">#6E6E73</color>
+    <color name="tone_waiting">#E5B567</color>
+    <color name="tone_action">#8AB4F8</color>
+    <color name="tone_failed">#F28B82</color>
+    <color name="tone_off">#8A8A8F</color>
+</resources>

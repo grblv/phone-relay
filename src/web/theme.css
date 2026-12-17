@@ -1,0 +1,35 @@
+/* Keep color-scheme and light-dark() in one render-blocking entry: CSS lowering
+   needs shared helpers, and the saved theme must apply before React loads. */
+:root {
+  color-scheme: light dark;
+  --background: light-dark(#f4f4f5, #0b0b0c);
+  --foreground: light-dark(#18181b, #ededed);
+  --muted-foreground: light-dark(#52525b, #a1a1a6);
+  --faint-foreground: light-dark(#6b6b73, #8a8a8f);
+  --border: light-dark(#e4e4e7, #262628);
+  --divider: light-dark(#eeeef0, #1f1f21);
+  --line: light-dark(#d4d4d8, #3a3a3d);
+  --surface: light-dark(#ffffff, #141415);
+  --surface-raised: light-dark(#fafafa, #111112);
+  --primary: light-dark(#18181b, #ededed);
+  --primary-foreground: light-dark(#ffffff, #0b0b0c);
+  --focus: light-dark(#1d5fc2, #8ab4f8);
+  --error: light-dark(#b3261e, #f28b82);
+  /* A relay part this browser cannot see: a hollow ring, 3:1 on the surface. */
+  --unknown: light-dark(#8a8a8f, #6e6e73);
+  /* Status tones: neutral when fine, colour only when something needs the owner.
+     Each passes 4.5:1 on --surface and --background (tests/web/status-line.test.tsx). */
+  --tone-ok: light-dark(#18181b, #ededed);
+  --tone-waiting: light-dark(#8a5a00, #e5b567);
+  --tone-action: light-dark(#1d5fc2, #8ab4f8);
+  --tone-failed: light-dark(#b3261e, #f28b82);
+  --tone-off: light-dark(#6b6b73, #8a8a8f);
+  color: var(--foreground);
+  background: var(--background);
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}

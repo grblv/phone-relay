@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="35" android:viewportHeight="35">
+    <!-- A transparent arrow cut out of a white disc; Android supplies the tint. -->
+    <group android:scaleX="0.8333333" android:scaleY="0.8333333" android:translateX="2.9166667" android:translateY="2.9166667">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M17.5,0A17.5,17.5 0,1 1,17.5,35A17.5,17.5 0,1 1,17.5,0ZM12.6125 24.6375 10.3875 22.3875 19.4875 13.3125H10.4625V10.3625H23.2125L24.6125 11.7875V24.5625H21.6875V15.5625Z" />
+    </group>
+</vector>

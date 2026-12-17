@@ -1,0 +1,181 @@
+<resources>
+    <style name="Theme.PhoneRelay.Platform" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">@color/relay_background</item>
+        <item name="android:navigationBarColor">@color/relay_background</item>
+    </style>
+    <!-- Night Line: neutral greys, the text colour as the accent, no text above 15 sp. -->
+    <style name="Theme.PhoneRelay" parent="Theme.PhoneRelay.Platform">
+        <item name="colorPrimary">@color/relay_accent</item>
+        <item name="colorOnPrimary">@color/relay_on_accent</item>
+        <item name="colorSecondary">@color/relay_accent</item>
+        <item name="colorOnSecondary">@color/relay_on_accent</item>
+        <item name="colorSurface">@color/relay_surface</item>
+        <item name="colorOnSurface">@color/relay_text</item>
+        <item name="colorOnSurfaceVariant">@color/relay_muted</item>
+        <item name="colorSurfaceContainerLow">@color/relay_surface</item>
+        <item name="colorSurfaceContainer">@color/relay_surface</item>
+        <!-- Unchecked switch tracks and other high containers use the border grey. -->
+        <item name="colorSurfaceContainerHigh">@color/relay_border</item>
+        <item name="colorSurfaceContainerHighest">@color/relay_border</item>
+        <item name="colorPrimaryContainer">@color/relay_border</item>
+        <item name="colorOnPrimaryContainer">@color/relay_text</item>
+        <!-- Unchecked switch thumbs and outlines: must stand out from relay_border tracks. -->
+        <item name="colorOutline">@color/relay_faint</item>
+        <item name="colorOutlineVariant">@color/relay_border</item>
+        <item name="colorError">@color/tone_failed</item>
+        <item name="android:colorBackground">@color/relay_background</item>
+        <item name="bottomSheetDialogTheme">@style/ThemeOverlay.PhoneRelay.BottomSheet</item>
+        <item name="statusCardStyle">@style/Widget.PhoneRelay.StatusCard</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:colorAccent">@color/relay_accent</item>
+        <item name="android:windowBackground">@color/relay_background</item>
+        <item name="android:textColorPrimary">@color/relay_text</item>
+        <item name="android:textColorSecondary">@color/relay_muted</item>
+    </style>
+
+    <style name="RelayText" parent="android:style/Widget.TextView">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textColor">@color/relay_text</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:lineSpacingMultiplier">1.3</item>
+        <item name="android:breakStrategy">high_quality</item>
+    </style>
+    <!-- A screen's title, the largest text in the app. -->
+    <style name="RelayTitle" parent="RelayText">
+        <item name="android:minHeight">44dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:lineSpacingMultiplier">1.15</item>
+    </style>
+    <!-- A small meta line or note, such as a status's subtitle and time. Digits line up in tabular figures. -->
+    <style name="RelayMeta" parent="RelayText">
+        <item name="android:textColor">@color/relay_faint</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+    </style>
+    <!-- A sentence-case heading over a group. -->
+    <style name="RelayHeading" parent="RelayText">
+        <item name="android:layout_marginTop">20dp</item>
+        <item name="android:paddingStart">4dp</item>
+        <item name="android:paddingEnd">4dp</item>
+        <item name="android:paddingBottom">8dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/relay_muted</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+    <style name="RelaySettingTitle" parent="RelayText">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:lineSpacingMultiplier">1.15</item>
+        <item name="android:maxLines">2</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+    <style name="RelaySettingSubtitle" parent="RelayText">
+        <item name="android:layout_marginTop">2dp</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:textColor">@color/relay_faint</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:lineSpacingMultiplier">1.15</item>
+        <item name="android:maxLines">2</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+    <style name="RelayTestStep" parent="RelayText">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center_horizontal</item>
+        <item name="android:drawablePadding">6dp</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+    <!-- Rows grouped on one panel, divided by hairlines. -->
+    <style name="RelayPanel">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:background">@drawable/panel</item>
+        <item name="android:divider">@drawable/panel_divider</item>
+        <item name="android:showDividers">middle</item>
+    </style>
+    <!-- A row on a panel: inset from the panel's edge. -->
+    <style name="RelayRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">8dp</item>
+    </style>
+
+    <!-- The one main action on a screen, filled in the accent. -->
+    <style name="Widget.PhoneRelay.Button" parent="Widget.Material3.Button">
+        <item name="android:minHeight">48dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="cornerRadius">12dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+    <style name="Widget.PhoneRelay.Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:minHeight">48dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="cornerRadius">12dp</item>
+        <item name="strokeColor">@color/button_outline</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+    <!-- A small control in a row, such as Select all. -->
+    <style name="Widget.PhoneRelay.Button.Small" parent="Widget.PhoneRelay.Button.Outlined">
+        <item name="android:minHeight">36dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingLeft">12dp</item>
+        <item name="android:paddingRight">12dp</item>
+        <item name="cornerRadius">8dp</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+    <!-- Deletes or revokes: outlined faintly in the failed tone. -->
+    <style name="Widget.PhoneRelay.Button.Danger" parent="Widget.PhoneRelay.Button.Small">
+        <item name="android:minHeight">40dp</item>
+        <item name="strokeColor">@color/button_danger_stroke</item>
+        <item name="android:textColor">@color/button_danger_text</item>
+        <item name="rippleColor">@color/button_danger_stroke</item>
+    </style>
+    <style name="Widget.PhoneRelay.Button.Text" parent="Widget.Material3.Button.TextButton">
+        <item name="android:minHeight">44dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+    <style name="Widget.PhoneRelay.TextInput" parent="Widget.Material3.TextInputLayout.OutlinedBox">
+        <item name="boxStrokeColor">@color/text_input_stroke</item>
+        <item name="boxBackgroundColor">@color/relay_surface</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.PhoneRelay.Control</item>
+        <item name="hintTextColor">@color/relay_muted</item>
+        <item name="android:textColorHint">@color/relay_faint</item>
+    </style>
+    <style name="ShapeAppearance.PhoneRelay.Control" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">10dp</item>
+    </style>
+
+    <style name="ThemeOverlay.PhoneRelay.BottomSheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/Widget.PhoneRelay.BottomSheet</item>
+    </style>
+    <style name="Widget.PhoneRelay.BottomSheet" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="backgroundTint">@color/relay_surface</item>
+    </style>
+    <style name="Widget.PhoneRelay.StatusCard" parent="Widget.Material3.CardView.Outlined">
+        <item name="cardBackgroundColor">@color/relay_surface</item>
+        <item name="strokeColor">@color/relay_border</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="cardCornerRadius">14dp</item>
+        <item name="contentPadding">16dp</item>
+    </style>
+</resources>

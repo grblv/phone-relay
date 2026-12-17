@@ -1,0 +1,8 @@
+{
+  "origin": "https://skylab.example-tailnet.ts.net",
+  "ownerId": "REPLACE_WITH_EXISTING_OWNER_ID",
+  "ownerLogin": "REPLACE_WITH_OWNER_TAILSCALE_LOGIN",
+  "databaseFile": "/absolute/private/phone-relay/receiver.sqlite",
+  "webDirectory": "/absolute/path/to/phone-relay/src/web/dist",
+  "port": 3000
+}

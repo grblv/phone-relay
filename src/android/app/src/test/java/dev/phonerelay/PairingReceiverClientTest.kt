@@ -1,0 +1,171 @@
+package dev.phonerelay
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+class PairingReceiverClientTest {
+    private fun refusal(
+        status: Int,
+        body: String,
+    ): Exception =
+        runBlocking {
+            val client =
+                PairingReceiverClient(
+                    "https://skylab.example.ts.net",
+                    openConnection = { url ->
+                        object : HttpURLConnection(url) {
+                            override fun connect() {}
+
+                            override fun disconnect() {}
+
+                            override fun usingProxy() = false
+
+                            override fun getResponseCode() = status
+
+                            override fun getErrorStream() = body.byteInputStream()
+                        }
+                    },
+                )
+            try {
+                client.call("/api/mirroring/session")
+                error("The receiver refused the request")
+            } catch (exception: ReceiverOperationRejected) {
+                exception
+            }
+        }
+
+    @Test
+    fun onlyTheReceiversLoginCodeMarksARefusedTailscaleLogin() {
+        for (status in listOf(401, 403)) {
+            assertTrue(refusal(status, """{"error":"Refused","code":"tailscale-login"}""").credentialsRejected())
+        }
+        // An unknown phone, a bad phone signature or a revoked browser.
+        for (status in listOf(401, 403)) {
+            assertFalse(refusal(status, """{"error":"Valid phone signature required"}""").credentialsRejected())
+        }
+        assertFalse(refusal(401, "not json").credentialsRejected())
+    }
+
+    @Test
+    fun ownerRequestsCarryNoBearerTokenBecauseServeIdentifiesTheOwner() =
+        runBlocking {
+            var connection: HttpURLConnection? = null
+            val client =
+                PairingReceiverClient(
+                    "https://skylab.example.ts.net",
+                    openConnection = { url ->
+                        object : HttpURLConnection(url) {
+                            override fun connect() {}
+
+                            override fun disconnect() {}
+
+                            override fun usingProxy() = false
+
+                            override fun getOutputStream() = ByteArrayOutputStream()
+
+                            override fun getResponseCode() = 200
+
+                            override fun getInputStream() = """{"accepted":true}""".byteInputStream()
+                        }.also { connection = it }
+                    },
+                )
+
+            val result = client.call("/api/mirroring/records", JSONObject().put("jws", "synthetic-command"))
+
+            assertTrue(result.getBoolean("accepted"))
+            assertNull(connection!!.getRequestProperty("Authorization"))
+        }
+
+    @Test
+    fun lostConsentDuringOutputStreamAcquisitionCannotTransmitApprovalEvenWithoutCancellation() =
+        runBlocking {
+            val consent = AtomicBoolean(true)
+            val bytes = ByteArrayOutputStream()
+            var disconnected = false
+            val client =
+                PairingReceiverClient(
+                    "https://skylab.example.ts.net",
+                    openConnection = { url ->
+                        object : HttpURLConnection(url) {
+                            override fun connect() {}
+
+                            override fun disconnect() {
+                                disconnected = true
+                            }
+
+                            override fun usingProxy() = false
+
+                            override fun getOutputStream(): ByteArrayOutputStream {
+                                consent.set(false)
+                                return bytes
+                            }
+                        }
+                    },
+                )
+            val result =
+                runCatching {
+                    client.call("/api/mirroring/approvals", JSONObject().put("jws", "synthetic-saved-approval")) { consent.get() }
+                }
+            assertTrue(result.exceptionOrNull() is IllegalStateException)
+            assertEquals(0, bytes.size())
+            assertTrue(disconnected)
+        }
+
+    @Test
+    fun cancellationWhileAcquiringTheOutputStreamCannotTransmitTheSavedApproval() =
+        runBlocking {
+            val acquiring = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            val bytes = ByteArrayOutputStream()
+            var disconnected = false
+            val client =
+                PairingReceiverClient(
+                    "https://skylab.example.ts.net",
+                    openConnection = { url ->
+                        object : HttpURLConnection(url) {
+                            override fun connect() {}
+
+                            override fun disconnect() {
+                                disconnected = true
+                            }
+
+                            override fun usingProxy() = false
+
+                            override fun getOutputStream(): ByteArrayOutputStream {
+                                acquiring.complete(Unit)
+                                check(release.await(5, TimeUnit.SECONDS))
+                                return bytes
+                            }
+
+                            override fun getResponseCode() = 200
+
+                            override fun getInputStream() = """{"requestId":"synthetic-request"}""".byteInputStream()
+                        }
+                    },
+                )
+            val approval = async { client.call("/api/mirroring/approvals", JSONObject().put("jws", "synthetic-saved-approval")) }
+            try {
+                withTimeout(5_000) { acquiring.await() }
+                approval.cancel()
+            } finally {
+                release.countDown()
+            }
+            withTimeout(5_000) { approval.join() }
+            assertTrue(approval.isCancelled)
+            assertEquals(0, bytes.size())
+            assertTrue(disconnected)
+        }
+}

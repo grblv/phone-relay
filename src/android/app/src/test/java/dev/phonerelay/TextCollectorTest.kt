@@ -1,0 +1,183 @@
+package dev.phonerelay
+
+import com.nimbusds.jose.EncryptionMethod
+import com.nimbusds.jose.JWEAlgorithm
+import com.nimbusds.jose.JWEHeader
+import com.nimbusds.jose.JWEObject
+import com.nimbusds.jose.Payload
+import com.nimbusds.jose.crypto.DirectEncrypter
+import com.nimbusds.jose.util.Base64URL
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.io.IOException
+
+class TextCollectorTest {
+    private val now = 1_800_000_000_000L
+    private val keys = mapOf("laptop" to ByteArray(32) { 1 }, "desktop" to ByteArray(32) { 2 })
+
+    /** The receiver's waiting texts: ID to browser and JWE. */
+    private val waiting = linkedMapOf<String, Pair<String, String>>()
+    private val requests = mutableListOf<String>()
+    private val received = mutableListOf<ReceivedText>()
+    private var acknowledge = true
+
+    private val ports =
+        object : TextCollectionPorts {
+            override fun identity() =
+                JSONObject().put("origin", "https://receiver.example.ts.net").put("owner", "owner").put("installation", "phone")
+
+            override fun pairedBrowsers() = keys.keys
+
+            override fun textKey(browserId: String) = keys.getValue(browserId)
+
+            override fun sign(command: JSONObject) = command.toString()
+
+            override fun knows(id: String) = received.any { it.id == id }
+
+            override fun receive(text: ReceivedText) {
+                received.add(text)
+            }
+
+            override suspend fun call(
+                path: String,
+                body: JSONObject?,
+            ): JSONObject {
+                requests.add(path)
+                return when {
+                    path.startsWith("/api/mirroring/texts/collected") -> {
+                        if (!acknowledge) throw IOException("Lost")
+                        val command = JSONObject(body!!.getString("jws"))
+                        assertEquals("collect-texts", command.getString("type"))
+                        assertEquals("phone", command.getString("installation"))
+                        val ids = command.getJSONArray("ids")
+                        for (index in 0 until ids.length()) waiting.remove(ids.getString(index))
+                        JSONObject().put("collected", true)
+                    }
+                    path.startsWith("/api/mirroring/texts/") ->
+                        JSONObject().put("jwe", waiting[path.substringAfterLast('/')]?.second ?: throw ReceiverOperationRejected(404))
+                    else ->
+                        JSONObject().put("version", "v1").put(
+                            "texts",
+                            JSONArray(waiting.map { (id, text) -> JSONObject().put("id", id).put("browserId", text.first) }),
+                        )
+                }
+            }
+        }
+
+    private fun send(
+        id: String,
+        browserId: String = "laptop",
+        key: ByteArray = keys.getValue("laptop"),
+        change: JSONObject.() -> Unit = {},
+    ) {
+        val content =
+            JSONObject().put("protocol", PairingProtocol.VERSION).put("type", "text-to-phone")
+                .put("origin", "https://receiver.example.ts.net").put("owner", "owner").put("installation", "phone")
+                .put("browserId", browserId).put("id", id).put("text", " Buy milk\n").put("sentAt", now - 1_000).apply(change)
+        val jwe =
+            JWEObject(JWEHeader.Builder(JWEAlgorithm.DIR, EncryptionMethod.A256GCM).keyID(browserId).build(), Payload(content.toString()))
+                .apply { encrypt(DirectEncrypter(key)) }.serialize()
+        waiting[id] = browserId to jwe
+    }
+
+    private fun collect(after: String? = null) = runBlocking { TextCollector(ports) { now }.collect(after) }
+
+    @Test
+    fun aWaitingTextIsSavedAsSentAndThenAcknowledged() {
+        send("a")
+        assertEquals("v1", collect("v0"))
+        assertEquals("/api/mirroring/texts?after=v0", requests.first())
+        assertEquals(listOf(ReceivedText("a", " Buy milk\n", "laptop", now - 1_000)), received)
+        assertEquals(emptySet<String>(), waiting.keys)
+    }
+
+    /** Part of `scripts/test-interop`, which checks that this ran. */
+    @Test
+    fun theAppOpensATextThatTheDashboardsOwnCodeSealed() {
+        val file = System.getenv("TEXT_INTEROP_FILE")
+        assumeTrue(file != null)
+        val sealed = JSONObject(File(file!!).readText())
+        waiting["sealed"] = sealed.getString("browserId") to sealed.getString("jwe")
+        val dashboard =
+            object : TextCollectionPorts by ports {
+                override fun identity() =
+                    JSONObject().put(
+                        "origin",
+                        sealed.getString("origin"),
+                    ).put("owner", sealed.getString("owner")).put("installation", "phone")
+
+                override fun textKey(browserId: String) = Base64URL(sealed.getString("textKey")).decode()
+            }
+        runBlocking { TextCollector(dashboard).collect() }
+        assertEquals(" Zażółć 😀\n\"https://example.com\"\u0001 ", received.single().text)
+        File(System.getenv("TEXT_OPENED_FILE")!!).writeText(received.single().text)
+    }
+
+    @Test
+    fun withNothingWaitingThereIsNothingToAcknowledge() {
+        collect()
+        assertEquals(listOf("/api/mirroring/texts"), requests)
+    }
+
+    @Test
+    fun aLostAcknowledgementIsSentAgainWithoutReceivingTheTextTwice() {
+        send("a")
+        acknowledge = false
+        assertThrows(IOException::class.java) { collect() }
+        assertEquals(1, received.size)
+        acknowledge = true
+        collect()
+        assertEquals(1, received.size)
+        assertEquals(emptySet<String>(), waiting.keys)
+    }
+
+    @Test
+    fun aTextThatIsNotAuthenticIsNeitherShownNorAcknowledged() {
+        send("stranger", browserId = "stranger")
+        // Written with another browser's key.
+        send("forged", key = keys.getValue("desktop"))
+        send("renamed") { put("id", "a") }
+        send("moved") { put("browserId", "desktop") }
+        send("elsewhere") { put("installation", "another") }
+        send("other-type") { put("type", "notification-details") }
+        send("blank") { put("text", " \n") }
+        send("long") { put("text", "a".repeat(16_001)) }
+        send("old") { put("sentAt", now - 24 * 3_600_000L) }
+        waiting["garbage"] = "laptop" to "a.b.c"
+        val sent = waiting.keys.toSet()
+        send("good")
+        collect()
+        assertEquals(listOf("good"), received.map { it.id })
+        assertEquals(sent, waiting.keys)
+    }
+
+    @Test
+    fun anUnchangedListIsNotReadAgain() {
+        send("forged", key = keys.getValue("desktop"))
+        collect("v1")
+        assertEquals(listOf("/api/mirroring/texts?after=v1"), requests)
+    }
+
+    @Test
+    fun aTextRemovedInTheBrowserMeanwhileIsSkipped() {
+        send("a")
+        send("b")
+        val listing = waiting.toMap()
+        val racing =
+            object : TextCollectionPorts by ports {
+                override suspend fun call(
+                    path: String,
+                    body: JSONObject?,
+                ) = ports.call(path, body).also { if (path == "/api/mirroring/texts") waiting.remove("a") }
+            }
+        runBlocking { TextCollector(racing) { now }.collect() }
+        assertEquals(setOf("a", "b"), listing.keys)
+        assertEquals(listOf("b"), received.map { it.id })
+    }
+}

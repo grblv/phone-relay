@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.PhoneRelay.Platform" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">@color/relay_background</item>
+        <item name="android:navigationBarColor">@color/relay_background</item>
+    </style>
+</resources>

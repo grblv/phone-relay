@@ -1,0 +1,70 @@
+import { loginRefusedCode, notificationLimits } from '../tailnet/contracts.js';
+
+export class MirroringAuthorizationError extends Error {}
+
+/** Held long-polls need a longer timeout and cancellation when the tab hides. */
+export type RequestOptions = { timeoutMs?: number; signal?: AbortSignal };
+
+// Shared transport adapter. Tailscale Serve attaches the owner's login, so requests
+// carry no credentials of their own. No server/library error text reaches the UI.
+export function mirroringRequest(authorized: () => boolean) {
+  return async <T>(
+    path: string,
+    body?: unknown,
+    current: () => boolean | Promise<boolean> = () => true,
+    options: RequestOptions = {},
+  ): Promise<T> => {
+    const live = async () => authorized() && (await current());
+    if (!(await live())) throw new MirroringAuthorizationError();
+    const response = await fetch(`/api/mirroring${path}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: options.signal
+        ? AbortSignal.any([
+            AbortSignal.timeout(options.timeoutMs ?? 15_000),
+            options.signal,
+          ])
+        : AbortSignal.timeout(options.timeoutMs ?? 15_000),
+    });
+    // An unknown phone or a revoked browser also gets 401 or 403; only the receiver's code marks a refused login.
+    if (
+      (response.status === 401 || response.status === 403) &&
+      (await response.json().catch(() => undefined))?.code === loginRefusedCode
+    )
+      throw new MirroringAuthorizationError();
+    if (!response.ok || !(await live()))
+      throw new Error('Receiver unavailable.');
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error('Receiver response unavailable.');
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        // Per chunk, only the cheap authorization check: sign-out stops the read at
+        // once, and the durable `current` check runs once the body is complete.
+        if (size > notificationLimits.requestBytes || !authorized())
+          throw new Error('Receiver response rejected.');
+        chunks.push(value);
+      }
+    } catch {
+      await reader.cancel().catch(() => {});
+      throw new Error('Receiver response rejected.');
+    } finally {
+      reader.releaseLock();
+    }
+    if (!(await live())) throw new MirroringAuthorizationError();
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return JSON.parse(new TextDecoder().decode(bytes)) as T;
+  };
+}

@@ -1,0 +1,36 @@
+# Local credentials and agent configuration
+/.aws/
+/.claude/
+/.codex/
+
+# Local environment values
+.env
+.env.*
+
+# Build output and local tooling
+node_modules/
+dist/
+lib/
+coverage/
+*-debug.log
+.firebase/
+.firebaserc
+src/android/.gradle/
+src/android/.kotlin/
+src/android/**/build/
+src/android/local.properties
+src/android/app/google-services.json
+*.jks
+*.keystore
+service-account*.json
+
+# Private tailnet receiver state and operator enrollment material
+src/tailnet/runtime/
+src/tailnet/config.json
+push-key.json
+enrollment-code.json
+enrollment-code.png
+*.sqlite*
+
+# Receiver host settings for scripts/receiver
+deploy.env

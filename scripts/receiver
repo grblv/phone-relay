@@ -1,0 +1,384 @@
+#!/usr/bin/env bash
+# Install, deploy and operate the private tailnet receiver on its host.
+# Runs from the workstation; drives the host over SSH with
+# src/tailnet/deploy/remote.sh. See src/tailnet/README.md, "Receiver image".
+#
+#   scripts/receiver install  [--dry-run]
+#   scripts/receiver deploy   [--dry-run] [--yes]
+#   scripts/receiver status
+#   scripts/receiver rollback [--dry-run] [--yes]
+#   scripts/receiver prune    [--keep N] [--dry-run] [--yes]
+#
+# Settings come from the git-ignored deploy.env (see deploy.env.example).
+# Deploying, rolling back and pruning change the live receiver: run them only
+# with the owner's approval.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+remote_sh=$root/src/tailnet/deploy/remote.sh
+template=$root/src/tailnet/deploy/phone-relay-receiver.container.in
+image_name=phone-relay-receiver
+dry_run=0
+assume_yes=0
+keep=3
+
+die() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+usage() {
+  sed -n '6,10p' "$0" | sed 's/^# \{0,1\}//'
+  exit "${1:-0}"
+}
+
+load_settings() {
+  [[ -f $root/deploy.env ]] || die "missing deploy.env; copy deploy.env.example and fill it in"
+  set -a
+  # shellcheck source=/dev/null
+  source "$root/deploy.env"
+  set +a
+  : "${RECEIVER_SSH:?set in deploy.env}" "${RECEIVER_DATA_DIR:?set in deploy.env}"
+  : "${RECEIVER_ORIGIN:?set in deploy.env}"
+  RECEIVER_PORT=${RECEIVER_PORT:-3000}
+  RECEIVER_SMOKE_PORT=${RECEIVER_SMOKE_PORT:-3100}
+  RECEIVER_UNIT=${RECEIVER_UNIT:-phone-relay-receiver-container}
+  RECEIVER_LEGACY_UNIT=${RECEIVER_LEGACY_UNIT:-phone-relay-receiver}
+  [[ $RECEIVER_ORIGIN =~ ^https://[a-z0-9.-]+\.ts\.net$ ]] ||
+    die "RECEIVER_ORIGIN must be https://<host>.ts.net"
+  [[ $RECEIVER_DATA_DIR == /* ]] || die "RECEIVER_DATA_DIR must be absolute"
+}
+
+# The helper script with its settings prepended, so values never appear on the
+# remote command line (which tailscaled logs).
+payload() {
+  printf 'export RECEIVER_DATA_DIR=%q RECEIVER_ORIGIN=%q RECEIVER_PORT=%q\n' \
+    "$RECEIVER_DATA_DIR" "$RECEIVER_ORIGIN" "$RECEIVER_PORT"
+  printf 'export RECEIVER_SMOKE_PORT=%q RECEIVER_UNIT=%q RECEIVER_LEGACY_UNIT=%q\n' \
+    "$RECEIVER_SMOKE_PORT" "$RECEIVER_UNIT" "$RECEIVER_LEGACY_UNIT"
+  if [[ ${1:-} == install ]]; then
+    printf 'export RECEIVER_OWNER_ID=%q RECEIVER_OWNER_LOGIN=%q\n' \
+      "${RECEIVER_OWNER_ID:-}" "${RECEIVER_OWNER_LOGIN:-}"
+  fi
+  cat "$remote_sh"
+}
+
+remote() {
+  # shellcheck disable=SC2029 # arguments are expanded locally on purpose
+  payload | ssh -o BatchMode=yes "$RECEIVER_SSH" \
+    "f=\$(mktemp) && cat >\"\$f\" && bash \"\$f\" $(printf '%q ' "$@") </dev/null; rc=\$?; rm -f \"\$f\"; exit \$rc"
+}
+
+# Interactive variant for sudo prompts: upload first, then run with a terminal.
+remote_tty() {
+  local file
+  file=$(payload install | ssh -o BatchMode=yes "$RECEIVER_SSH" \
+    'umask 077; f=$(mktemp) && cat >"$f" && echo "$f"')
+  # shellcheck disable=SC2029
+  ssh -t "$RECEIVER_SSH" "bash $file $(printf '%q ' "$@"); rc=\$?; rm -f $file; exit \$rc"
+}
+
+field() { sed -n "s/^$1=//p" <<<"$2" | head -1; }
+
+render_unit() {
+  sed -e "s#@TAG@#$1#" -e "s#@DATA_DIR@#$RECEIVER_DATA_DIR#" \
+    -e "s#@PORT@#$RECEIVER_PORT#" "$template"
+}
+
+confirm() {
+  [[ $assume_yes == 1 ]] && return 0
+  local answer
+  read -r -p "$1 [y/N] " answer </dev/tty
+  [[ $answer == y || $answer == Y ]] || die "cancelled"
+}
+
+guard_host() {
+  local pre=$1
+  [[ $(field podman "$pre") != missing ]] || die "Podman is missing on the host; run install"
+  [[ $(field container_config "$pre") != missing ]] ||
+    die "container-config.json is missing on the host; run install"
+  [[ $(field legacy_active "$pre") != active && $(field legacy_enabled "$pre") != enabled ]] ||
+    die "$RECEIVER_LEGACY_UNIT.service is active or enabled; it shares port $RECEIVER_PORT and the database"
+}
+
+# Compares two database snapshots: integrity, identity and monotonic counters.
+compare_snapshots() {
+  node --input-type=module - "$1" "$2" <<'JS'
+const [before, after] = process.argv.slice(2).map((v) => JSON.parse(v));
+const failures = [];
+const warnings = [];
+const order = (a, b) => (a?.epoch ?? 0) - (b?.epoch ?? 0) || (a?.revision ?? a?.sequence ?? 0) - (b?.revision ?? b?.sequence ?? 0);
+if (after.database === 'absent') {
+  if (before.database !== 'absent') failures.push('database disappeared');
+} else {
+  if (after.quickCheck !== 'ok') failures.push(`quick_check ${after.quickCheck}`);
+  if (before.database !== 'absent') {
+    if (before.file.dev !== after.file.dev || before.file.ino !== after.file.ino) failures.push('database file identity changed');
+    if (after.file.mode !== '600') failures.push(`database mode ${after.file.mode}`);
+    for (const key of ['configuration', 'phones'])
+      if (before.trust[key] !== after.trust[key]) failures.push(`${key} fingerprint changed`);
+    if (before.trust.recipients !== after.trust.recipients) warnings.push('recipient set changed during the switch');
+    if (order(after.phone, before.phone) < 0) failures.push('phone sequence/epoch went backwards');
+    if (order(after.snapshot, before.snapshot) < 0) failures.push('snapshot revision went backwards');
+  }
+}
+for (const w of warnings) console.log(`warning ${w}`);
+for (const f of failures) console.log(`FAIL ${f}`);
+process.exit(failures.length ? 1 : 0);
+JS
+}
+
+summarize_snapshot() {
+  node --input-type=module - "$1" <<'JS'
+const s = JSON.parse(process.argv[2]);
+if (s.database === 'absent') console.log('no database yet');
+else
+  console.log(
+    `quick_check ${s.quickCheck}; phone sequence/epoch ${s.phone ? `${s.phone.sequence}/${s.phone.epoch}` : 'none'}; ` +
+      `${s.recipients} recipients; snapshot revision/epoch ${s.snapshot ? `${s.snapshot.revision}/${s.snapshot.epoch}` : 'none'}; ` +
+      `${s.records} records; publication ${s.publication ? (s.publication.open ? 'open' : 'closed') : 'none'}`,
+  );
+JS
+}
+
+snapshot() { remote snapshot "$1" | sed -n 's/^snapshot=//p'; }
+
+# Switches the host to $1 and verifies it against the snapshot taken before.
+switch_and_verify() {
+  local tag=$1 before=$2 unit_b64 out rc=0 after
+  unit_b64=$(render_unit "$tag" | base64 -w0)
+  out=$(remote switch "$tag" "$unit_b64") || rc=1
+  printf '%s\n' "$out"
+  switch_output=$out
+  after=$(snapshot "$tag") || rc=1
+  after_snapshot=$after
+  if [[ -n $after ]]; then
+    compare_snapshots "$before" "$after" || rc=1
+  else
+    echo "FAIL no database snapshot after switch"
+    rc=1
+  fi
+  return "$rc"
+}
+
+cmd_install() {
+  load_settings
+  if [[ $dry_run == 1 ]]; then
+    remote preflight
+    return
+  fi
+  confirm "Prepare $RECEIVER_SSH as a receiver host (may prompt for sudo)?"
+  remote_tty install
+  cat <<EOF
+
+Host prepared. Next steps, each a separate owner-approved action:
+  1. Point private HTTPS at the receiver (tailnet only, never Funnel), which
+     deploy checks:
+       ssh -t $RECEIVER_SSH 'sudo tailscale serve --bg http://127.0.0.1:$RECEIVER_PORT'
+  2. scripts/receiver deploy
+  3. Issue a phone enrollment code (writes enrollment-code.json/.png beside the
+     configuration; never print or share them):
+       ssh -t $RECEIVER_SSH 'podman run --rm --read-only --cap-drop=all \\
+         --security-opt no-new-privileges --userns=keep-id \\
+         -v $RECEIVER_DATA_DIR:/config -v $RECEIVER_DATA_DIR/state:/data \\
+         --entrypoint node localhost/$image_name:<tag> \\
+         /app/provision.mjs /config/container-config.json'
+EOF
+}
+
+cmd_deploy() {
+  load_settings
+  cd "$root"
+  git fetch -q origin
+  local commit tag subject epoch pre current blockers=()
+  commit=$(git rev-parse HEAD)
+  tag=$(git rev-parse --short=7 HEAD)
+  subject=$(git log -1 --format=%s HEAD)
+  epoch=$(git log -1 --format=%ct HEAD)
+  [[ -z $(git status --porcelain) ]] || blockers+=("working tree has uncommitted changes")
+  [[ -n $(git branch -r --contains "$commit") ]] || blockers+=("commit $tag is not pushed")
+  if ((${#blockers[@]})) && [[ $dry_run == 0 ]]; then
+    die "${blockers[0]}"
+  fi
+
+  pre=$(remote preflight "$tag")
+  guard_host "$pre"
+  current=$(field current_tag "$pre")
+  [[ $current != "$tag" ]] || {
+    echo "$tag is already deployed."
+    return 0
+  }
+
+  work=$(mktemp -d "${TMPDIR:-/var/tmp}/phone-relay-deploy.XXXXXX")
+  trap 'rm -rf "$work"' EXIT
+  echo "Building the app package for $tag from a clean export..."
+  mkdir "$work/src"
+  git archive "$commit" | tar -x -C "$work/src"
+  local package sha size base
+  package=$work/$image_name-$tag.tar.gz
+  "$root/src/tailnet/deploy/package.sh" "$work/src" "$package" "$commit" "$epoch" ||
+    die "package build failed"
+  sha=$(sha256sum "$package" | cut -d' ' -f1)
+  size=$(stat -c %s "$package")
+  base=$(tar -xzOf "$package" ./manifest | sed -n 's/^base //p')
+
+  echo "Unit changes:"
+  diff -u --label installed --label "new ($tag)" <(remote unit) <(render_unit "$tag") || true
+  cat <<PLAN
+
+Plan
+  host      $RECEIVER_SSH ($RECEIVER_ORIGIN)
+  current   ${current:-none} (service $(field service "$pre"), restarts $(field restarts "$pre"))
+  new       $tag  $subject
+  package   $size bytes, SHA-256 $sha
+  base      $base: $(field base_image "$(remote base "$base")") on the host
+  steps     copy package -> verify and build the image on the host -> smoke on
+            127.0.0.1:$RECEIVER_SMOKE_PORT -> back up database -> switch -> verify;
+            on failure roll back to ${current:-nothing}
+PLAN
+  if [[ $dry_run == 1 ]]; then
+    local blocker
+    for blocker in "${blockers[@]}"; do echo "  blocked   $blocker"; done
+    return 0
+  fi
+  confirm "Deploy $tag to $RECEIVER_SSH?"
+
+  echo "Copying the package to the host..."
+  local dir build
+  dir=$(remote receive "$tag")
+  scp -q -o BatchMode=yes "$package" "$RECEIVER_SSH:$dir/"
+  echo "Verifying the package and building $image_name:$tag on the host..."
+  build=$(remote build "$tag" "$sha") || {
+    printf '%s\n' "$build"
+    die "host build failed; the receiver was not changed"
+  }
+  printf '%s\n' "$build"
+
+  echo "Smoke test on 127.0.0.1:$RECEIVER_SMOKE_PORT..."
+  local smoke
+  smoke=$(remote smoke "$tag") || {
+    printf '%s\n' "$smoke"
+    die "smoke test failed; the receiver was not changed"
+  }
+  printf '%s\n' "$smoke"
+
+  local before backup
+  before=$(snapshot "$tag")
+  backup=$(remote backup "$tag")
+  echo "$backup"
+
+  echo "Switching to $tag..."
+  if ! switch_and_verify "$tag" "$before"; then
+    if [[ -z $current ]]; then
+      die "deploy failed and there is no previous image; inspect: systemctl --user status $RECEIVER_UNIT"
+    fi
+    echo "Deploy failed; rolling back to $current..."
+    if switch_and_verify "$current" "$before"; then
+      die "deploy failed; rolled back to $current"
+    fi
+    die "deploy failed and rollback to $current also failed; follow src/tailnet/README.md"
+  fi
+  remote record "$tag" deploy
+
+  local pulled=''
+  [[ $(field pulled_base "$build") == yes ]] && pulled=', pulled for this deploy'
+  cat <<EVIDENCE
+
+Deployed $tag. Evidence (paste into a validation record; update the deployment status):
+
+- Built from \`$tag\` ($subject): app package from a clean \`git archive\` with
+  rootless Podman, $size bytes, SHA-256 \`$sha\`. The host verified it and built
+  the runtime image on \`$base\`$pulled: image ID \`$(field image_id "$build")\`.
+$(sed -n 's/^image /  - /p' <<<"$build")
+- Smoke on loopback port $RECEIVER_SMOKE_PORT with a temporary database:
+$(grep -E '^(check|main|smoke_stop_ms)' <<<"$smoke" | sed 's/^/  - /')
+- Database before: $(summarize_snapshot "$before").
+- Backup: ${backup#backup }
+- Switch from \`${current:-none}\`:
+$(grep -E '^(interruption_ms|check|main|service|== )' <<<"$switch_output" | sed 's/^== \(.*\)/  - \1:/; t; s/^/  - /')
+- Database after: $(summarize_snapshot "$after_snapshot"); file identity and
+  configuration/phone fingerprints unchanged, counters not rewound.
+EVIDENCE
+}
+
+cmd_status() {
+  load_settings
+  local out current
+  out=$(remote status)
+  printf '%s\n' "$out" | grep -v '^snapshot='
+  local snap
+  snap=$(sed -n 's/^snapshot=//p' <<<"$out")
+  [[ -n $snap ]] && echo "database $(summarize_snapshot "$snap")"
+  current=$(field current_tag "$out")
+  if [[ -n $current ]]; then
+    if diff -u --label installed --label template <(remote unit) <(render_unit "$current"); then
+      echo "unit matches template"
+    fi
+  fi
+}
+
+cmd_rollback() {
+  load_settings
+  local pre current previous before
+  pre=$(remote preflight)
+  guard_host "$pre"
+  current=$(field current_tag "$pre")
+  previous=$(field previous_tag "$pre")
+  [[ -n $previous ]] || die "no previous deployment recorded"
+  cat <<EOF
+Plan
+  host      $RECEIVER_SSH ($RECEIVER_ORIGIN)
+  current   $current
+  rollback  $previous (back up database -> switch -> verify)
+EOF
+  [[ $dry_run == 1 ]] && return 0
+  confirm "Roll back $RECEIVER_SSH from $current to $previous?"
+  remote ensure-image "$previous"
+  before=$(snapshot "$previous")
+  remote backup "$previous"
+  if ! switch_and_verify "$previous" "$before"; then
+    echo "Rollback failed; restoring $current..."
+    switch_and_verify "$current" "$before" || die "restoring $current also failed"
+    die "rollback failed; $current restored"
+  fi
+  remote record "$previous" rollback
+  echo "Rolled back to $previous. Record it and update the deployment status."
+}
+
+cmd_prune() {
+  load_settings
+  ((keep >= 2)) || die "--keep must be at least 2"
+  local candidates
+  candidates=$(remote prune "$keep")
+  if [[ -z $candidates ]]; then
+    echo "Nothing to prune."
+    return 0
+  fi
+  echo "Releases outside the newest $keep, current and previous (image, package or archive, backups):"
+  printf '%s\n' "$candidates"
+  [[ $dry_run == 1 ]] && return 0
+  confirm "Remove them from $RECEIVER_SSH?"
+  remote prune "$keep" --apply
+}
+
+command=${1:-}
+[[ -n $command ]] || usage 1
+shift
+while (($#)); do
+  case $1 in
+  --dry-run) dry_run=1 ;;
+  --yes) assume_yes=1 ;;
+  --keep)
+    keep=${2:?--keep needs a number}
+    shift
+    ;;
+  -h | --help) usage ;;
+  *) die "unknown option: $1" ;;
+  esac
+  shift
+done
+case $command in
+install | deploy | status | rollback | prune) "cmd_$command" ;;
+-h | --help | help) usage ;;
+*) die "unknown command: $command" ;;
+esac

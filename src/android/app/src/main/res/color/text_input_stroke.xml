@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Text field outlines: the accent while typing, the line grey otherwise. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="@color/relay_accent" android:state_focused="true" />
+    <item android:color="@color/relay_muted" android:state_hovered="true" />
+    <item android:color="@color/relay_border" android:state_enabled="false" />
+    <item android:color="@color/relay_line" />
+</selector>

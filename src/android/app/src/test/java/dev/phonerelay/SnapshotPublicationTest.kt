@@ -1,0 +1,176 @@
+package dev.phonerelay
+
+import android.content.ComponentName
+import android.provider.Settings
+import com.nimbusds.jose.JWSObject
+import com.nimbusds.jose.crypto.ECDSAVerifier
+import com.nimbusds.jose.jwk.Curve
+import com.nimbusds.jose.jwk.ECKey
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Publishing a notification snapshot through the real mirroring platform, encrypted identity store, signing key
+ * lookup, checkpoint journal and receiver client, against an in-process receiver.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class SnapshotPublicationTest {
+    private val context = RuntimeEnvironment.getApplication()
+    private val phone = ECKeyGenerator(Curve.P_256).keyID("phone").generate()
+    private val browser = ECKeyGenerator(Curve.P_256).keyID("first").generate()
+    private val receiver = PublicationReceiver(phone, browser)
+    private lateinit var platform: AndroidMirroringPlatform
+    private val notification = MirroringSource("record", "Synthetic", "Title", "Private body", 1)
+
+    @Before
+    fun installPairedPhone() {
+        SoftwareKeyStore.install()
+        SoftwareKeyStore.entries["phone-relay-pairing-storage"] = SecretKeySpec(ByteArray(32) { 3 }, "AES")
+        SoftwareKeyStore.entries["phone-relay-notification-checkpoint"] = SecretKeySpec(ByteArray(32) { 5 }, "AES")
+        SoftwareKeyStore.entries["phone-relay-pairing-phone"] = phone.toECPrivateKey()
+        SoftwareKeyStore.entries["phone-relay-notification-identity-phone"] = SecretKeySpec(ByteArray(32) { 7 }, "HmacSHA256")
+        ReceiverConnections.current = receiver::answer
+        saveIdentity()
+        Settings.Secure.putString(
+            context.contentResolver,
+            "enabled_notification_listeners",
+            ComponentName(context, MirroringNotificationListener::class.java).flattenToString(),
+        )
+        platform = AndroidMirroringPlatform(context)
+        platform.enabled = true
+        platform.listener = Robolectric.buildService(MirroringNotificationListener::class.java).get()
+    }
+
+    @Test
+    fun aSyncedPublicationSignsItsRecordAndSnapshotForTheSessionsNextRevision() {
+        assertEquals(1_234L, publish(listOf(notification), "synced"))
+
+        assertEquals(listOf("/api/mirroring/session", "/api/mirroring/records", "/api/mirroring/snapshots"), receiver.requests)
+        val record = verified(receiver.records.single())
+        val snapshot = verified(receiver.snapshots.single())
+        for (command in listOf(record, snapshot)) {
+            assertEquals("phone", command.getString("installation"))
+            assertEquals(3, command.getLong("epoch"))
+            assertEquals(8, command.getLong("revision"))
+        }
+        assertEquals("first", record.getJSONArray("envelopes").getJSONObject(0).getString("browserId"))
+        assertEquals("synced", snapshot.getString("state"))
+        assertEquals("record", snapshot.getJSONArray("records").getJSONObject(0).getString("id"))
+    }
+
+    @Test
+    fun aPairingAwaitingConfirmationStillSendsACleanupButRefusesSyncedContent() {
+        saveIdentity { put("pending", JSONObject().put("requestId", "request")) }
+
+        assertThrows(IllegalStateException::class.java) { publish(listOf(notification), "synced") }
+        assertTrue(receiver.requests.isEmpty())
+
+        assertEquals(1_234L, publish(emptyList(), "stopped"))
+        assertEquals("stopped", verified(receiver.snapshots.single()).getString("state"))
+    }
+
+    @Test
+    fun anUnenrolledPhoneSkipsACleanupWithoutContactingTheReceiver() {
+        saveIdentity { put("enrolled", false) }
+
+        assertEquals(0L, publish(emptyList(), "stopped"))
+        assertTrue(receiver.requests.isEmpty())
+    }
+
+    @Test
+    fun aPublicationDiscardedWhileItsRecordIsInFlightStopsBeforeTheSnapshot() {
+        receiver.onRecord = { platform.discardPublication() }
+
+        assertThrows(IllegalStateException::class.java) { publish(listOf(notification), "synced") }
+        assertEquals(1, receiver.records.size)
+        assertTrue(receiver.snapshots.isEmpty())
+    }
+
+    @Test
+    fun aListenerDisconnectedWhileARecordIsInFlightClosesTheCallGateBeforeTheSnapshot() {
+        receiver.onRecord = { platform.listener = null }
+
+        assertThrows(IllegalStateException::class.java) { publish(listOf(notification), "synced") }
+        assertEquals(1, receiver.records.size)
+        assertTrue(receiver.snapshots.isEmpty())
+    }
+
+    private fun saveIdentity(change: JSONObject.() -> Unit = {}) {
+        val state =
+            JSONObject().put("owner", "owner").put("origin", "https://$RECEIVER_HOST").put("installation", "phone")
+                .put("publicKey", JSONObject(phone.toPublicJWK().toJSONString())).put("enrolled", true)
+                .put(PairingProtocol.APPROVED_BROWSERS, JSONObject().put("first", JSONObject(browser.toPublicJWK().toJSONString())))
+        PairingIdentityStore(context).save(state.apply(change))
+    }
+
+    private fun publish(
+        records: List<MirroringSource>,
+        state: String,
+    ) = runBlocking { platform.publish(records, state, 0) { true } }
+
+    private fun verified(jws: String): JSONObject {
+        val parsed = JWSObject.parse(jws)
+        assertTrue(parsed.verify(ECDSAVerifier(phone.toECPublicKey())))
+        return JSONObject(parsed.payload.toString())
+    }
+}
+
+/** The receiver's session, record and snapshot routes for one phone and one paired browser. */
+private class PublicationReceiver(
+    private val phone: ECKey,
+    private val browser: ECKey,
+) {
+    val requests = mutableListOf<String>()
+    val records = mutableListOf<String>()
+    val snapshots = mutableListOf<String>()
+    var onRecord: () -> Unit = {}
+
+    @Synchronized
+    fun answer(
+        path: String,
+        body: String,
+    ): JSONObject {
+        requests.add(path)
+        return when (path) {
+            "/api/mirroring/session" ->
+                JSONObject().put("protocol", PairingProtocol.VERSION).put("owner", "owner").put("origin", "https://$RECEIVER_HOST")
+                    .put(
+                        "phone",
+                        JSONObject().put("installation", "phone").put("publicKey", JSONObject(phone.toPublicJWK().toJSONString()))
+                            .put("sequence", 3).put("epoch", 3),
+                    )
+                    .put("notificationRevision", 7)
+                    .put(
+                        "recipients",
+                        JSONArray().put(
+                            JSONObject().put("browserId", "first").put("publicKey", JSONObject(browser.toPublicJWK().toJSONString())),
+                        ),
+                    )
+            "/api/mirroring/records" -> {
+                records.add(JSONObject(body).getString("jws"))
+                onRecord()
+                JSONObject().put("staged", true)
+            }
+            "/api/mirroring/snapshots" -> {
+                val jws = JSONObject(body).getString("jws")
+                snapshots.add(jws)
+                JSONObject().put("jws", jws).put("acceptedAt", 1_234L)
+            }
+            else -> error("Unexpected receiver route $path")
+        }
+    }
+}

@@ -1,0 +1,26 @@
+/* Shared presentation lives in ui.tsx; only document defaults belong here. */
+:root {
+  /* System fonts only: the dashboard asks no font host for anything. */
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-synthesis: none;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+p {
+  line-height: 1.5;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+[hidden] {
+  /* biome-ignore lint/complexity/noImportantStyles: no component display rule may reveal a hidden element. */
+  display: none !important;
+}

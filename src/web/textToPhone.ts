@@ -1,0 +1,51 @@
+import { base64url, compactDecrypt, CompactEncrypt } from 'jose';
+import {
+  protocol,
+  type TextToPhone,
+  type TextToPhoneContent,
+} from '../tailnet/contracts.js';
+import type { PairedBrowser } from './mirroringPairing.js';
+
+/** A text the phone doesn't have yet; `text` is missing when this tab can't read it. */
+export type TextItem = Readonly<TextToPhone & { text?: string }>;
+export type TextsView = Readonly<{
+  /** The phone has given this browser a key. */
+  canPush: boolean;
+  items: readonly TextItem[];
+}>;
+
+/** Only the phone and this browser know `key`, so it both hides the text and proves who wrote it. */
+export function sealText(
+  profile: PairedBrowser,
+  key: string,
+  id: string,
+  text: string,
+) {
+  const content: TextToPhoneContent = {
+    protocol,
+    type: 'text-to-phone',
+    origin: profile.origin,
+    owner: profile.owner,
+    installation: profile.installation,
+    browserId: profile.browserId,
+    id,
+    text,
+    sentAt: Date.now(),
+  };
+  return new CompactEncrypt(new TextEncoder().encode(JSON.stringify(content)))
+    .setProtectedHeader({ alg: 'dir', enc: 'A256GCM', kid: profile.browserId })
+    .encrypt(base64url.decode(key));
+}
+
+/** Reads back a text this browser sealed. */
+export async function openText(key: string, id: string, jwe: string) {
+  const { plaintext } = await compactDecrypt(jwe, base64url.decode(key), {
+    keyManagementAlgorithms: ['dir'],
+    contentEncryptionAlgorithms: ['A256GCM'],
+  });
+  const content = JSON.parse(
+    new TextDecoder().decode(plaintext),
+  ) as TextToPhoneContent;
+  if (content.id !== id) throw new Error('Another text was returned.');
+  return content.text;
+}

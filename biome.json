@@ -1,0 +1,32 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    "includes": [
+      "**",
+      "!**/package-lock.json",
+      "!**/*.svg",
+      "!src/android",
+      "!.scratch",
+      "!docs/agents",
+      "!docs/research"
+    ]
+  },
+  "formatter": { "indentStyle": "space" },
+  "javascript": { "formatter": { "quoteStyle": "single" } },
+  "css": { "formatter": { "quoteStyle": "single" } },
+  "linter": {
+    "domains": { "react": "recommended" },
+    "rules": {
+      "style": { "noNonNullAssertion": "off", "useTemplate": "off" },
+      "suspicious": { "noImplicitAnyLet": "off" }
+    }
+  },
+  "assist": { "actions": { "source": { "organizeImports": "off" } } },
+  "overrides": [
+    {
+      "includes": ["src/web/public/*.js"],
+      "javascript": { "globals": ["localStorage", "document"] }
+    }
+  ]
+}

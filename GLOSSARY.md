@@ -1,0 +1,61 @@
+# Phone Relay
+
+Mirror a personal phone's notifications to paired browsers on a private web interface.
+
+## Language
+
+### Notification mirroring
+
+**Mirrored notification**:
+A view-only representation of a phone notification in the last-synchronized notification snapshot, updated or removed when phone changes are synchronized. It represents a notification, not an individual message or a historical arrival.
+
+**Eligible notification**:
+An active phone notification permitted by the owner's current app selection and silent-notification setting. Eligibility does not guarantee inclusion in the bounded notification snapshot.
+
+**Notification snapshot**:
+The bounded, last-synchronized set of mirrored notifications selected from the phone's eligible notifications, which may be empty. It is an observation of phone state, not a guaranteed current view or a notification archive.
+
+**Last successful phone sync**:
+The most recent accepted synchronization of the phone's observed eligible notification state, including an empty or unchanged observation. A browser fetch or an unsuccessful upload is not a successful phone sync.
+
+**Silent notification**:
+A notification whose effective Android importance is Low or Min, regardless of temporary volume or Do Not Disturb settings. For mirroring, this does not mean an exact match to the Pixel notification shade's Silent section.
+
+### Pushed text
+
+**Pushed text**:
+Text the owner deliberately sends between the phone and a paired browser: **to browsers**, all of them or one, or **to the phone**. It is never a mirrored notification and does not come from a phone notification.
+_Avoid_: Push, pushed notification, message
+
+**Listed item**:
+A mirrored notification or pushed text from the phone that the dashboard shows the owner. A group summary covered by its own notifications, a dismissed item and a pushed text meant for another browser are not listed.
+
+**Dismissed item**:
+A listed item the owner has hidden in one paired browser. Dismissal never changes the phone or another browser, and an item the phone publishes anew, as it does when the content changes, is no longer dismissed.
+_Avoid_: Cleared, deleted, seen
+
+### Pairing and authority
+
+**Owner**:
+The one person Phone Relay serves, recognized by their Tailscale login. The owner ID names them inside Phone Relay and reaches the phone in its enrollment code. Owner identity permits owner actions but does not by itself pair a browser or authorize a phone command.
+
+**Phone installation**:
+A distinct instance of Phone Relay on a phone, recognized as a source and approval authority for notification mirroring. A replacement installation on the same physical phone has a separate mirroring identity.
+
+**Phone enrollment**:
+The establishment of a phone installation as the trusted phone authority for notification mirroring.
+_Avoid_: Phone registration, registered phone
+
+**Paired browser**:
+A browser profile whose pairing with a phone installation is complete, including phone approval and browser confirmation, to receive mirrored notifications. Owner identity or phone approval alone does not make a browser paired.
+
+**Browser name**:
+The name the owner confirms on the phone for a paired browser, starting from the name the browser suggests for itself. The phone keeps it and the browser learns it from the approval; the receiver never sees it.
+_Avoid_: Device name, browser label
+
+**Dashboard version**:
+Which dashboard a tab runs or the receiver serves. Two versions are the same or different, never newer or older: a rollback is a different version too.
+_Avoid_: New version, latest version, build
+
+**Phone command**:
+An instruction from a phone installation concerning enrollment, browser approval or revocation, notification publication or cleanup, or a security reset. Establishing its source does not by itself establish permission to carry it out.

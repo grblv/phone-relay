@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/pairing_screen"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/relay_background"
+    android:fillViewport="true">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingTop="20dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="24dp">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                style="@style/RelayTitle"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:accessibilityHeading="true"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="@string/pairing_title"
+                tools:targetApi="p" />
+            <ImageButton
+                android:id="@+id/pairing_info"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/pairing_about"
+                android:src="@drawable/ic_info" />
+        </LinearLayout>
+
+        <dev.phonerelay.StatusCard
+            android:id="@+id/pairing_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp" />
+
+        <LinearLayout
+            android:id="@+id/pairing_steps"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:background="@drawable/panel"
+            android:focusable="true"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="14dp">
+            <TextView
+                android:id="@+id/pairing_step_enroll"
+                style="@style/RelayTestStep"
+                android:text="@string/pairing_step_enroll" />
+            <TextView
+                android:id="@+id/pairing_step_approve"
+                style="@style/RelayTestStep"
+                android:text="@string/pairing_step_approve" />
+            <TextView
+                android:id="@+id/pairing_step_confirm"
+                style="@style/RelayTestStep"
+                android:text="@string/pairing_step_confirm" />
+        </LinearLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.PhoneRelay.TextInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:hint="@string/pairing_origin_label"
+            app:placeholderText="@string/pairing_origin">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/pairing_origin"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:importantForAutofill="no"
+                android:inputType="textUri"
+                android:fontFamily="monospace"
+                android:maxLines="1"
+                android:saveEnabled="false"
+                android:textSize="13sp" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/pairing_scan"
+            style="@style/Widget.PhoneRelay.Button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="@string/pairing_scan" />
+        <com.journeyapps.barcodescanner.DecoratedBarcodeView
+            android:id="@+id/pairing_camera"
+            android:layout_width="match_parent"
+            android:layout_height="300dp"
+            android:layout_marginTop="12dp"
+            android:visibility="gone" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/pairing_retry"
+            style="@style/Widget.PhoneRelay.Button.Outlined"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="@string/pairing_retry" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/pairing_discard"
+            style="@style/Widget.PhoneRelay.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="4dp"
+            android:text="@string/pairing_discard" />
+    </LinearLayout>
+</ScrollView>

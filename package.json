@@ -1,0 +1,34 @@
+{
+  "name": "phone-relay",
+  "private": true,
+  "license": "MIT",
+  "workspaces": [
+    "src/web",
+    "src/tailnet"
+  ],
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "scripts": {
+    "dev": "npm run dev --workspace @phone-relay/web",
+    "build": "npm run build --workspaces",
+    "typecheck": "npm run typecheck --workspaces && tsc -p tests/tsconfig.json && tsc -p tests/web/tsconfig.json",
+    "lint": "biome check && npm run lint:shell",
+    "lint:shell": "podman run --rm -v \"$PWD:/mnt:ro,Z\" -w /mnt docker.io/koalaman/shellcheck@sha256:bb596a0d169b85ddd81d8b6d3a2ff6d5baf5fca10b97f575ebc647c3dff62b3d -x scripts/* src/tailnet/deploy/*.sh .githooks/pre-push",
+    "receiver": "scripts/receiver",
+    "format": "biome format --write",
+    "test": "npm run build --workspace @phone-relay/web && npm run build --workspace @phone-relay/tailnet && vitest run",
+    "test:web": "vitest run tests/web",
+    "test:pairing": "npm run build --workspace @phone-relay/web && npm run build --workspace @phone-relay/tailnet && vitest run tests/tailnet",
+    "test:interop": "scripts/test-interop",
+    "test:image": "nice -n 15 ionice -c 3 vitest run --config tests/image/vitest.config.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "^22.0.0",
+    "happy-dom": "^21.0.4",
+    "playwright": "1.64.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  }
+}
