@@ -46,10 +46,6 @@ object PairingProtocol {
     /** The scanned browser's own suggested name, when it is one this phone accepts. */
     fun suggestedName(code: JSONObject): String? = browserName(code.opt("description"))
 
-    /** Browser ID to the name the owner confirmed on this phone. */
-    fun browserNames(state: JSONObject): Map<String, String> =
-        state.optJSONObject(BROWSER_NAMES)?.let { names -> names.keys().asSequence().associateWith { names.getString(it) } }.orEmpty()
-
     /** Renames a browser this phone approved; false, with nothing changed, for any other browser or name. */
     fun rename(
         state: JSONObject,
@@ -74,9 +70,6 @@ object PairingProtocol {
 
     /** Identity-state field: true when the installation's signing key works while the phone is locked. */
     const val SIGNS_WHILE_LOCKED = "signsWhileLocked"
-
-    /** Installations enrolled before locked signing keep an unlock-only key and record nothing. */
-    fun signsWhileLocked(state: JSONObject): Boolean = state.optBoolean(SIGNS_WHILE_LOCKED)
 
     private val identity = Regex("[\\w-]{1,100}")
     private val ownerId = Regex("[\\w-]{1,128}")
@@ -168,7 +161,7 @@ object PairingProtocol {
         require(publicKey(phone.getJSONObject("publicKey")) == publicKey(state.getJSONObject("publicKey")))
     }
 
-    private fun sessionRecipients(session: JSONObject): List<JSONObject> {
+    internal fun sessionRecipients(session: JSONObject): List<JSONObject> {
         val values = session.getJSONArray("recipients")
         return (0 until values.length()).map { values.getJSONObject(it) }.also { entries ->
             val ids = entries.map { it.getString("browserId") }
@@ -208,42 +201,6 @@ object PairingProtocol {
         state: JSONObject,
         session: JSONObject,
     ): JSONObject = state.put(APPROVED_BROWSERS, adoptRecipients(session))
-
-    /** IDs of receiver-listed recipients this phone did not approve with that key; none before approvals are recorded. */
-    fun unapprovedRecipients(
-        state: JSONObject,
-        session: JSONObject,
-    ): List<String> = approvedBrowsers(state)?.let { unapproved(it, session) }.orEmpty()
-
-    private fun unapproved(
-        approved: JSONObject,
-        session: JSONObject,
-    ): List<String> =
-        sessionRecipients(session).filterNot { entry ->
-            val id = entry.getString("browserId")
-            val pinned = approved.optJSONObject(id) ?: return@filterNot false
-            runCatching {
-                val key = publicKey(entry.getJSONObject("publicKey"))
-                key.keyID == id && key == publicKey(pinned)
-            }.getOrDefault(false)
-        }.map { it.getString("browserId") }
-
-    /** The session's recipients, only when every one is a browser this phone approved with that exact key. */
-    fun approvedRecipients(
-        state: JSONObject,
-        session: JSONObject,
-    ): JSONArray {
-        val approved = approvedBrowsers(state) ?: error("Approved browsers are not recorded on this phone")
-        if (unapproved(approved, session).isNotEmpty()) throw UnapprovedRecipientException()
-        return session.getJSONArray("recipients")
-    }
-
-    /** Recipients for a publication: content (`synced`) only to approved browsers; a content-free cleanup to the receiver's list. */
-    fun publicationRecipients(
-        state: JSONObject,
-        session: JSONObject,
-        publication: String,
-    ): JSONArray = if (publication == "synced") approvedRecipients(state, session) else session.getJSONArray("recipients")
 
     private fun adoptRecipients(session: JSONObject): JSONObject =
         JSONObject().apply {

@@ -41,7 +41,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
     private val settings = context.getSharedPreferences("notification-mirroring", Context.MODE_PRIVATE)
     private val reset = PhoneResetStore(context)
 
-    @Volatile private var identity: JSONObject? = null
+    @Volatile private var enrolled: EnrolledInstallation? = null
 
     private val checkpoints get() = NotificationCheckpointStore(context)
 
@@ -172,7 +172,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
 
     /** Whether this installation's signing key works while locked; false for older or unreadable state. */
     fun signsWhileLocked(): Boolean =
-        runCatching { PairingIdentityStore(context).read()?.let(PairingProtocol::signsWhileLocked) }.getOrNull() == true
+        runCatching { EnrolledInstallation.of(PairingIdentityStore(context).read())?.signsWhileLocked }.getOrNull() == true
 
     fun unlockedOnlyChoice(): UnlockedOnlyChoice = unlockedOnlyChoice { PairingIdentityStore(context).read() }
 
@@ -196,21 +196,20 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         }
 
     /**
-     * The paired browsers, each with the owner's name for it. A browser this phone approved may never have finished
-     * pairing, so the receiver must have listed it too; one being revoked no longer counts.
+     * The paired browsers, each with the owner's name for it, as the last mirroring pass found them. One approved since
+     * waits for the next pass; one no longer approved, or being revoked, drops out at once.
      */
     fun pairedBrowsers(): Map<String, String?> {
-        val state = PairingIdentityStore(context).read() ?: return emptyMap()
-        val approved = PairingProtocol.approvedBrowsers(state) ?: return emptyMap()
-        val names = PairingProtocol.browserNames(state)
-        val revoking = state.optJSONObject("revocation")?.getString("browserId")
-        return listedBrowsers.filter { approved.has(it) && it != revoking }.associateWith { names[it] }
+        val installation = EnrolledInstallation.of(PairingIdentityStore(context).read()) ?: return emptyMap()
+        return pairedBrowserIds.filter { installation.approves(it) && it != installation.revoking }
+            .associateWith(installation::browserName)
     }
 
-    private var listedBrowsers: Set<String>
+    // Kept under the key that once held every listed browser; the first pass after an update rewrites it.
+    private var pairedBrowserIds: Set<String>
         get() = settings.getStringSet("listed-browsers", emptySet())!!.toSet()
         set(value) {
-            if (value != listedBrowsers) check(settings.edit().putStringSet("listed-browsers", value).commit())
+            if (value != pairedBrowserIds) check(settings.edit().putStringSet("listed-browsers", value).commit())
         }
 
     private fun eraseTextsForUnpairedBrowsers() {
@@ -249,12 +248,12 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         withContext(Dispatchers.IO) {
             check(collectsTexts())
             val identities = PairingIdentityStore(context)
-            val identity = checkNotNull(identities.read()?.takeIf { it.optBoolean("enrolled") }) { "Pair first" }
-            val installation = identity.getString("installation")
+            val enrolled = checkNotNull(EnrolledInstallation.of(identities.read())) { "Pair first" }
+            val installation = enrolled.installation
             val browsers = pairedBrowsers()
             TextCollector(
                 object : TextCollectionPorts {
-                    override fun identity() = identity
+                    override fun installation() = enrolled
 
                     override fun pairedBrowsers() = this@AndroidMirroringPlatform.pairedBrowsers().keys
 
@@ -276,7 +275,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                     override suspend fun call(
                         path: String,
                         body: JSONObject?,
-                    ) = PairingReceiverClient(identity.getString("origin"))
+                    ) = PairingReceiverClient(enrolled.origin)
                         .call(path, body, HELD_READ_TIMEOUT_MILLIS) { collectsTexts() && identities.current() }
                 },
             ).collect(after)
@@ -346,21 +345,19 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
     private class ReceiverPairing(paired: Boolean, val session: JSONObject) : MirroringPairing(paired)
 
     override suspend fun pairing(): MirroringPairing {
-        identity = withContext(Dispatchers.IO) { PairingIdentityStore(context).read() }
-        val state = identity ?: return MirroringPairing(false)
-        if (!resetFinished() || !state.optBoolean("enrolled") || state.has("pending") || state.has("revocation")) {
-            return MirroringPairing(false)
-        }
-        val session = session(state)
-        val listed = PairingProtocol.recipientIds(session).toSet()
-        withContext(Dispatchers.IO) { listedBrowsers = listed }
-        return ReceiverPairing(listed.isNotEmpty(), session)
+        val installation = EnrolledInstallation.of(withContext(Dispatchers.IO) { PairingIdentityStore(context).read() })
+        enrolled = installation
+        if (!resetFinished() || installation?.publishesContent != true) return MirroringPairing(false)
+        val session = session(installation)
+        withContext(Dispatchers.IO) { pairedBrowserIds = installation.pairedBrowsers(session) }
+        // Any listed browser counts here: an unapproved one must reach publication to show why syncing paused.
+        return ReceiverPairing(PairingProtocol.recipientIds(session).isNotEmpty(), session)
     }
 
-    private suspend fun session(state: JSONObject): JSONObject {
+    private suspend fun session(installation: EnrolledInstallation): JSONObject {
         check(resetFinished())
-        val session = PairingReceiverClient(state.getString("origin")).call("/api/mirroring/session")
-        PairingProtocol.matchSession(state, session)
+        val session = PairingReceiverClient(installation.origin).call("/api/mirroring/session")
+        installation.matchSession(session)
         return session
     }
 
@@ -420,7 +417,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
 
     /** Loads the identity key once per observation rather than once per notification. */
     private fun opaqueIdentities(): (String) -> String {
-        val mac = identityMac(identity?.getString("installation") ?: error("Pair first"))
+        val mac = identityMac(enrolled?.installation ?: error("Pair first"))
         return { source -> mac.doFinal(source.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) } }
     }
 
@@ -457,7 +454,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
             // Captures the identity task's generation, not a newer generation observed after key loss.
             private val identities = PairingIdentityStore(context)
 
-            override fun identity() = identities.read()?.also { this@AndroidMirroringPlatform.identity = it }
+            override fun identity() = identities.read()?.also { enrolled = EnrolledInstallation.of(it) }
 
             override fun identityCurrent() = identities.current()
 
@@ -514,15 +511,15 @@ enum class UnlockedOnlyChoice { NOT_ENROLLED, CHOOSABLE, FIXED_ON }
  * unlocked, and publication treats unreadable state the same way.
  */
 internal fun unlockedOnlyChoice(read: () -> JSONObject?): UnlockedOnlyChoice {
-    val state =
+    val installation =
         try {
-            read()
+            EnrolledInstallation.of(read())
         } catch (_: Exception) {
             return UnlockedOnlyChoice.FIXED_ON
         }
     return when {
-        state == null || !state.optBoolean("enrolled") -> UnlockedOnlyChoice.NOT_ENROLLED
-        PairingProtocol.signsWhileLocked(state) -> UnlockedOnlyChoice.CHOOSABLE
+        installation == null -> UnlockedOnlyChoice.NOT_ENROLLED
+        installation.signsWhileLocked -> UnlockedOnlyChoice.CHOOSABLE
         else -> UnlockedOnlyChoice.FIXED_ON
     }
 }

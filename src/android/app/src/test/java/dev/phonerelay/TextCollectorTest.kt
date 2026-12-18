@@ -29,8 +29,11 @@ class TextCollectorTest {
 
     private val ports =
         object : TextCollectionPorts {
-            override fun identity() =
-                JSONObject().put("origin", "https://receiver.example.ts.net").put("owner", "owner").put("installation", "phone")
+            override fun installation() =
+                EnrolledInstallation.of(
+                    JSONObject().put("origin", "https://receiver.example.ts.net").put("owner", "owner").put("installation", "phone")
+                        .put("enrolled", true),
+                )!!
 
             override fun pairedBrowsers() = keys.keys
 
@@ -106,11 +109,11 @@ class TextCollectorTest {
         waiting["sealed"] = sealed.getString("browserId") to sealed.getString("jwe")
         val dashboard =
             object : TextCollectionPorts by ports {
-                override fun identity() =
-                    JSONObject().put(
-                        "origin",
-                        sealed.getString("origin"),
-                    ).put("owner", sealed.getString("owner")).put("installation", "phone")
+                override fun installation() =
+                    EnrolledInstallation.of(
+                        JSONObject().put("origin", sealed.getString("origin")).put("owner", sealed.getString("owner"))
+                            .put("installation", "phone").put("enrolled", true),
+                    )!!
 
                 override fun textKey(browserId: String) = Base64URL(sealed.getString("textKey")).decode()
             }

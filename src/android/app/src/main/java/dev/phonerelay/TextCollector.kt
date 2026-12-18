@@ -10,7 +10,7 @@ import org.json.JSONObject
 
 /** What collecting texts needs from Android. */
 interface TextCollectionPorts {
-    fun identity(): JSONObject
+    fun installation(): EnrolledInstallation
 
     fun pairedBrowsers(): Set<String>
 
@@ -46,7 +46,7 @@ class TextCollector(
         // Held as long as the receiver allows: what is still there, this phone refused before.
         if (version == after) return version
         val texts = waiting.getJSONArray("texts")
-        val identity = ports.identity()
+        val installation = ports.installation()
         val browsers = ports.pairedBrowsers()
         val saved = JSONArray()
         var unlisted = false
@@ -60,14 +60,11 @@ class TextCollector(
                 continue
             }
             // A known text only lost its acknowledgement.
-            if (!ports.knows(id)) ports.receive(read(id, browserId, identity) ?: continue)
+            if (!ports.knows(id)) ports.receive(read(id, browserId, installation) ?: continue)
             saved.put(id)
         }
         if (saved.length() > 0) {
-            val command =
-                JSONObject().put("protocol", PairingProtocol.VERSION).put("type", "collect-texts").put("ids", saved)
-                    .put("origin", identity.getString("origin")).put("owner", identity.getString("owner"))
-                    .put("installation", identity.getString("installation"))
+            val command = installation.command().put("type", "collect-texts").put("ids", saved)
             ports.call("/api/mirroring/texts/collected", JSONObject().put("jws", ports.sign(command)))
         }
         return version.takeUnless { unlisted }
@@ -77,7 +74,7 @@ class TextCollector(
     private suspend fun read(
         id: String,
         browserId: String,
-        identity: JSONObject,
+        installation: EnrolledInstallation,
     ): ReceivedText? {
         val jwe =
             try {
@@ -97,17 +94,8 @@ class TextCollector(
             } catch (_: Exception) {
                 return null
             }
-        val expected =
-            mapOf(
-                "protocol" to PairingProtocol.VERSION,
-                "type" to "text-to-phone",
-                "origin" to identity.getString("origin"),
-                "owner" to identity.getString("owner"),
-                "installation" to identity.getString("installation"),
-                "browserId" to browserId,
-                "id" to id,
-            )
-        if (expected.any { (field, value) -> content.opt(field) != value }) return null
+        val expected = installation.command().put("type", "text-to-phone").put("browserId", browserId).put("id", id)
+        if (expected.keys().asSequence().any { content.opt(it) != expected.get(it) }) return null
         val text = content.opt("text") as? String ?: return null
         val sentAt = (content.opt("sentAt") as? Number)?.toLong() ?: return null
         val sendable = text.isNotBlank() && PushedText.characters(text) <= PushedText.MAX_CHARACTERS

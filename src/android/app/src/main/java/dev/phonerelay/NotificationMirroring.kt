@@ -82,7 +82,7 @@ enum class MirroringReadiness {
 
 /** The phone's pairing as one mirroring pass read it; publishing later in the same pass reuses the read. */
 open class MirroringPairing(
-    /** The receiver lists at least one browser this phone paired. */
+    /** The receiver lists at least one browser, paired or unapproved. */
     val paired: Boolean,
 )
 

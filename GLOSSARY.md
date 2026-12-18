@@ -61,7 +61,10 @@ The establishment of a phone installation as the trusted phone authority for not
 _Avoid_: Phone registration, registered phone
 
 **Paired browser**:
-A browser profile whose pairing with a phone installation is complete, including phone approval and browser confirmation, to receive mirrored notifications. Owner identity or phone approval alone does not make a browser paired.
+A browser profile whose pairing with a phone installation is complete: the phone approved it with the key it scanned, and the receiver lists it with that same key. Owner identity or phone approval alone does not make a browser paired, and a browser whose revocation has begun is no longer paired.
+
+**Unapproved browser**:
+A browser the receiver lists that the phone did not approve with that key. The phone syncs no content while one is listed, until the owner revokes it.
 
 **Browser name**:
 The name the owner confirms on the phone for a paired browser, starting from the name the browser suggests for itself. The phone keeps it and the browser learns it from the approval; the receiver never sees it.

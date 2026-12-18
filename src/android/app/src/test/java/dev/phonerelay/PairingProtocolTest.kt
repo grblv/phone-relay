@@ -147,43 +147,10 @@ class PairingProtocolTest {
     }
 
     @Test
-    fun publicationRecipientsMustBeExactlyPhoneApprovedKeys() {
-        val approved = JSONObject().put("test-browser", JSONObject(browser.toPublicJWK().toJSONString()))
-        val state = JSONObject().put(PairingProtocol.APPROVED_BROWSERS, approved)
-
-        fun session(vararg entries: Pair<String, com.nimbusds.jose.jwk.ECKey>) = recipientSession(*entries)
-        assertEquals(1, PairingProtocol.approvedRecipients(state, session("test-browser" to browser)).length())
-        assertEquals(0, PairingProtocol.approvedRecipients(state, session()).length())
-        val other = ECKeyGenerator(Curve.P_256).keyID("test-browser").generate()
+    fun adoptionRefusesARecipientWhoseKeyIsNotItsBrowserId() {
         val renamed = ECKeyGenerator(Curve.P_256).keyID("intruder").generate()
-        for (listed in listOf(
-            session("test-browser" to other),
-            session("test-browser" to browser, "intruder" to renamed),
-            session("intruder" to browser),
-        )) {
-            assertThrows(UnapprovedRecipientException::class.java) { PairingProtocol.approvedRecipients(state, listed) }
-        }
-        assertEquals(listOf("test-browser"), PairingProtocol.unapprovedRecipients(state, session("test-browser" to other)))
-        assertThrows(IllegalArgumentException::class.java) {
-            PairingProtocol.approvedRecipients(state, session("test-browser" to browser, "test-browser" to browser))
-        }
-        val legacy =
-            assertThrows(IllegalStateException::class.java) {
-                PairingProtocol.approvedRecipients(JSONObject(), session("test-browser" to browser))
-            }
-        assertFalse(legacy is UnapprovedRecipientException)
-        assertThrows(IllegalArgumentException::class.java) { PairingProtocol.adopt(JSONObject(), session("test-browser" to renamed)) }
-    }
-
-    @Test
-    fun contentFreeCleanupUsesTheReceiverListWhileContentStillRequiresApprovedKeys() {
-        val state = JSONObject().put(PairingProtocol.APPROVED_BROWSERS, JSONObject())
-        val intruder = ECKeyGenerator(Curve.P_256).keyID("intruder").generate()
-        val listed = recipientSession("intruder" to intruder)
-        for (cleanup in listOf("stopped", "setup-required")) {
-            assertEquals(listed.getJSONArray("recipients"), PairingProtocol.publicationRecipients(state, listed, cleanup))
-            assertEquals(listed.getJSONArray("recipients"), PairingProtocol.publicationRecipients(JSONObject(), listed, cleanup))
-        }
-        assertThrows(UnapprovedRecipientException::class.java) { PairingProtocol.publicationRecipients(state, listed, "synced") }
+        assertThrows(
+            IllegalArgumentException::class.java,
+        ) { PairingProtocol.adopt(JSONObject(), recipientSession("test-browser" to renamed)) }
     }
 }

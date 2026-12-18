@@ -84,6 +84,16 @@ class PushedTextStorageTest {
     }
 
     @Test
+    fun aBrowserTheReceiverListsWithAnotherKeyIsNotOfferedAndCannotBeSentAText() {
+        val platform = AndroidMirroringPlatform(context)
+        platform.enabled = true
+        pairBrowsers(context, mapOf("laptop" to null, "desktop" to null), rekeyed = setOf("desktop"))
+        runBlocking { platform.pairing() }
+        assertEquals(mapOf("laptop" to null), platform.pairedBrowsers())
+        assertThrows(IllegalArgumentException::class.java) { platform.pushText("Buy milk", "desktop") }
+    }
+
+    @Test
     fun aTextForABrowserThatIsNoLongerPairedIsRefused() {
         val platform = AndroidMirroringPlatform(context)
         platform.enabled = true

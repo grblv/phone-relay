@@ -336,16 +336,23 @@ class PhonePairingTest {
             platform.enroll(setup)
             assertEquals(0, platform.state!!.getJSONObject(PairingProtocol.APPROVED_BROWSERS).length())
             // A new enrollment's signing key works while the phone is locked.
-            assertTrue(PairingProtocol.signsWhileLocked(platform.state!!))
+            assertTrue(EnrolledInstallation.of(platform.state)!!.signsWhileLocked)
             val preview = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
             setup.approve(preview)
             val approved = platform.state!!.getJSONObject(PairingProtocol.APPROVED_BROWSERS)
             assertEquals(platform.browser.toPublicJWK().toJSONString(), approved.getJSONObject("browser").toString())
 
             fun session(key: com.nimbusds.jose.jwk.ECKey) = recipientSession("browser" to key)
-            assertEquals(1, PairingProtocol.approvedRecipients(platform.state!!, session(platform.browser)).length())
+            assertEquals(
+                1,
+                EnrolledInstallation.of(
+                    platform.state!!,
+                )!!.publicationRecipients(synced = true, session = session(platform.browser)).length(),
+            )
             assertThrows(UnapprovedRecipientException::class.java) {
-                PairingProtocol.approvedRecipients(platform.state!!, session(ECKeyGenerator(Curve.P_256).keyID("browser").generate()))
+                EnrolledInstallation.of(
+                    platform.state!!,
+                )!!.publicationRecipients(synced = true, session = session(ECKeyGenerator(Curve.P_256).keyID("browser").generate()))
             }
             Unit
         }

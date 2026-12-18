@@ -53,12 +53,6 @@ class MirroringLockTest {
     }
 
     @Test
-    fun onlyNewEnrollmentsRecordAKeyThatSignsWhileLocked() {
-        assertTrue(PairingProtocol.signsWhileLocked(JSONObject().put(PairingProtocol.SIGNS_WHILE_LOCKED, true)))
-        assertFalse(PairingProtocol.signsWhileLocked(JSONObject().put("enrolled", true)))
-    }
-
-    @Test
     fun aLockedPhoneWithoutReadablePairingStateKeepsWaitingForUnlock() {
         val context = RuntimeEnvironment.getApplication()
         val platform = AndroidMirroringPlatform(context)
@@ -77,7 +71,10 @@ class MirroringLockTest {
 
     @Test
     fun theSyncOnlyWhileUnlockedChoiceFollowsTheSavedIdentity() {
-        val locked = JSONObject().put("enrolled", true).put(PairingProtocol.SIGNS_WHILE_LOCKED, true)
+        fun enrolled() =
+            JSONObject().put("origin", "https://receiver.example.ts.net").put("owner", "owner").put("installation", "phone")
+                .put("enrolled", true)
+        val locked = enrolled().put(PairingProtocol.SIGNS_WHILE_LOCKED, true)
         assertEquals(UnlockedOnlyChoice.NOT_ENROLLED, unlockedOnlyChoice { null })
         // A pending enrollment already records its key, but nothing publishes until it is acknowledged.
         assertEquals(
@@ -85,7 +82,7 @@ class MirroringLockTest {
             unlockedOnlyChoice { JSONObject(locked.toString()).put("enrolled", false) },
         )
         assertEquals(UnlockedOnlyChoice.CHOOSABLE, unlockedOnlyChoice { locked })
-        assertEquals(UnlockedOnlyChoice.FIXED_ON, unlockedOnlyChoice { JSONObject().put("enrolled", true) })
+        assertEquals(UnlockedOnlyChoice.FIXED_ON, unlockedOnlyChoice { enrolled() })
         // Publication treats unreadable state as an unlock-only key, so the switch says the same.
         assertEquals(UnlockedOnlyChoice.FIXED_ON, unlockedOnlyChoice { error("Storage unavailable") })
     }

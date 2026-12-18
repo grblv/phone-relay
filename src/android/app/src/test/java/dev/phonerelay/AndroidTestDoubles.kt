@@ -155,12 +155,16 @@ internal object SoftwareKeyStore {
     }
 }
 
-/** Saves an enrolled phone that approved and named the browsers [approved], while the receiver lists [listed]. */
+/**
+ * Saves an enrolled phone that approved and named the browsers [approved], while the receiver lists [listed], each
+ * with the key the phone approved; [rekeyed] browsers are listed with another key.
+ */
 internal fun pairBrowsers(
     context: Context,
     approved: Map<String, String?>,
     listed: Set<String> = approved.keys,
     revoking: String? = null,
+    rekeyed: Set<String> = emptySet(),
 ) {
     fun key(id: String) = ECKeyGenerator(Curve.P_256).keyID(id).generate()
 
@@ -169,10 +173,11 @@ internal fun pairBrowsers(
     SoftwareKeyStore.entries["phone-relay-pairing-storage"] = SecretKeySpec(ByteArray(32) { 3 }, "AES")
     SoftwareKeyStore.entries["phone-relay-pairing-phone"] = signing.toECPrivateKey()
     val phone = public(signing)
+    val keys = approved.keys.associateWith(::key)
     val state =
         JSONObject().put("owner", "owner").put("origin", "https://$RECEIVER_HOST").put("installation", "phone")
             .put("publicKey", phone).put("enrolled", true)
-            .put(PairingProtocol.APPROVED_BROWSERS, JSONObject(approved.keys.associateWith { public(key(it)) }))
+            .put(PairingProtocol.APPROVED_BROWSERS, JSONObject(keys.mapValues { public(it.value) }))
             .put(PairingProtocol.BROWSER_NAMES, JSONObject(approved.filterValues { it != null }))
     if (revoking != null) state.put("revocation", JSONObject().put("browserId", revoking))
     PairingIdentityStore(context).save(state)
@@ -180,7 +185,15 @@ internal fun pairBrowsers(
         if (path != "/api/mirroring/session") throw IOException("Synthetic offline receiver")
         JSONObject().put("protocol", PairingProtocol.VERSION).put("owner", "owner").put("origin", "https://$RECEIVER_HOST")
             .put("phone", JSONObject().put("installation", "phone").put("publicKey", phone).put("sequence", 2).put("epoch", 2))
-            .put("recipients", JSONArray(listed.map { JSONObject().put("browserId", it) }))
+            .put(
+                "recipients",
+                JSONArray(
+                    listed.map {
+                        val key = keys[it]?.takeIf { _ -> it !in rekeyed } ?: key(it)
+                        JSONObject().put("browserId", it).put("publicKey", public(key))
+                    },
+                ),
+            )
     }
 }
 

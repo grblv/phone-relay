@@ -377,14 +377,15 @@ class SnapshotPublisher(private val ports: SnapshotPublicationPorts) {
         isCurrent: () -> Boolean,
     ): Long {
         val identity = ports.identity() ?: return 0L
-        if (state != "synced" && !identity.optBoolean("enrolled")) return 0L
-        check(
-            ports.resetFinished() && identity.optBoolean("enrolled") &&
-                (state != "synced" || !identity.has("pending")) && !identity.has("revocation"),
-        )
-        val origin = identity.getString("origin")
-        val live = (session ?: ports.call(origin, "/api/mirroring/session")).also { PairingProtocol.matchSession(identity, it) }
-        val installation = identity.getString("installation")
+        val enrolled = EnrolledInstallation.of(identity)
+        if (enrolled == null) {
+            check(state != "synced")
+            return 0L
+        }
+        check(ports.resetFinished() && enrolled.revoking == null && (state != "synced" || enrolled.publishesContent))
+        val origin = enrolled.origin
+        val live = (session ?: ports.call(origin, "/api/mirroring/session")).also(enrolled::matchSession)
+        val installation = enrolled.installation
         val key = ports.signingKey(installation)
         val localGeneration = ports.publicationGeneration()
         val checkpoint = ports.checkpoint(synced = state == "synced")
@@ -403,12 +404,10 @@ class SnapshotPublisher(private val ports: SnapshotPublicationPorts) {
                     }
             }
         val context =
-            JSONObject().put("protocol", PairingProtocol.VERSION)
-                .put("origin", origin).put("owner", identity.getString("owner"))
-                .put("installation", installation)
+            enrolled.command()
                 .put("epoch", live.getJSONObject("phone").getLong("epoch"))
                 .put("revision", live.getLong("notificationRevision") + 1)
-        val recipients = PairingProtocol.publicationRecipients(identity, live, state)
+        val recipients = enrolled.publicationRecipients(live, synced = state == "synced")
         val textKey = { browserId: String -> ports.textKey(installation, browserId) }
         return NotificationPublication(journal).publish(context, recipients, records, state, key, omitted, textKey) { path, body ->
             ports.call(origin, path, body) {

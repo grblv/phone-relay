@@ -206,7 +206,7 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                         check(platform.authorized())
                         platform.save(state)
                         val current = managementStatus.value
-                        val name = PairingProtocol.browserNames(state)[browserId]
+                        val name = EnrolledInstallation.of(state)?.browserName(browserId)
                         val renamed = (current.details[browserId] ?: BrowserDetails()).copy(name = name)
                         managementStatus.value = current.copy(details = current.details + (browserId to renamed))
                         true
@@ -548,14 +548,14 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                 val session = managementSession(identity)
                 check(platform.authorized())
                 val ids = PairingProtocol.recipientIds(session)
-                val names = PairingProtocol.browserNames(identity)
+                val enrolled = checkNotNull(EnrolledInstallation.of(identity))
                 val times = PairingProtocol.recipientTimes(session)
                 managementStatus.value =
                     BrowserManagementStatus(
                         BrowserManagementReadiness.READY,
                         ids,
-                        unapprovedBrowserIds = PairingProtocol.unapprovedRecipients(identity, session),
-                        details = ids.associateWith { BrowserDetails(names[it], times[it]?.first, times[it]?.second) },
+                        unapprovedBrowserIds = enrolled.unapprovedBrowsers(session),
+                        details = ids.associateWith { BrowserDetails(enrolled.browserName(it), times[it]?.first, times[it]?.second) },
                     )
                 RevocationRecovery.RECOVERED
             } catch (exception: Exception) {

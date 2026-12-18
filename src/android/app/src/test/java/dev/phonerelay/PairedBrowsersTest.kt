@@ -290,14 +290,19 @@ class PairedBrowsersTest {
             val adopted = platform.state.getJSONObject(PairingProtocol.APPROVED_BROWSERS)
             assertEquals(setOf("first", "second"), adopted.keys().asSequence().toSet())
             assertEquals(platform.publicKey("first").toString(), adopted.getJSONObject("first").toString())
-            assertEquals(2, PairingProtocol.approvedRecipients(platform.state, platform.session()).length())
+            assertEquals(
+                2,
+                EnrolledInstallation.of(platform.state)!!.publicationRecipients(synced = true, session = platform.session()).length(),
+            )
 
             platform.recipients = platform.recipients + "intruder"
             val management = PhonePairing(platform).management
             management.refresh()
             assertEquals(listOf("intruder"), management.status.value.unapprovedBrowserIds)
             val listed = platform.session()
-            assertThrows(UnapprovedRecipientException::class.java) { PairingProtocol.approvedRecipients(platform.state, listed) }
+            assertThrows(UnapprovedRecipientException::class.java) {
+                EnrolledInstallation.of(platform.state)!!.publicationRecipients(synced = true, session = listed)
+            }
             assertEquals(RevocationRecovery.NONE, PhonePairing(platform).recovery.recover())
             assertTrue(!platform.state.getJSONObject(PairingProtocol.APPROVED_BROWSERS).has("intruder"))
 
@@ -310,7 +315,9 @@ class PairedBrowsersTest {
             management.refresh()
             assertEquals(listOf("second"), management.status.value.unapprovedBrowserIds)
             val substituted = platform.session()
-            assertThrows(UnapprovedRecipientException::class.java) { PairingProtocol.approvedRecipients(platform.state, substituted) }
+            assertThrows(UnapprovedRecipientException::class.java) {
+                EnrolledInstallation.of(platform.state)!!.publicationRecipients(synced = true, session = substituted)
+            }
             Unit
         }
 

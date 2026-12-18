@@ -324,7 +324,7 @@ class RegistrationCheckerTest {
     fun aSessionNamingThisInstallationConfirmsTheEnrollment() {
         val (identity, session) = enrolledSession()
 
-        requireEnrolled(identity, session)
+        requireEnrolled(EnrolledInstallation.of(identity)!!, session)
     }
 
     @Test
@@ -337,7 +337,8 @@ class RegistrationCheckerTest {
             JSONObject(session.toString()).put("phone", JSONObject(session.getJSONObject("phone").toString()).put("publicKey", other)),
             JSONObject(session.toString()).put("owner", "other-owner"),
         )) {
-            val failure = assertThrows(ConnectionCheckException::class.java) { requireEnrolled(identity, changed) }
+            val failure =
+                assertThrows(ConnectionCheckException::class.java) { requireEnrolled(EnrolledInstallation.of(identity)!!, changed) }
             assertEquals(setUpLostProblem, failure.problem)
         }
     }
@@ -347,6 +348,7 @@ class RegistrationCheckerTest {
         val origin = "https://receiver.example.ts.net"
         val identity =
             JSONObject().put("origin", origin).put("owner", "owner").put("installation", "test-phone").put("publicKey", key)
+                .put("enrolled", true)
         val session =
             JSONObject().put("protocol", PairingProtocol.VERSION).put("origin", origin).put("owner", "owner")
                 .put("phone", JSONObject().put("installation", "test-phone").put("publicKey", JSONObject(key.toString())))
