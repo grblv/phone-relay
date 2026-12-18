@@ -79,7 +79,7 @@ class PushedTextStorageTest {
         // "tab" never finished pairing; "stranger" was never approved here.
         pairBrowsers(context, mapOf("laptop" to "Work laptop", "desktop" to null, "tab" to "Tab"), setOf("laptop", "desktop", "stranger"))
         assertEquals(emptyMap<String, String?>(), platform.pairedBrowsers())
-        assertTrue(runBlocking { platform.hasPairing() })
+        assertTrue(runBlocking { platform.pairing().paired })
         assertEquals(mapOf("laptop" to "Work laptop", "desktop" to null), AndroidMirroringPlatform(context).pairedBrowsers())
     }
 
@@ -88,7 +88,7 @@ class PushedTextStorageTest {
         val platform = AndroidMirroringPlatform(context)
         platform.enabled = true
         pairBrowsers(context, mapOf("laptop" to null))
-        runBlocking { platform.hasPairing() }
+        runBlocking { platform.pairing() }
         assertThrows(IllegalArgumentException::class.java) { platform.pushText("Buy milk", "desktop") }
         assertEquals(emptyList<String>(), texts(platform))
         platform.pushText("Buy milk", "laptop")
@@ -101,7 +101,7 @@ class PushedTextStorageTest {
         platform.enabled = true
         val browsers = mapOf("laptop" to null, "desktop" to null)
         pairBrowsers(context, browsers)
-        runBlocking { platform.hasPairing() }
+        runBlocking { platform.pairing() }
         platform.pushText("For all")
         platform.pushText("For laptop", "laptop")
         platform.pushText("For desktop", "desktop")

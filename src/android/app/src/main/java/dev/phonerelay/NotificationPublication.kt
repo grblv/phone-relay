@@ -368,10 +368,12 @@ interface SnapshotPublicationPorts {
  * against a stop, a reset, a recipient change and, for content, lost notification access.
  */
 class SnapshotPublisher(private val ports: SnapshotPublicationPorts) {
+    /** [session] is the receiver session the mirroring pass already read, or null to read it here. */
     suspend fun publish(
         records: List<MirroringSource>,
         state: String,
         omitted: Int,
+        session: JSONObject?,
         isCurrent: () -> Boolean,
     ): Long {
         val identity = ports.identity() ?: return 0L
@@ -381,7 +383,7 @@ class SnapshotPublisher(private val ports: SnapshotPublicationPorts) {
                 (state != "synced" || !identity.has("pending")) && !identity.has("revocation"),
         )
         val origin = identity.getString("origin")
-        val live = ports.call(origin, "/api/mirroring/session").also { PairingProtocol.matchSession(identity, it) }
+        val live = (session ?: ports.call(origin, "/api/mirroring/session")).also { PairingProtocol.matchSession(identity, it) }
         val installation = identity.getString("installation")
         val key = ports.signingKey(installation)
         val localGeneration = ports.publicationGeneration()

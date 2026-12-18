@@ -80,6 +80,12 @@ enum class MirroringReadiness {
     CLEANUP_PENDING,
 }
 
+/** The phone's pairing as one mirroring pass read it; publishing later in the same pass reuses the read. */
+open class MirroringPairing(
+    /** The receiver lists at least one browser this phone paired. */
+    val paired: Boolean,
+)
+
 data class MirroringStatus(
     val readiness: MirroringReadiness,
     val acceptedAt: Long? = null,
@@ -163,7 +169,11 @@ interface MirroringPlatform {
 
     fun listenerConnected(): Boolean
 
-    suspend fun hasPairing(): Boolean
+    /** Reads the saved identity and, only when it allows content, the receiver session. */
+    suspend fun pairing(): MirroringPairing
+
+    /** The recipients changed: fence publication and delete content encrypted for the old recipients. */
+    fun recipientsChanged() {}
 
     /** Retry only an already-consented recipient change. True means publication must remain fenced. */
     suspend fun recoverRecipientChange(): Boolean = false
@@ -185,10 +195,12 @@ interface MirroringPlatform {
         filter: MirroringFilter,
     ): TestNotificationStage = TestNotificationStage.NOT_OBSERVED
 
+    /** [pairing] is this pass's read, or null to read the receiver session afresh. */
     suspend fun publish(
         records: List<MirroringSource>,
         state: String,
         omitted: Int = 0,
+        pairing: MirroringPairing? = null,
         isCurrent: () -> Boolean,
     ): Long
 }
@@ -377,6 +389,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
     fun recipientsChanged() {
         generation++
         authorityGeneration++
+        platform.recipientsChanged()
         retryNow()
         updateStatus(MirroringReadiness.RECIPIENT_CHANGE_PENDING)
     }
@@ -387,6 +400,10 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
             val current = generation
             val authority = authorityGeneration
             var publishingTest: String? = null
+            var pairing: MirroringPairing? = null
+
+            // Read once, after any cleanup: a cleanup advances the receiver's revision.
+            suspend fun paired() = (pairing ?: platform.pairing().also { pairing = it }).paired
 
             fun show(
                 readiness: MirroringReadiness,
@@ -427,7 +444,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
                     platform.retryState = MirroringRetryState()
                 }
                 // Asked again after the wait: the owner may have used the switch meanwhile.
-                if (platform.undecided && platform.hasPairing() && platform.undecided) platform.enabled = true
+                if (platform.undecided && paired() && platform.undecided) platform.enabled = true
                 if (!platform.enabled) {
                     show(notRunning)
                     return@withLock
@@ -437,7 +454,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
                     return@withLock
                 }
                 platform.appsReviewed = true
-                if (!platform.hasPairing()) {
+                if (!paired()) {
                     show(MirroringReadiness.PAIRING_REQUIRED)
                     return@withLock
                 }
@@ -471,7 +488,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
                     mutableTestStatus.value = TestNotificationStatus(TestNotificationStage.NOT_INCLUDED)
                 }
                 val acceptedAt =
-                    platform.publish(sources, "synced", observation.omitted + maxOf(0, observation.records.size - room)) {
+                    platform.publish(sources, "synced", observation.omitted + maxOf(0, observation.records.size - room), pairing) {
                         current == generation
                     }
                 platform.pushedTextsSynced(texts.map { it.id }.toSet())

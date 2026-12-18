@@ -57,7 +57,7 @@ class SilentNotificationPublicationTest {
 
                     override fun listenerConnected() = true
 
-                    override suspend fun hasPairing() = true
+                    override suspend fun pairing() = MirroringPairing(true)
 
                     // Controlled ranking input, with production filter policy; no DND/volume inference.
                     override suspend fun activeNotifications(filter: MirroringFilter) =
@@ -67,6 +67,7 @@ class SilentNotificationPublicationTest {
                         records: List<MirroringSource>,
                         state: String,
                         omitted: Int,
+                        pairing: MirroringPairing?,
                         isCurrent: () -> Boolean,
                     ): Long =
                         publisher.publish(

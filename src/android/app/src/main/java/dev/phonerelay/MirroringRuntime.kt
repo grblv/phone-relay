@@ -157,7 +157,6 @@ class MirroringRuntime private constructor(private val context: Context) {
 
     fun recipientsChanged() {
         mirror.recipientsChanged()
-        platform.discardPublication()
         changed()
     }
 

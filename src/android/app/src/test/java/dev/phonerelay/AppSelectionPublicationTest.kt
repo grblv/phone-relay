@@ -52,7 +52,7 @@ class AppSelectionPublicationTest {
 
                     override fun listenerConnected() = true
 
-                    override suspend fun hasPairing() = true
+                    override suspend fun pairing() = MirroringPairing(true)
 
                     // Controlled platform input, not an Android listener/permission/device claim.
                     override suspend fun activeNotifications(filter: MirroringFilter) =
@@ -62,6 +62,7 @@ class AppSelectionPublicationTest {
                         records: List<MirroringSource>,
                         state: String,
                         omitted: Int,
+                        pairing: MirroringPairing?,
                         isCurrent: () -> Boolean,
                     ): Long =
                         publisher.publish(

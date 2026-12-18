@@ -66,8 +66,11 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         receivedTextNotifications.keep(emptySet())
     }
 
-    fun discardPublication() {
-        synchronized(publicationLock) { publicationGeneration++ }
+    override fun recipientsChanged() {
+        synchronized(publicationLock) {
+            publicationGeneration++
+            checkpoints.clear()
+        }
     }
 
     @Volatile var listener: MirroringNotificationListener? = null
@@ -329,12 +332,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                 AndroidPhonePairing.recovery(
                     context,
                     authorized = { resetFinished() && storageAvailable() },
-                    changed = {
-                        synchronized(publicationLock) {
-                            publicationGeneration++
-                            checkpoints.clear()
-                        }
-                    },
+                    changed = { recipientsChanged() },
                 )
             when (recovery.recover()) {
                 RevocationRecovery.NONE, RevocationRecovery.RECOVERED -> false
@@ -344,13 +342,19 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
             }
         }
 
-    override suspend fun hasPairing(): Boolean {
+    /** Carries the receiver session the pass read, so its synced publication needs no second read. */
+    private class ReceiverPairing(paired: Boolean, val session: JSONObject) : MirroringPairing(paired)
+
+    override suspend fun pairing(): MirroringPairing {
         identity = withContext(Dispatchers.IO) { PairingIdentityStore(context).read() }
-        val state = identity ?: return false
-        if (!resetFinished() || !state.optBoolean("enrolled") || state.has("pending") || state.has("revocation")) return false
-        val listed = PairingProtocol.recipientIds(session(state)).toSet()
+        val state = identity ?: return MirroringPairing(false)
+        if (!resetFinished() || !state.optBoolean("enrolled") || state.has("pending") || state.has("revocation")) {
+            return MirroringPairing(false)
+        }
+        val session = session(state)
+        val listed = PairingProtocol.recipientIds(session).toSet()
         withContext(Dispatchers.IO) { listedBrowsers = listed }
-        return listed.isNotEmpty()
+        return ReceiverPairing(listed.isNotEmpty(), session)
     }
 
     private suspend fun session(state: JSONObject): JSONObject {
@@ -441,8 +445,12 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         records: List<MirroringSource>,
         state: String,
         omitted: Int,
+        pairing: MirroringPairing?,
         isCurrent: () -> Boolean,
-    ): Long = withContext(Dispatchers.IO) { SnapshotPublisher(publicationPorts()).publish(records, state, omitted, isCurrent) }
+    ): Long =
+        withContext(Dispatchers.IO) {
+            SnapshotPublisher(publicationPorts()).publish(records, state, omitted, (pairing as? ReceiverPairing)?.session, isCurrent)
+        }
 
     private fun publicationPorts() =
         object : SnapshotPublicationPorts {

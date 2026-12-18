@@ -50,7 +50,7 @@ class BoundedNotificationPublicationTest {
 
                     override fun listenerConnected() = true
 
-                    override suspend fun hasPairing() = true
+                    override suspend fun pairing() = MirroringPairing(true)
 
                     override suspend fun activeNotifications(filter: MirroringFilter) =
                         MirroringObservation(
@@ -61,6 +61,7 @@ class BoundedNotificationPublicationTest {
                         records: List<MirroringSource>,
                         state: String,
                         omitted: Int,
+                        pairing: MirroringPairing?,
                         isCurrent: () -> Boolean,
                     ): Long =
                         publisher.publish(
@@ -130,7 +131,7 @@ class BoundedNotificationPublicationTest {
 
                     override fun listenerConnected() = true
 
-                    override suspend fun hasPairing() = true
+                    override suspend fun pairing() = MirroringPairing(true)
 
                     override suspend fun activeNotifications(filter: MirroringFilter) =
                         MirroringObservation(
@@ -149,6 +150,7 @@ class BoundedNotificationPublicationTest {
                         records: List<MirroringSource>,
                         state: String,
                         omitted: Int,
+                        pairing: MirroringPairing?,
                         isCurrent: () -> Boolean,
                     ): Long {
                         val context =

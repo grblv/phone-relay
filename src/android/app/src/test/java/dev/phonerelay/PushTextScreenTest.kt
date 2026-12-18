@@ -129,7 +129,7 @@ class PushTextScreenTest {
 
     private fun pair(vararg browsers: Pair<String, String?>) {
         pairBrowsers(context, mapOf(*browsers))
-        runBlocking { platform.hasPairing() }
+        runBlocking { platform.pairing() }
     }
 
     private fun PushTextActivity.choose(position: Int) =

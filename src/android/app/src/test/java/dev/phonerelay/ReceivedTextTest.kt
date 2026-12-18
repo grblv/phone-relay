@@ -89,7 +89,7 @@ class ReceivedTextTest {
 
     private fun pair(revoking: String? = null) {
         pairBrowsers(context, mapOf("laptop" to "Work laptop", "desktop" to null), revoking = revoking)
-        runBlocking { platform.hasPairing() }
+        runBlocking { platform.pairing() }
         val session = ReceiverConnections.current!!
         ReceiverConnections.current = { path, body ->
             when {

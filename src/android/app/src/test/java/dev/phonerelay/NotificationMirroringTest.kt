@@ -965,7 +965,7 @@ class NotificationMirroringTest {
 
         override fun listenerConnected() = connected
 
-        override suspend fun hasPairing() = paired
+        override suspend fun pairing() = MirroringPairing(paired)
 
         override suspend fun activeNotifications(filter: MirroringFilter): MirroringObservation {
             observations++
@@ -976,6 +976,7 @@ class NotificationMirroringTest {
             records: List<MirroringSource>,
             state: String,
             omitted: Int,
+            pairing: MirroringPairing?,
             isCurrent: () -> Boolean,
         ): Long {
             attempts++

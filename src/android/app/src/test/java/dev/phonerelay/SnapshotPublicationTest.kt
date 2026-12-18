@@ -1,5 +1,6 @@
 package dev.phonerelay
 
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.provider.Settings
 import com.nimbusds.jose.JWSObject
@@ -19,6 +20,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import javax.crypto.spec.SecretKeySpec
 
@@ -51,12 +53,12 @@ class SnapshotPublicationTest {
             ComponentName(context, MirroringNotificationListener::class.java).flattenToString(),
         )
         platform = AndroidMirroringPlatform(context)
-        platform.enabled = true
         platform.listener = Robolectric.buildService(MirroringNotificationListener::class.java).get()
     }
 
     @Test
     fun aSyncedPublicationSignsItsRecordAndSnapshotForTheSessionsNextRevision() {
+        platform.enabled = true
         assertEquals(1_234L, publish(listOf(notification), "synced"))
 
         assertEquals(listOf("/api/mirroring/session", "/api/mirroring/records", "/api/mirroring/snapshots"), receiver.requests)
@@ -92,8 +94,9 @@ class SnapshotPublicationTest {
     }
 
     @Test
-    fun aPublicationDiscardedWhileItsRecordIsInFlightStopsBeforeTheSnapshot() {
-        receiver.onRecord = { platform.discardPublication() }
+    fun aRecipientChangeWhileARecordIsInFlightStopsThePublicationBeforeTheSnapshot() {
+        platform.enabled = true
+        receiver.onRecord = { platform.recipientsChanged() }
 
         assertThrows(IllegalStateException::class.java) { publish(listOf(notification), "synced") }
         assertEquals(1, receiver.records.size)
@@ -102,11 +105,66 @@ class SnapshotPublicationTest {
 
     @Test
     fun aListenerDisconnectedWhileARecordIsInFlightClosesTheCallGateBeforeTheSnapshot() {
+        platform.enabled = true
         receiver.onRecord = { platform.listener = null }
 
         assertThrows(IllegalStateException::class.java) { publish(listOf(notification), "synced") }
         assertEquals(1, receiver.records.size)
         assertTrue(receiver.snapshots.isEmpty())
+    }
+
+    @Test
+    fun aPassOnAPairedPhoneReadsTheSessionOnceAndPublishesASyncedSnapshot() {
+        platform.enabled = true
+        val mirror = NotificationMirroring(platform)
+
+        runBlocking { mirror.sourceChanged() }
+
+        assertEquals(listOf("/api/mirroring/session", "/api/mirroring/snapshots"), receiver.requests)
+        assertEquals("synced", verified(receiver.snapshots.single()).getString("state"))
+        assertEquals(MirroringReadiness.SYNCED, mirror.status.value.readiness)
+    }
+
+    @Test
+    fun theFirstPassAfterSetupTurnsMirroringOnReadsTheSessionOnceAndPublishes() {
+        val mirror = NotificationMirroring(platform)
+
+        runBlocking { mirror.sourceChanged() }
+
+        assertTrue(platform.enabled)
+        assertEquals(listOf("/api/mirroring/session", "/api/mirroring/snapshots"), receiver.requests)
+        assertEquals(MirroringReadiness.SYNCED, mirror.status.value.readiness)
+    }
+
+    @Test
+    fun aPassWhileAPairingAwaitsConfirmationShowsPairingRequiredAndContactsNoReceiver() {
+        saveIdentity { put("pending", JSONObject().put("requestId", "request")) }
+        platform.enabled = true
+        val mirror = NotificationMirroring(platform)
+
+        runBlocking { mirror.sourceChanged() }
+
+        assertTrue(receiver.requests.isEmpty())
+        assertEquals(MirroringReadiness.PAIRING_REQUIRED, mirror.status.value.readiness)
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun afterARecipientChangeTheNextPassUploadsEveryRecordAgain() {
+        platform.enabled = true
+        platform.postTestNotification("sample")
+        shadowOf(platform.listener).addActiveNotification(
+            context.getSystemService(NotificationManager::class.java).activeNotifications.single(),
+        )
+        val mirror = NotificationMirroring(platform)
+        runBlocking { mirror.sourceChanged() }
+        assertEquals(1, receiver.records.size)
+
+        mirror.recipientsChanged()
+        runBlocking { mirror.sourceChanged() }
+
+        assertEquals(2, receiver.records.size)
+        assertEquals(2, receiver.snapshots.size)
     }
 
     private fun saveIdentity(change: JSONObject.() -> Unit = {}) {
