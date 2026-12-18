@@ -1,12 +1,5 @@
 // @vitest-environment happy-dom
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { Profiler } from 'react';
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
@@ -17,19 +10,10 @@ import {
 import { ConnectionDebug } from '../../src/web/ConnectionDebug';
 import { MirroringLifetime } from '../../src/web/mirroringLifetime';
 import type { VaultChange } from '../../src/web/mirroringPairingVault';
-import {
-  bindingCommitment,
-  newBrowserIdentity,
-  type PairedBrowser,
-} from '../../src/web/mirroringPairing';
-import {
-  protocol,
-  sessionWait,
-  type SnapshotResponse,
-} from '../../src/tailnet/contracts';
-import { softwarePhone } from '../tailnet/softwarePhone';
+import type { PairedBrowser } from '../../src/web/mirroringPairing';
+import { sessionWait } from '../../src/tailnet/contracts';
+import { day, snapshotReceiver } from './snapshotReceiver';
 
-const day = 86_400_000;
 const owners: MirroringLifetime[] = [];
 afterEach(() => {
   for (const owner of owners.splice(0)) owner.close();
@@ -57,64 +41,11 @@ async function fixture(
       'clearInterval',
     ],
   });
-  const identity = await newBrowserIdentity(
-    'owner',
-    'https://receiver.example.ts.net',
-  );
-  const phone = await softwarePhone(identity);
-  let profile: PairedBrowser = {
-    ...identity,
-    installation: phone.installation,
-    phoneKey: phone.key,
-  };
-  const context = {
-    protocol,
-    owner: profile.owner,
-    origin: profile.origin,
-    installation: phone.installation,
-    epoch: 1,
-    revision: 1,
-  };
-  async function encryptedRecord(revision: number) {
-    const { records } = await phone.publish(
-      [
-        {
-          id: 'record',
-          appName: 'Synthetic',
-          title: 'Private sample',
-          body: 'Release this content',
-          notificationTime: 1,
-          truncated: false,
-        },
-      ],
-      [profile],
-      { epoch: context.epoch, revision },
-    );
-    return records[0]!.jws;
-  }
-  let record = await encryptedRecord(1);
-  const references =
-    empty || state !== 'synced'
-      ? []
-      : [{ id: 'record', hash: await bindingCommitment(record) }];
-  const manifest = async (fields: Record<string, unknown>) =>
-    (await phone.publish([], [], { ...context, ...fields })).snapshot.jws;
-  const snapshot = await manifest({
-    state,
-    records: references,
-  });
-  const acceptedAt = 1_000_000;
-  let response: SnapshotResponse = {
-    snapshot: { jws: snapshot, acceptedAt },
-    revision: 1,
-    serverNow: acceptedAt + age,
-  };
+  const receiver = await snapshotReceiver(age, state, empty);
+  const { browser, phone, context } = receiver;
   let offline = false;
   let authorized = true;
-  /** While set, snapshot reads wait for it and then answer with what was current when asked. */
-  let snapshotHold: Promise<void> | undefined;
-  let recordReads = 0;
-  const reads = { session: 0, snapshots: 0, held: 0 };
+  const reads = { session: 0, held: 0 };
   // Long-poll receiver: `after=` equal to the current version holds until woken,
   // 25 s pass or the browser aborts; `answerAtOnce` simulates the held-request cap.
   const wakers = new Set<() => void>();
@@ -126,7 +57,9 @@ async function fixture(
   const changes = new Set<(change: VaultChange) => void>();
   const vault = {
     load: async () =>
-      forgotten ? { generation: 1, profile: null } : { generation: 0, profile },
+      forgotten
+        ? { generation: 1, profile: null }
+        : { generation: 0, profile: browser.profile },
     save: async (
       owner: string,
       _generation: number,
@@ -134,8 +67,8 @@ async function fixture(
       _current?: () => boolean,
       source?: object,
     ) => {
-      const changed = JSON.stringify(value) !== JSON.stringify(profile);
-      profile = value;
+      const changed = JSON.stringify(value) !== JSON.stringify(browser.profile);
+      browser.profile = value;
       if (changed)
         for (const listener of changes)
           listener({ owner, type: 'changed', ...(source ? { source } : {}) });
@@ -151,8 +84,8 @@ async function fixture(
   };
   const makeOwner = () => {
     const owner = new MirroringLifetime(
-      profile.owner,
-      profile.origin,
+      browser.profile.owner,
+      browser.profile.origin,
       () => vault,
       async <T,>(
         path: string,
@@ -161,52 +94,49 @@ async function fixture(
         options?: { signal?: AbortSignal },
       ): Promise<T> => {
         if (offline) throw new TypeError('Synthetic offline');
-        if (path.startsWith('/session')) {
-          reads.session++;
-          const after = new URL(path, profile.origin).searchParams.get('after');
-          if (
-            longPollReceiver &&
-            after === `v${response.revision}` &&
-            !answerAtOnce
-          ) {
-            reads.held++;
-            await new Promise<void>((resolve, reject) => {
-              const done = () => {
-                clearTimeout(timer);
-                wakers.delete(done);
-                resolve();
-              };
-              const timer = setTimeout(done, sessionWait.holdMs);
-              wakers.add(done);
-              options?.signal?.addEventListener('abort', () => {
-                clearTimeout(timer);
-                wakers.delete(done);
-                reject(new DOMException('Aborted', 'AbortError'));
-              });
+        if (!path.startsWith('/session')) return receiver.answer<T>(path);
+        reads.session++;
+        const after = new URL(path, browser.profile.origin).searchParams.get(
+          'after',
+        );
+        if (
+          longPollReceiver &&
+          after === `v${receiver.response().revision}` &&
+          !answerAtOnce
+        ) {
+          reads.held++;
+          await new Promise<void>((resolve, reject) => {
+            const done = () => {
+              clearTimeout(timer);
+              wakers.delete(done);
+              resolve();
+            };
+            const timer = setTimeout(done, sessionWait.holdMs);
+            wakers.add(done);
+            options?.signal?.addEventListener('abort', () => {
+              clearTimeout(timer);
+              wakers.delete(done);
+              reject(new DOMException('Aborted', 'AbortError'));
             });
-          }
-          return {
-            ...context,
-            phone: {
-              installation: phoneReplaced ? 'replacement' : phone.installation,
-              publicKey: profile.phoneKey,
+          });
+        }
+        const { revision } = receiver.response();
+        return {
+          ...context,
+          phone: {
+            installation: phoneReplaced ? 'replacement' : phone.installation,
+            publicKey: browser.profile.phoneKey,
+          },
+          recipients: [
+            {
+              browserId: browser.profile.browserId,
+              publicKey: browser.profile.publicKey,
             },
-            recipients: [
-              { browserId: profile.browserId, publicKey: profile.publicKey },
-            ],
-            captureAvailable: true,
-            ...(legacyReceiver ? {} : { snapshotRevision: response.revision }),
-            ...(longPollReceiver ? { version: `v${response.revision}` } : {}),
-          } as T;
-        }
-        if (path.startsWith('/snapshots')) {
-          reads.snapshots++;
-          const answer = response;
-          if (snapshotHold) await snapshotHold;
-          return answer as T;
-        }
-        recordReads++;
-        return { jws: record } as T;
+          ],
+          captureAvailable: true,
+          ...(legacyReceiver ? {} : { snapshotRevision: revision }),
+          ...(longPollReceiver ? { version: `v${revision}` } : {}),
+        } as T;
       },
       () => authorized,
       debugConnection,
@@ -225,22 +155,17 @@ async function fixture(
   return {
     owner,
     makeOwner,
-    acceptedAt,
-    recordReads: () => recordReads,
-    reads: () => ({ ...reads }),
+    acceptedAt: receiver.acceptedAt,
+    recordReads: () => receiver.reads.records,
+    reads: () => ({
+      session: reads.session,
+      snapshots: receiver.reads.snapshots,
+      held: reads.held,
+    }),
     wake: () => {
       for (const done of [...wakers]) done();
     },
-    holdSnapshots: () => {
-      let release!: () => void;
-      snapshotHold = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      return () => {
-        snapshotHold = undefined;
-        release();
-      };
-    },
+    holdSnapshots: receiver.holdSnapshots,
     answerAtOnce: () => {
       answerAtOnce = true;
     },
@@ -256,41 +181,19 @@ async function fixture(
     forgetElsewhere: () => {
       forgotten = true;
       for (const listener of changes)
-        listener({ owner: profile.owner, type: 'changed' });
+        listener({ owner: browser.profile.owner, type: 'changed' });
     },
     replacePhone: () => {
       phoneReplaced = true;
-      response = { ...response, revision: response.revision + 1 };
+      receiver.setResponse({
+        ...receiver.response(),
+        revision: receiver.response().revision + 1,
+      });
     },
-    response: (value: SnapshotResponse) => {
-      response = value;
-    },
-    snapshot,
-    changeRecord: async () => {
-      record = await encryptedRecord(2);
-      response = {
-        revision: 2,
-        serverNow: acceptedAt + age,
-        snapshot: {
-          acceptedAt,
-          jws: await manifest({
-            revision: 2,
-            records: [{ id: 'record', hash: await bindingCommitment(record) }],
-          }),
-        },
-      };
-    },
-    /** A newer signed empty snapshot, accepted at `time` (default: one second later). */
-    renewEmpty: async (time?: number) => {
-      const jws = await manifest({ revision: 2 });
-      const nextSync = time ?? response.serverNow + 1000;
-      response = {
-        snapshot: { jws, acceptedAt: nextSync },
-        revision: 2,
-        serverNow: nextSync,
-      };
-      return nextSync;
-    },
+    response: receiver.setResponse,
+    snapshot: receiver.snapshot,
+    changeRecord: receiver.changeRecord,
+    renewEmpty: receiver.renewEmpty,
   };
 }
 
@@ -314,148 +217,6 @@ test('last-synced content expires at the server-anchored boundary while disconne
   expect(f.owner.getSnapshot().notifications.records).toEqual([]);
   await act(() => f.owner.check());
   expect(f.owner.getSnapshot().notifications.status).toBe('expired');
-});
-
-test('resume clears content when a suspended clock cannot establish freshness, before attempting offline recovery', async () => {
-  const f = await fixture();
-  f.offline();
-  await act(async () => {
-    f.owner.setActive(true);
-  });
-  vi.setSystemTime(Date.now() + day * 2);
-  await act(async () => {
-    window.dispatchEvent(new Event('pageshow'));
-  });
-  expect(screen.queryByText('Release this content')).not.toBeInTheDocument();
-  expect(f.owner.getSnapshot().notifications).toMatchObject({
-    status: 'unavailable',
-    records: [],
-  });
-});
-
-test.each([
-  ['expiry', 'decrypt'],
-  ['uncertain elapsed time', 'decrypt'],
-  ['expiry', 'verify'],
-  ['uncertain elapsed time', 'verify'],
-] as const)(
-  '%s during %s cannot restore readable content from changed or warm records',
-  async (reason, operation) => {
-    const f = await fixture();
-    if (operation === 'decrypt') await f.changeRecord();
-    let entered!: () => void;
-    let release!: () => void;
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const hold = async <T,>(value: T) => {
-      entered();
-      await held;
-      return value;
-    };
-    if (operation === 'decrypt') {
-      const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
-      vi.spyOn(crypto.subtle, 'decrypt').mockImplementation(async (...args) =>
-        hold(await decrypt(...args)),
-      );
-    } else {
-      const verify = crypto.subtle.verify.bind(crypto.subtle);
-      vi.spyOn(crypto.subtle, 'verify').mockImplementation(async (...args) =>
-        hold(await verify(...args)),
-      );
-    }
-    const pending = f.owner.check();
-    await started;
-    if (reason === 'expiry') await act(() => vi.advanceTimersByTimeAsync(1000));
-    else vi.setSystemTime(Date.now() + day * 2);
-    const statuses: string[] = [];
-    f.owner.subscribe(() =>
-      statuses.push(f.owner.getSnapshot().notifications.status),
-    );
-    await act(async () => {
-      release();
-      await pending;
-    });
-    expect(statuses).not.toContain('synced');
-    expect(f.owner.getSnapshot().notifications.records).toEqual([]);
-  },
-);
-
-test('missing authoritative time cannot display even a correctly signed snapshot after refresh', async () => {
-  const f = await fixture();
-  f.response({
-    snapshot: { jws: f.snapshot, acceptedAt: f.acceptedAt },
-    revision: 1,
-    serverNow: Number.NaN,
-  });
-  const refreshed = f.makeOwner();
-  await refreshed.check();
-  expect(refreshed.getSnapshot().notifications).toEqual({
-    status: 'unavailable',
-    records: [],
-  });
-});
-
-test.each([8_640_000_000_000_001, Number.MAX_SAFE_INTEGER])(
-  'a receiver time of %d, beyond the latest displayable date, is rejected and the dashboard keeps the last verified snapshot',
-  async (time) => {
-    const f = await fixture();
-    await f.renewEmpty(time);
-    await act(() => f.owner.check());
-    // The rejected time is never shown; the last verified snapshot stays.
-    expect(f.owner.getSnapshot().notifications.acceptedAt).toBe(f.acceptedAt);
-    expect(screen.getByText('Release this content')).toBeInTheDocument();
-  },
-);
-
-test('after the receiver clock steps back, a newer phone snapshot is accepted without renewing an old one', async () => {
-  const f = await fixture(60_000);
-  const stepped = f.acceptedAt - 1000;
-  await f.renewEmpty(stepped);
-  await act(() => f.owner.check());
-  expect(f.owner.getSnapshot().notifications).toMatchObject({
-    status: 'synced',
-    records: [],
-    acceptedAt: stepped,
-  });
-  expect(screen.queryByText('Release this content')).not.toBeInTheDocument();
-  const restarted = f.makeOwner();
-  await restarted.check();
-  expect(restarted.getSnapshot().notifications.acceptedAt).toBe(stepped);
-  // The same revision still cannot change its acceptance time.
-  await f.renewEmpty(stepped + 5000);
-  await restarted.check();
-  expect(restarted.getSnapshot().notifications.acceptedAt).toBe(stepped);
-});
-
-test('fetching and restarting do not renew an expired snapshot or decrypt its records', async () => {
-  const f = await fixture(day);
-  expect(f.recordReads()).toBe(0);
-  expect(f.owner.getSnapshot().notifications.status).toBe('expired');
-  const restarted = f.makeOwner();
-  await restarted.check();
-  expect(restarted.getSnapshot().notifications.status).toBe('expired');
-  expect(f.recordReads()).toBe(0);
-});
-
-test('repeated cached freshness cannot restart the lifetime but a new empty phone observation can', async () => {
-  const f = await fixture();
-  await act(() => vi.advanceTimersByTimeAsync(500));
-  await act(() => f.owner.check());
-  await act(() => vi.advanceTimersByTimeAsync(500));
-  expect(f.owner.getSnapshot().notifications.status).toBe('expired');
-  const nextSync = await f.renewEmpty();
-  await act(() => f.owner.check());
-  expect(f.owner.getSnapshot().notifications).toMatchObject({
-    status: 'synced',
-    records: [],
-    acceptedAt: nextSync,
-  });
-  await act(() => vi.advanceTimersByTimeAsync(1000));
-  expect(f.owner.getSnapshot().notifications.status).toBe('synced');
 });
 
 test('scheduled polls read one session per check and skip the snapshot until the phone commits a new one', async () => {
@@ -495,15 +256,6 @@ test('a poll re-reads the snapshot once the server-time anchor is lost', async (
   vi.setSystemTime(Date.now() + day * 2);
   await act(async () => {
     window.dispatchEvent(new Event('pageshow'));
-  });
-  await vi.waitFor(() => expect(f.reads().snapshots).toBe(2));
-});
-
-test('receivers that do not report a snapshot revision have the snapshot read on every poll', async () => {
-  const f = await fixture(60_000, 'synced', false, true);
-  expect(f.reads().snapshots).toBe(1);
-  await act(async () => {
-    f.owner.setActive(true);
   });
   await vi.waitFor(() => expect(f.reads().snapshots).toBe(2));
 });
@@ -946,14 +698,3 @@ test.each(['stopped', 'setup-required'])(
     expect(screen.queryByText(/Snapshot expired/)).not.toBeInTheDocument();
   },
 );
-
-test('synchronized empty snapshots expire too, without a claim about whether the phone is offline', async () => {
-  const f = await fixture(day - 1000, 'synced', true);
-  expect(screen.getByText('No notifications')).toBeInTheDocument();
-  await act(() => vi.advanceTimersByTimeAsync(1000));
-  expect(f.owner.getSnapshot().notifications.status).toBe('expired');
-  fireEvent.click(screen.getByRole('button', { name: /details$/ }));
-  expect(
-    screen.getByText(/No successful phone sync in 24 hours/),
-  ).not.toHaveTextContent(/offline/);
-});

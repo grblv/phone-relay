@@ -13,11 +13,9 @@ import {
 } from './mirroringPairingVault.js';
 import {
   protocol,
-  notificationLimits,
   sessionWait,
   type PairingSession,
   type ReceiverBuild,
-  type SnapshotResponse,
 } from '../tailnet/contracts.js';
 import { desktopNotificationsOn } from './desktopNotificationSetting.js';
 import type { PairingView, NotificationView } from './mirroringViews.js';
@@ -26,24 +24,14 @@ import {
   MirroringAuthorizationError,
   type RequestOptions,
 } from './mirroringRequest.js';
-import {
-  isServerTime,
-  verifySnapshot,
-  type VerifiedRecords,
-} from './mirroringVerification.js';
+import { SnapshotReader } from './snapshotReader.js';
 import {
   openText,
   sealText,
   type TextItem,
   type TextsView,
 } from './textToPhone.js';
-import {
-  receiverNow,
-  slept,
-  waitForChanges,
-  type ReceiverClock,
-  type WaitEvent,
-} from './versionWait.js';
+import { waitForChanges, type WaitEvent } from './versionWait.js';
 
 type Vault = Pick<BrowserPairingVault, 'load' | 'save' | 'forget' | 'onChange'>;
 type SessionReader = (
@@ -140,15 +128,12 @@ export class MirroringLifetime {
   private profile: BrowserPairingProfile | null = null;
   private forgetting?: Promise<ForgetResult>;
   private explicitForget = false;
-  private clock?: ReceiverClock;
-  private expiryTimer?: ReturnType<typeof setTimeout>;
-  private verifiedRecords?: VerifiedRecords;
-  /** The phone's key for this browser, from the last synchronized snapshot this tab verified. */
-  private textKey?: string;
+  /** Owns the notification view. */
+  private readonly snapshots = new SnapshotReader((notifications) =>
+    this.show({ notifications }),
+  );
   /** The texts to the phone this tab has written or read, by ID. */
   private readonly knownTexts = new Map<string, string>();
-  /** Identity of the last snapshot this lifetime verified and displayed. */
-  private verifiedSnapshot?: string;
   /** The receiver's last browser-scoped session version, and the browser ID it belongs to. */
   private version?: { browserId: string; value: string };
   private readonly listeners = new Set<() => void>();
@@ -179,8 +164,6 @@ export class MirroringLifetime {
   };
   private show(patch: Partial<MirroringView>) {
     if (this.closed) return;
-    if (patch.notifications?.records.length === 0)
-      this.verifiedRecords = undefined;
     this.view = immutable({ ...this.view, ...patch });
     for (const listener of this.listeners) listener();
   }
@@ -212,58 +195,19 @@ export class MirroringLifetime {
     });
   }
   private invalidate() {
-    clearTimeout(this.expiryTimer);
-    this.clock = undefined;
-    this.verifiedSnapshot = undefined;
     // A cleared view must be rebuilt by the next read, not wait for a receiver change.
     this.version = undefined;
     this.epoch++;
     this.profile = null;
-    this.textKey = undefined;
     this.knownTexts.clear();
     this.checkChain = { failed: false };
     this.loopChain = { failed: false };
+    this.snapshots.clear('unpaired');
     this.show({
-      ...empty,
+      pairing: empty.pairing,
+      texts: empty.texts,
       ...(this.debugConnection ? { connectionDebug: undefined } : {}),
     });
-  }
-  private estimatedServerNow() {
-    return this.clock ? receiverNow(this.clock) : 0;
-  }
-  private recheckElapsedFreshness(receivedAt: number, wallAt: number) {
-    if (!slept(receivedAt, wallAt)) return true;
-    clearTimeout(this.expiryTimer);
-    this.clock = undefined;
-    this.show({ notifications: { status: 'unavailable', records: [] } });
-    return false;
-  }
-  private expireNotifications() {
-    clearTimeout(this.expiryTimer);
-    const view = this.view.notifications;
-    if (
-      !this.clock ||
-      view.acceptedAt === undefined ||
-      !['synced', 'unavailable'].includes(view.status)
-    )
-      return;
-    const remaining =
-      view.acceptedAt +
-      notificationLimits.snapshotLifetimeMs -
-      this.estimatedServerNow();
-    if (!Number.isFinite(remaining) || remaining <= 0)
-      this.show({
-        notifications: {
-          status: 'expired',
-          records: [],
-          acceptedAt: view.acceptedAt,
-        },
-      });
-    else
-      this.expiryTimer = setTimeout(
-        () => this.expireNotifications(),
-        remaining,
-      );
   }
   private current(epoch: number) {
     return (
@@ -372,6 +316,7 @@ export class MirroringLifetime {
   private failStorage(error?: unknown) {
     this.blocked = true;
     this.invalidate();
+    this.snapshots.clear('unavailable');
     this.show({
       pairing: {
         status: 'unavailable',
@@ -381,7 +326,6 @@ export class MirroringLifetime {
             ? error.message
             : 'Secure browser storage or cross-tab coordination is unavailable. Close/reload other Phone Relay tabs, or explicitly forget this pairing.',
       },
-      notifications: { status: 'unavailable', records: [] },
     });
   }
   private async load(epoch: number) {
@@ -512,13 +456,13 @@ export class MirroringLifetime {
   private rejectAuthorization() {
     this.invalidate();
     this.connectionEvent('Owner authorization rejected');
+    this.snapshots.clear('authorization-required');
     this.show({
       pairing: {
         status: 'unavailable',
         phoneEnrolled: null,
         error: 'The receiver refused this Tailscale login.',
       },
-      notifications: { status: 'authorization-required', records: [] },
     });
   }
   private rejectPinned(phoneEnrolled: boolean) {
@@ -539,23 +483,7 @@ export class MirroringLifetime {
           : undefined,
         mustForget: true,
       },
-      notifications: { status: 'unpaired', records: [] },
     });
-  }
-
-  private snapshotKey(
-    profile: PairedBrowser,
-    session: PairingSession,
-    revision: unknown,
-  ) {
-    return Number.isSafeInteger(revision) && session.phone
-      ? JSON.stringify([
-          profile.browserId,
-          session.phone.installation,
-          session.phone.epoch ?? null,
-          revision,
-        ])
-      : undefined;
   }
 
   /** A full check: always re-reads the active snapshot. */
@@ -651,127 +579,77 @@ export class MirroringLifetime {
     try {
       const row = await this.load(epoch);
       if (!row.profile || !('phoneKey' in row.profile)) {
-        this.verifiedSnapshot = undefined;
-        this.show({ notifications: { status: 'unpaired', records: [] } });
+        this.snapshots.clear('unpaired');
         return;
       }
       const profile = row.profile;
-      observed = { profile, generation: row.generation };
-      const session = await this.session(epoch, row.generation, read, profile);
+      const { generation } = row;
+      observed = { profile, generation };
+      const session = await this.session(epoch, generation, read, profile);
       if (!pinned(profile, session)) {
         this.rejectPinned(!!session.phone);
         return;
       }
-      // The displayed view is already this committed snapshot; the local deadline timer handles expiry.
-      // A lost server-time anchor, failure or invalidation clears the marker and forces a fresh read.
-      const known = this.verifiedSnapshot;
-      if (
-        poll &&
-        this.clock &&
-        known !== undefined &&
-        known === this.snapshotKey(profile, session, session.snapshotRevision)
-      ) {
-        await this.showTexts(epoch, session.texts);
-        return;
-      }
-      this.verifiedSnapshot = undefined;
-      const current = async () => {
-        await this.guard(epoch, row.generation, profile);
-      };
-      await current();
-      const startedAt = performance.now();
-      const wallAt = Date.now();
-      const response = await this.send<SnapshotResponse>(
-        epoch,
-        `/snapshots?browserId=${encodeURIComponent(profile.browserId)}`,
-      );
-      await current();
-      if (!isServerTime(response.serverNow))
-        throw new Error('Authoritative freshness unavailable.');
-      const sampledAt = performance.now();
-      const sampleWall = Date.now();
-      const serverNow = Math.max(
-        response.serverNow + Math.max(0, sampledAt - startedAt),
-        this.estimatedServerNow(),
-      );
-      const verified = await verifySnapshot(
-        profile,
-        response,
-        <T>(path: string) =>
-          this.send<T>(epoch, path).catch((error: unknown) => {
-            // Clear plaintext immediately, even while sibling record reads drain.
-            if (
-              error instanceof MirroringAuthorizationError &&
-              this.current(epoch)
-            )
-              this.rejectAuthorization();
-            throw error;
-          }),
-        current,
-        serverNow,
-        this.verifiedRecords,
-      );
-      if (verified.replay) {
-        await this.persist(
-          { ...profile, notificationReplay: verified.replay },
-          epoch,
-          row.generation,
-          this,
-        );
-        const latest = await this.guard(epoch, row.generation, profile);
-        if (
-          !latest.profile ||
-          !('phoneKey' in latest.profile) ||
-          JSON.stringify(latest.profile.notificationReplay) !==
-            JSON.stringify(verified.replay)
-        )
-          throw new Error(
-            'A newer verified snapshot superseded this observation.',
-          );
-      } else {
-        const latest = await this.guard(epoch, row.generation, profile);
-        if (
-          !latest.profile ||
-          !('phoneKey' in latest.profile) ||
-          latest.profile.notificationReplay
-        )
-          throw new Error(
-            'A verified snapshot superseded this pending observation.',
-          );
-      }
-      this.assert(epoch);
-      // A suspended monotonic clock cannot establish elapsed freshness; fail closed until a fresh request.
-      if (!this.recheckElapsedFreshness(startedAt, wallAt))
-        throw new Error('Elapsed freshness unavailable.');
-      // serverNow was sampled after HTTP, so decryption/persistence time must also consume the lifetime.
-      this.clock = { serverNow, receivedAt: sampledAt, wallAt: sampleWall };
-      const view = verified.view;
-      this.verifiedRecords = verified.verifiedRecords;
-      // The phone names the key only while it synchronizes; what it stopped with stays valid.
-      if (view.status === 'synced') this.textKey = verified.textKey;
-      this.verifiedSnapshot = this.snapshotKey(
+      const result = await this.snapshots.read({
         profile,
         session,
-        response.revision,
-      );
-      this.show({
-        notifications:
-          view.status === 'synced' &&
-          view.acceptedAt! + notificationLimits.snapshotLifetimeMs <=
-            this.estimatedServerNow()
-            ? { status: 'expired', records: [], acceptedAt: view.acceptedAt }
-            : view,
+        poll,
+        ports: {
+          fence: async () => {
+            await this.guard(epoch, generation, profile);
+          },
+          request: <T>(path: string) =>
+            this.send<T>(epoch, path).catch((error: unknown) => {
+              // Clear plaintext immediately, even while sibling record reads drain.
+              if (
+                error instanceof MirroringAuthorizationError &&
+                this.current(epoch)
+              )
+                this.rejectAuthorization();
+              throw error;
+            }),
+          commitReplay: async (replay) => {
+            if (replay) {
+              await this.persist(
+                { ...profile, notificationReplay: replay },
+                epoch,
+                generation,
+                this,
+              );
+              const latest = await this.guard(epoch, generation, profile);
+              if (
+                !latest.profile ||
+                !('phoneKey' in latest.profile) ||
+                JSON.stringify(latest.profile.notificationReplay) !==
+                  JSON.stringify(replay)
+              )
+                throw new Error(
+                  'A newer verified snapshot superseded this observation.',
+                );
+            } else {
+              const latest = await this.guard(epoch, generation, profile);
+              if (
+                !latest.profile ||
+                !('phoneKey' in latest.profile) ||
+                latest.profile.notificationReplay
+              )
+                throw new Error(
+                  'A verified snapshot superseded this pending observation.',
+                );
+            }
+            this.assert(epoch);
+          },
+        },
       });
-      this.expireNotifications();
       await this.showTexts(epoch, session.texts);
-      if (this.current(epoch))
+      if (result === 'read' && this.current(epoch))
         this.connectionEvent(
           'Snapshot verification completed',
           undefined,
           this.view.notifications.status,
         );
     } catch (error) {
-      this.verifiedSnapshot = undefined;
+      this.snapshots.readAnew();
       // A failed check retries on the next loop pass instead of holding.
       this.version = undefined;
       if (this.current(epoch)) {
@@ -781,15 +659,7 @@ export class MirroringLifetime {
         else if (observed) {
           try {
             await this.guard(epoch, observed.generation, observed.profile);
-            this.show({
-              notifications: {
-                ...this.view.notifications,
-                status:
-                  this.view.notifications.status === 'expired'
-                    ? 'expired'
-                    : 'unavailable',
-              },
-            });
+            this.snapshots.fail();
           } catch {
             /* Durable validation invalidated this lifetime's unsafe content. */
           }
@@ -802,7 +672,7 @@ export class MirroringLifetime {
 
   /** Lists this browser's texts that the phone doesn't have yet. */
   private async showTexts(epoch: number, listed: PairingSession['texts']) {
-    const key = this.textKey;
+    const key = this.snapshots.textKey;
     const items = await Promise.all(
       (listed ?? []).map(async (item): Promise<TextItem> => {
         if (!this.knownTexts.has(item.id) && !item.expired && key)
@@ -828,14 +698,15 @@ export class MirroringLifetime {
   pushText = async (id: string, text: string) => {
     const epoch = this.epoch;
     const { profile } = await this.load(epoch);
-    if (!profile || !('phoneKey' in profile) || !this.textKey)
+    const key = this.snapshots.textKey;
+    if (!profile || !('phoneKey' in profile) || !key)
       throw new Error('This browser isn’t synced with the phone.');
     const jwe = await sealText(
       profile,
-      this.textKey,
+      key,
       id,
       text,
-      this.estimatedServerNow(),
+      this.snapshots.serverNow(),
     );
     this.knownTexts.set(id, text);
     await this.send(epoch, '/texts', { browserId: profile.browserId, id, jwe });
@@ -940,16 +811,7 @@ export class MirroringLifetime {
       check: () => this.poll(),
       wait: (signal) => this.wait(signal),
       tick: () => void this.expire(),
-      lost: () => {
-        const lost =
-          !!this.clock &&
-          !this.recheckElapsedFreshness(
-            this.clock.receivedAt,
-            this.clock.wallAt,
-          );
-        this.expireNotifications();
-        return lost;
-      },
+      lost: () => this.snapshots.clockLost(),
       event: (event) =>
         this.connectionEvent(
           event === 'hidden' && desktopNotificationsOn()
@@ -968,7 +830,7 @@ export class MirroringLifetime {
     if (dormant)
       this.connectionEvent('Another tab is active; receiver checks paused');
     // The next check reads the snapshot anew, so its view is a fresh one even if nothing changed.
-    else this.verifiedSnapshot = undefined;
+    else this.snapshots.readAnew();
     void this.refresh?.();
   }
   private paused() {

@@ -18,6 +18,10 @@ The bounded, last-synchronized set of mirrored notifications selected from the p
 **Last successful phone sync**:
 The most recent accepted synchronization of the phone's observed eligible notification state, including an empty or unchanged observation. A browser fetch or an unsuccessful upload is not a successful phone sync.
 
+**Expired notification snapshot**:
+A notification snapshot whose last successful phone sync is 24 hours or more in the past by the receiver's clock. Browsers hide its content. It does not mean the phone is offline.
+_Avoid_: Stale snapshot, snapshot lifetime
+
 **Silent notification**:
 A notification whose effective Android importance is Low or Min, regardless of temporary volume or Do Not Disturb settings. For mirroring, this does not mean an exact match to the Pixel notification shade's Silent section.
 

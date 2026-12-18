@@ -24,6 +24,10 @@ export function isServerTime(value: number) {
   return Number.isSafeInteger(value) && value > 0 && value <= latestDateMs;
 }
 
+/** When a notification snapshot synced at `acceptedAt` expires, in receiver time. */
+export const expiresAt = (acceptedAt: number) =>
+  acceptedAt + notificationLimits.snapshotLifetimeMs;
+
 /** Uncached records fetched, verified and decrypted at once. */
 const recordConcurrency = 8;
 
@@ -45,7 +49,7 @@ function check(value: unknown): asserts value {
   if (!value) throw new Error('Notification verification failed.');
 }
 
-/** Crypto/format verification only. The lifetime supplies durable guards and owns persistence/views. */
+/** Crypto/format verification only, for the snapshot reader, which supplies durable guards and owns persistence and the view. */
 export async function verifySnapshot(
   profile: PairedBrowser,
   response: SnapshotResponse,
@@ -149,7 +153,7 @@ export async function verifySnapshot(
   if (previous) check(acceptsReplay(previous, replay));
   if (
     manifest.state === 'synced' &&
-    estimatedServerNow - acceptedAt >= notificationLimits.snapshotLifetimeMs
+    estimatedServerNow >= expiresAt(acceptedAt)
   )
     return { replay, view: { status: 'expired', records: [], acceptedAt } };
   const records: NotificationContent[] = [];
