@@ -19,7 +19,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** Every screen opens under the Night Line Material 3 theme with no text above 15 sp; the pairing screens stay secure. */
+/**
+ * Every screen opens under the Night Line Material 3 theme with no text above 15 sp, except the home screen's
+ * Phone Relay name, which stands out above its buttons; the pairing screens stay secure.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class MaterialThemeScreensTest {
@@ -58,7 +61,7 @@ class MaterialThemeScreensTest {
                 assertTrue("${screen.simpleName} status bar", activity.window.statusBarColor in page)
                 assertTrue("${screen.simpleName} navigation bar", activity.window.navigationBarColor in page)
                 val limit = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 15f, activity.resources.displayMetrics)
-                for (text in texts(activity.window.decorView)) {
+                for (text in texts(activity.window.decorView).filter { it.id != R.id.home_brand }) {
                     val name = runCatching { activity.resources.getResourceEntryName(text.id) }.getOrElse { text.text.toString() }
                     assertTrue("${screen.simpleName} $name: ${text.textSize}px", text.textSize <= limit + 0.01f)
                 }

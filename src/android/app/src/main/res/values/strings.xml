@@ -114,6 +114,7 @@
     <string name="status_details">Show details</string>
     <string name="home_phone_title">Phone connection</string>
     <string name="home_mirroring_title">Notification mirroring</string>
+    <string name="home_mirroring_settings">Mirroring settings</string>
     <string name="relay_phone">this phone</string>
     <string name="relay_receiver">receiver</string>
     <string name="relay_browsers">browsers</string>

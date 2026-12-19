@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
     private var checkInProgress = false
     private var checkFailure: String? = null
     private lateinit var reset: PhoneSecurityReset
+    private lateinit var pushText: PushTextPanel
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,19 +39,18 @@ class MainActivity : ComponentActivity() {
         )
         setContentView(R.layout.activity_main)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.screen)) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val bars =
+                insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime(),
+                )
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
         phoneStatus = findViewById(R.id.home_phone_status)
         mirroringStatus = findViewById(R.id.home_mirroring_status)
         relay = findViewById(R.id.home_relay)
-        findViewById<View>(R.id.home_phone_row).setOnClickListener {
-            startActivity(Intent(this, PhoneConnectionActivity::class.java))
-        }
-        findViewById<View>(R.id.home_push_text).setOnClickListener {
-            startActivity(Intent(this, PushTextActivity::class.java))
-        }
+        findViewById<View>(R.id.home_mirroring_settings).setOnClickListener { run(HomeAction.OPEN_MIRRORING) }
+        pushText = PushTextPanel(this, savedInstanceState, showsProblem = false, heading = findViewById(R.id.home_push_text_heading))
         connection = PhoneRegistration.checker(applicationContext)
         reset = AndroidPhoneSecurityReset.get(applicationContext)
         runtime = MirroringRuntime.get(applicationContext)
@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
         if (isFinishing || openGuide()) return
         // Settings, permissions and enrollment may have changed on another screen.
         renderConnection()
+        pushText.resume()
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) { reset.resumeLocalReset() }
@@ -101,6 +102,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pushText.save(outState)
+    }
+
     private fun renderConnection(resetStatus: PhoneResetStatus = reset.status.value) {
         val status =
             phoneConnectionStatus(connection.status.value, checkFailure)
@@ -108,25 +114,22 @@ class MainActivity : ComponentActivity() {
         relay.show(relayHops(connection.status.value, checkFailure, runtime.mirror.status.value.readiness, resetStatus))
     }
 
-    /** The phone connection card on a problem, otherwise the plain row. Internal for the emulator screenshot showcase. */
+    /** The phone connection card, only on a problem. Internal for the emulator screenshot showcase. */
     internal fun showPhone(
         status: HomeStatus,
         resetStatus: PhoneResetStatus,
     ) {
         phoneStatus.show(status.content(this, HomeAction.OPEN_PHONE_CONNECTION, ::run))
-        val card = showsPhoneCard(status, resetStatus)
-        for (view in listOf(
-            phoneStatus,
-            findViewById<View>(R.id.home_phone_heading),
-        )) view.visibility = if (card) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.home_phone_panel).visibility = if (card) View.GONE else View.VISIBLE
+        val card = if (showsPhoneCard(status, resetStatus)) View.VISIBLE else View.GONE
+        phoneStatus.visibility = card
+        findViewById<View>(R.id.home_phone_heading).visibility = card
     }
 
     private fun renderMirroring(
         status: MirroringStatus,
         resetStatus: PhoneResetStatus,
     ) {
-        findViewById<View>(R.id.home_push_text_panel).visibility = if (runtime.platform.enabled) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.home_push_text_section).visibility = if (runtime.platform.enabled) View.VISIBLE else View.GONE
         mirroringStatus.show(mirroringHomeStatus(status, resetStatus).content(this, HomeAction.OPEN_MIRRORING, ::run))
         // A reset brings the phone connection card back.
         renderConnection(resetStatus)

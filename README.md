@@ -10,7 +10,7 @@ them through anyone else's server.
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/phone-home-dark.png">
-    <img src="assets/screenshots/phone-home-light.png" alt="The Phone Relay app showing that notifications are synced, with Push text and Phone connection below" width="400">
+    <img src="assets/screenshots/phone-home-light.png" alt="The Phone Relay app showing that notifications are synced, with Mirroring settings and the Push text field below" width="400">
   </picture>
 </p>
 
@@ -111,8 +111,8 @@ for about a day.
 ### Remove a browser or the phone
 
 **Paired browsers** in the app removes one browser. **Disconnect this phone**, under
-**Phone connection**, deletes the phone's keys and removes every browser; to use Phone
-Relay again, set the phone up again.
+**Mirroring settings** › **Phone connection**, deletes the phone's keys and removes every
+browser; to use Phone Relay again, set the phone up again.
 
 ### When nothing arrives
 

@@ -6,14 +6,18 @@ import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
+import com.nimbusds.jose.jwk.Curve
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator
+import org.json.JSONObject
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 
 /**
- * Screenshots of the home screen's states for review. Runs only on an emulator whose app has finished setup, since
- * the guide replaces the home screen before that, and only when asked with `-e homeShowcase <name>`. Shows each
- * state through the same functions the app uses. Writes PNGs to the app's files directory.
+ * Screenshots of the home screen's states for review. Runs only on an emulator, and only when asked with
+ * `-e homeShowcase <name>`. The guide replaces the home screen until setup, so an emulator that was never set up
+ * gets a stand-in enrollment for an unreachable receiver. Shows each state through the same functions the app uses.
+ * Writes PNGs to the app's files directory.
  */
 class HomeShowcase {
     @Test
@@ -23,12 +27,22 @@ class HomeShowcase {
         check(Build.HARDWARE == "ranchu")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        val identities = PairingIdentityStore(context)
+        if (!identities.saved) {
+            val phone = ECKeyGenerator(Curve.P_256).keyID("phone").generate()
+            identities.save(
+                JSONObject().put("installation", "showcase").put("owner", "owner").put("origin", "https://receiver.invalid")
+                    .put("publicKey", JSONObject(phone.toPublicJWK().toJSONString())).put("enrolled", false),
+            )
+        }
         val activity =
             instrumentation.startActivitySync(
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         try {
             instrumentation.waitForIdleSync()
+            // The app's own first renders, and its connection check against the unreachable receiver, land first.
+            SystemClock.sleep(3000)
             val connected = phoneConnectionStatus(ConnectionStatus.Registered, null)
             val states =
                 mapOf(
@@ -41,7 +55,12 @@ class HomeShowcase {
             for ((state, status) in states) {
                 instrumentation.runOnMainSync {
                     (activity as MainActivity).showPhone(connected, PhoneResetStatus.NONE)
-                    activity.findViewById<View>(R.id.home_push_text_panel).visibility = View.VISIBLE
+                    activity.findViewById<View>(R.id.home_push_text_section).visibility = View.VISIBLE
+                    // The field shows unless pushing can't work; without a paired browser it would always be hidden.
+                    val field = if (status.readiness == MirroringReadiness.ACCESS_REQUIRED) View.GONE else View.VISIBLE
+                    for (id in listOf(R.id.home_push_text_heading, R.id.push_text_input, R.id.push_text_action)) {
+                        activity.findViewById<View>(id).visibility = field
+                    }
                     activity.findViewById<StatusCard>(R.id.home_mirroring_status)
                         .show(mirroringHomeStatus(status, PhoneResetStatus.NONE).content(activity) {})
                     activity.findViewById<RelayLine>(R.id.home_relay)

@@ -10,7 +10,6 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -52,7 +51,6 @@ class HomeScreenTest {
             assertEquals(activity.getString(R.string.home_phone_set_up), headline(phone))
             assertEquals(activity.getString(R.string.status_tone_action), tone(phone))
             assertEquals(View.VISIBLE, phone.visibility)
-            assertFalse(activity.findViewById<View>(R.id.home_phone_row).isShown)
             assertEquals(View.VISIBLE, activity.findViewById<StatusCard>(R.id.home_mirroring_status).visibility)
             // The relay row shows the break on this phone; it cannot see a receiver or browsers yet.
             val relay = activity.findViewById<RelayLine>(R.id.home_relay)
@@ -77,7 +75,7 @@ class HomeScreenTest {
     }
 
     @Test
-    fun theSectionsHaveSentenceCaseHeadingsAndNoSeparateSettingsLinks() {
+    fun homeOffersMirroringSettings() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
             val texts = mutableListOf<String>()
@@ -87,8 +85,7 @@ class HomeScreenTest {
                 if (view is ViewGroup) for (child in 0 until view.childCount) collect(view.getChildAt(child))
             }
             collect(controller.get().findViewById(R.id.screen))
-            assertTrue(texts.toString(), texts.containsAll(listOf("Phone Relay", "Notification mirroring", "Phone connection")))
-            assertFalse(texts.toString(), texts.any { it.equals("settings", ignoreCase = true) })
+            assertTrue(texts.toString(), texts.containsAll(listOf("Phone Relay", "Notification mirroring", "Mirroring settings")))
         } finally {
             controller.pause().stop().destroy()
         }

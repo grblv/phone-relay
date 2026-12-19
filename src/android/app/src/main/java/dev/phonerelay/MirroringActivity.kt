@@ -50,6 +50,9 @@ class MirroringActivity : ComponentActivity() {
         findViewById<SettingItem>(R.id.mirroring_pair).setOnClickListener { run(HomeAction.PAIR_BROWSER) }
         findViewById<SettingItem>(R.id.mirroring_browsers).setOnClickListener { run(HomeAction.REVIEW_BROWSERS) }
         findViewById<SettingItem>(R.id.mirroring_apps).setOnClickListener { run(HomeAction.SELECT_APPS) }
+        findViewById<SettingItem>(R.id.mirroring_phone).setOnClickListener {
+            startActivity(Intent(this, PhoneConnectionActivity::class.java))
+        }
         findViewById<SettingItem>(R.id.mirroring_sync).setOnClickListener { run(HomeAction.SYNC_NOW) }
         findViewById<SettingItem>(R.id.mirroring_test).apply {
             setDetails(StatusDetails(getString(R.string.mirroring_test_guidance)))

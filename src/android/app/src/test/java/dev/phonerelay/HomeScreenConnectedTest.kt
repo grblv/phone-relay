@@ -24,7 +24,7 @@ class HomeScreenConnectedTest {
     private val context = RuntimeEnvironment.getApplication()
 
     @Test
-    fun aConnectedPhoneIsAPlainRowThatOpensThePhoneConnectionScreen() {
+    fun aConnectedPhoneShowsNoPhoneRowAndTheMirroringSettingsRowOpensMirroringSettings() {
         WorkManager.initialize(context, Configuration.Builder().build())
         shadowOf(context).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
         saveIdentity(context, enrolled = false)
@@ -34,10 +34,11 @@ class HomeScreenConnectedTest {
             shadowOf(Looper.getMainLooper()).idle()
             val activity = controller.get()
             assertEquals(View.GONE, activity.findViewById<View>(R.id.home_phone_status).visibility)
-            val row = activity.findViewById<SettingItem>(R.id.home_phone_row)
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.home_phone_heading).visibility)
+            val row = activity.findViewById<SettingItem>(R.id.home_mirroring_settings)
             assertTrue(row.isShown)
             row.performClick()
-            assertEquals(PhoneConnectionActivity::class.java.name, shadowOf(activity).nextStartedActivity.component!!.className)
+            assertEquals(MirroringActivity::class.java.name, shadowOf(activity).nextStartedActivity.component!!.className)
         } finally {
             controller.stop().destroy()
         }

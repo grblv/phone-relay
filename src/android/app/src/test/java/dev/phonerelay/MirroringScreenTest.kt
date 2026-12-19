@@ -168,6 +168,7 @@ class MirroringScreenTest {
                     R.id.mirroring_pair to SetupActivity::class.java.name,
                     R.id.mirroring_browsers to PairedBrowsersActivity::class.java.name,
                     R.id.mirroring_apps to MirroringAppsActivity::class.java.name,
+                    R.id.mirroring_phone to PhoneConnectionActivity::class.java.name,
                 )
             for ((id, target) in targets) {
                 assertTrue(activity.findViewById<SettingItem>(id).performClick())

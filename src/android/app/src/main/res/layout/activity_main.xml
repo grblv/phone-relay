@@ -17,22 +17,23 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
-            android:minHeight="44dp"
+            android:minHeight="56dp"
             android:orientation="horizontal"
             android:paddingStart="4dp"
             android:paddingEnd="4dp">
             <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_phone_relay" />
             <TextView
+                android:id="@+id/home_brand"
                 style="@style/RelayText"
                 android:layout_width="wrap_content"
-                android:layout_marginStart="10dp"
+                android:layout_marginStart="14dp"
                 android:fontFamily="sans-serif-medium"
                 android:text="@string/app_name"
-                android:textSize="13sp" />
+                android:textSize="24sp" />
         </LinearLayout>
 
         <dev.phonerelay.RelayLine
@@ -52,22 +53,34 @@
             android:id="@+id/home_mirroring_status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content" />
-
         <LinearLayout
-            android:id="@+id/home_push_text_panel"
             style="@style/RelayPanel"
-            android:layout_marginTop="12dp"
-            android:visibility="gone">
+            android:layout_marginTop="12dp">
             <dev.phonerelay.SettingItem
-                android:id="@+id/home_push_text"
+                android:id="@+id/home_mirroring_settings"
                 style="@style/RelayRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:settingKind="link"
-                app:settingTitle="@string/push_text_title" />
+                app:settingTitle="@string/home_mirroring_settings" />
         </LinearLayout>
 
-        <!-- A problem shows the heading and the card; otherwise the plain row stands in for both. -->
+        <LinearLayout
+            android:id="@+id/home_push_text_section"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+            <TextView
+                android:id="@+id/home_push_text_heading"
+                style="@style/RelayHeading"
+                android:accessibilityHeading="true"
+                android:text="@string/push_text_title"
+                tools:targetApi="p" />
+            <include layout="@layout/view_push_text" />
+        </LinearLayout>
+
+        <!-- Shown only on a problem; the phone connection screen is in mirroring settings. -->
         <TextView
             android:id="@+id/home_phone_heading"
             style="@style/RelayHeading"
@@ -78,17 +91,5 @@
             android:id="@+id/home_phone_status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content" />
-        <LinearLayout
-            android:id="@+id/home_phone_panel"
-            style="@style/RelayPanel"
-            android:layout_marginTop="20dp">
-            <dev.phonerelay.SettingItem
-                android:id="@+id/home_phone_row"
-                style="@style/RelayRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                app:settingKind="link"
-                app:settingTitle="@string/home_phone_title" />
-        </LinearLayout>
     </LinearLayout>
 </ScrollView>

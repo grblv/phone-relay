@@ -258,22 +258,42 @@ class PushTextScreenTest {
     }
 
     @Test
-    fun theHomeOffersPushTextOnlyWhileMirroringIsOn() {
+    fun theHomePushesTextItselfWhileMirroringIsOn() {
         saveIdentity(context, enrolled = false)
+        // Saving the identity starts a fresh key store.
+        SoftwareKeyStore.entries["phone-relay-notification-checkpoint"] =
+            KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        pair("laptop" to "Work laptop")
 
         fun home() =
             Robolectric.buildActivity(MainActivity::class.java).setup().also {
                 opened.add(it)
                 settle()
             }.get()
-        val on = home().findViewById<SettingItem>(R.id.home_push_text)
-        assertTrue(on.isShown)
-        on.performClick()
-        assertEquals(
-            PushTextActivity::class.java.name,
-            shadowOf(opened.last().get() as MainActivity).nextStartedActivity.component!!.className,
-        )
+        val screen = home()
+        val field = screen.findViewById<EditText>(R.id.push_text_field)
+        assertTrue(field.isShown)
+        field.setText("Buy milk")
+        screen.findViewById<Button>(R.id.push_text_action).performClick()
+        settle()
+        assertEquals(listOf("Buy milk"), saved())
+        val rows = screen.findViewById<ViewGroup>(R.id.push_text_rows)
+        assertEquals("Buy milk", rows.getChildAt(0).findViewById<TextView>(R.id.setting_title).text.toString())
         platform.enabled = false
-        assertFalse(home().findViewById<SettingItem>(R.id.home_push_text).isShown)
+        assertFalse(home().findViewById<View>(R.id.push_text_field).isShown)
+    }
+
+    @Test
+    fun theHomeLeavesOutPushTextWhenPushingCannotWorkAndThereAreNoTexts() {
+        saveIdentity(context, enrolled = false)
+        pair("laptop" to "Work laptop")
+        allowAccess(false)
+        val screen =
+            Robolectric.buildActivity(MainActivity::class.java).setup().also {
+                opened.add(it)
+                settle()
+            }.get()
+        assertFalse(screen.findViewById<View>(R.id.push_text_field).isShown)
+        assertFalse(screen.findViewById<View>(R.id.home_push_text_heading).isShown)
     }
 }

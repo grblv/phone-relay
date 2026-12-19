@@ -122,5 +122,17 @@
                 android:paddingEnd="12dp"
                 android:paddingBottom="12dp" />
         </LinearLayout>
+
+        <LinearLayout
+            style="@style/RelayPanel"
+            android:layout_marginTop="20dp">
+            <dev.phonerelay.SettingItem
+                style="@style/RelayRow"
+                android:id="@+id/mirroring_phone"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:settingKind="link"
+                app:settingTitle="@string/home_phone_title" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>
