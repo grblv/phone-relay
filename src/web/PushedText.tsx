@@ -19,7 +19,7 @@ function trimmed(link: string): string {
   return URL.canParse(url) ? url : '';
 }
 
-/** Pushed text exactly as sent, with its web links clickable. */
+/** Text exactly as the phone or browser sent it, with its web links clickable. */
 export function LinkedText({ text }: { text: string }) {
   const parts = [];
   let end = 0;

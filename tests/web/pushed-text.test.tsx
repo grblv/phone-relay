@@ -111,11 +111,22 @@ test('web links in pushed text open in a new tab, and the text around them is un
   expect(text).toHaveTextContent(body);
 });
 
-test('other schemes and a notification’s links stay plain text', () => {
-  const [text, chat] = show(
-    notification,
-    pushed('javascript:alert(1) data:text/html,x file:///etc/passwd https://'),
+test('web links in a notification open in a new tab too', () => {
+  const [chat] = show(notification);
+  const link = within(chat!).getByRole('link');
+  expect(link).toHaveAttribute(
+    'href',
+    'https://example.com/from-a-notification',
+  );
+  expect(link).toHaveAttribute('target', '_blank');
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+});
+
+test('other schemes and bare domains stay plain text', () => {
+  const [text] = show(
+    pushed(
+      'javascript:alert(1) data:text/html,x file:///etc/passwd https:// www.example.com bit.ly/abc',
+    ),
   );
   expect(within(text!).queryByRole('link')).not.toBeInTheDocument();
-  expect(within(chat!).queryByRole('link')).not.toBeInTheDocument();
 });

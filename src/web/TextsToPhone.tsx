@@ -15,6 +15,7 @@ import {
   PushedIcon,
   RowButton,
 } from './NotificationSnapshot.js';
+import { LinkedText } from './PushedText.js';
 import { RelativeTime } from './RelativeTime.js';
 import type { TextItem } from './textToPhone.js';
 import { Actions, Alert, Button, Icon, WithTooltip } from './ui.js';
@@ -166,7 +167,11 @@ function Row({
           </Age>
         </End>
       </Meta>
-      {item.text && <Clamped>{item.text}</Clamped>}
+      {item.text && (
+        <Clamped>
+          <LinkedText text={item.text} />
+        </Clamped>
+      )}
       {failure && <Alert role="alert">{failure}</Alert>}
     </Item>
   );

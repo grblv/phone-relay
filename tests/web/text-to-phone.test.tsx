@@ -145,6 +145,18 @@ test('lists what the phone doesn’t have yet, and removes it', async () => {
   );
 });
 
+test('web links in a waiting text open in a new tab', () => {
+  render(
+    <TextsToPhone
+      owner={tab([sent('new', { text: 'Read https://example.com/a.' })])}
+    />,
+  );
+  const link = within(screen.getByRole('listitem')).getByRole('link');
+  expect(link).toHaveAttribute('href', 'https://example.com/a');
+  expect(link).toHaveAttribute('target', '_blank');
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+});
+
 test('a waiting text says when mirroring is off', () => {
   render(<TextsToPhone owner={tab([sent('new')], { status: 'stopped' })} />);
   expect(screen.getByRole('listitem')).toHaveTextContent(

@@ -198,7 +198,7 @@ function NotificationItem({
         {item.paragraphs.map((text, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: paragraphs have no identity and may repeat.
           <Paragraph key={index}>
-            {item.pushedText ? <LinkedText text={text} /> : text}
+            <LinkedText text={text} />
           </Paragraph>
         ))}
       </Body>

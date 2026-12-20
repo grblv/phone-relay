@@ -31,6 +31,9 @@ A notification whose effective Android importance is Low or Min, regardless of t
 Text the owner deliberately sends between the phone and a paired browser: **to browsers**, all of them or one, or **to the phone**. It is never a mirrored notification and does not come from a phone notification.
 _Avoid_: Push, pushed notification, message
 
+**Web link**:
+An address starting `http://` or `https://` in text from the phone or the owner. A bare domain such as `www.example.com` is not a web link.
+
 **Listed item**:
 A mirrored notification or pushed text from the phone that the dashboard shows the owner. A group summary covered by its own notifications, a dismissed item and a pushed text meant for another browser are not listed.
 
