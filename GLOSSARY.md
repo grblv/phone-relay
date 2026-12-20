@@ -7,7 +7,7 @@ Mirror a personal phone's notifications to paired browsers on a private web inte
 ### Notification mirroring
 
 **Mirrored notification**:
-A view-only representation of a phone notification in the last-synchronized notification snapshot, updated or removed when phone changes are synchronized. It represents a notification, not an individual message or a historical arrival.
+A representation of a phone notification in the last-synchronized notification snapshot, updated or removed when phone changes are synchronized. It represents a notification, not an individual message or a historical arrival.
 
 **Eligible notification**:
 An active phone notification permitted by the owner's current app selection and silent-notification setting. Eligibility does not guarantee inclusion in the bounded notification snapshot.
@@ -38,8 +38,8 @@ An address starting `http://` or `https://` in text from the phone or the owner.
 A mirrored notification or pushed text from the phone that the dashboard shows the owner. A group summary covered by its own notifications, a dismissed item and a pushed text meant for another browser are not listed.
 
 **Dismissed item**:
-A listed item the owner has hidden in one paired browser. Dismissal never changes the phone or another browser, and an item the phone publishes anew, as it does when the content changes, is no longer dismissed.
-_Avoid_: Cleared, deleted, seen
+A listed item the owner dismissed in a paired browser, which the phone then removes, so no browser lists it: a notification as a swipe would, a pushed text from the phone's list. A dismissal applies only to the content the owner saw: an item the phone has since published anew is not dismissed, and nothing restores one.
+_Avoid_: Cleared, deleted, seen, hidden
 
 ### Distribution
 
