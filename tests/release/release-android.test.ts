@@ -52,6 +52,9 @@ async function commit(message: string, code = 1, name = '0.1.0') {
   git('commit', '-q', '--allow-empty', '-m', message);
 }
 
+const changelog = (content: string) =>
+  write(join(github, 'CHANGELOG.md'), `# Changelog\n\n${content}`);
+
 const release = () =>
   spawnSync(script, { cwd: directory, encoding: 'utf8', env: environment() });
 const recorded = (name: string) =>
@@ -105,6 +108,7 @@ mkdir -p app/build/outputs/apk/release
 git rev-parse HEAD >app/build/outputs/apk/release/app-release-unsigned.apk
 `,
   );
+  await changelog('## 0.1.0 (2026-12-17)\n\n### Features\n- First release\n');
   await commit('Initial commit');
 });
 
@@ -131,14 +135,33 @@ test('drafts a release of the signed APK built from GitHub master', async () => 
   );
 });
 
-test('lists the public commits since the last release', async () => {
+test("uses the version's changelog entry as the notes", async () => {
   git('tag', 'v0.1.0');
-  await commit('Add a screen\n\n- Fix a label', 2, '0.2.0');
+  await changelog(
+    '## 0.2.0 (2026-12-20)\n\n### Features\n- Add a screen\n### Bug fixes\n- Fix a label\n\n' +
+      '## 0.1.0 (2026-12-17)\n\n### Features\n- First release\n',
+  );
+  await commit('Add a screen', 2, '0.2.0');
 
   expect(release().status).toBe(0);
   const notes = await recorded('notes');
-  expect(notes).toContain('- Add a screen\n- Fix a label\n');
-  expect(notes).not.toContain('Initial commit');
+  expect(notes).toContain(
+    '### Features\n- Add a screen\n### Bug fixes\n- Fix a label\n',
+  );
+  expect(notes).not.toContain('First release');
+  expect(notes).not.toContain('## 0.2.0');
+});
+
+test('refuses a version with no changelog entry', async () => {
+  git('tag', 'v0.1.0');
+  await changelog('## Unreleased\n\n### Features\n- Add a screen\n');
+  await commit('Add a screen', 2, '0.2.0');
+
+  const result = release();
+
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('no entry for 0.2.0 in CHANGELOG.md');
+  expect(built()).toBe(false);
 });
 
 test('refuses a version that already has a release or a draft', async () => {
