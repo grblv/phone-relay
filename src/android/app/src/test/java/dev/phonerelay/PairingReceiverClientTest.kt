@@ -168,4 +168,37 @@ class PairingReceiverClientTest {
             assertEquals(0, bytes.size())
             assertTrue(disconnected)
         }
+
+    @Test
+    fun cancellingACallEndsAHeldRequestAtOnceRatherThanAtTheReadTimeout() =
+        runBlocking {
+            val waiting = CompletableDeferred<Unit>()
+            val disconnected = CountDownLatch(1)
+            val client =
+                PairingReceiverClient(
+                    "https://skylab.example.ts.net",
+                    openConnection = { url ->
+                        object : HttpURLConnection(url) {
+                            override fun connect() {}
+
+                            override fun disconnect() = disconnected.countDown()
+
+                            override fun usingProxy() = false
+
+                            // The receiver answers only when something arrives, or after the hold.
+                            override fun getResponseCode(): Int {
+                                waiting.complete(Unit)
+                                if (!disconnected.await(30, TimeUnit.SECONDS)) return 200
+                                throw java.net.SocketException("Socket closed")
+                            }
+                        }
+                    },
+                )
+            val held =
+                async(kotlinx.coroutines.Dispatchers.IO) { client.call("/api/mirroring/texts?after=v1", readTimeoutMillis = 600_000) }
+            withTimeout(5_000) { waiting.await() }
+            held.cancel()
+            withTimeout(5_000) { held.join() }
+            assertTrue(held.isCancelled)
+        }
 }

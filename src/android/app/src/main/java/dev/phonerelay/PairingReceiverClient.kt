@@ -1,8 +1,11 @@
 package dev.phonerelay
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -64,6 +67,15 @@ class PairingReceiverClient(
 
             requireCurrent()
             val connection = openConnection(URL(origin + path))
+            // A held request blocks in a read until the receiver answers, so only closing the connection ends it.
+            val closer =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        connection.disconnect()
+                    }
+                }
             try {
                 requireCurrent()
                 connection.instanceFollowRedirects = false
@@ -119,7 +131,12 @@ class PairingReceiverClient(
                 require(bytes.size <= 524_288)
                 requireCurrent()
                 JSONObject(String(bytes, Charsets.UTF_8))
+            } catch (exception: Exception) {
+                // Closing the connection for a cancellation fails the read: report the cancellation instead.
+                operation.ensureActive()
+                throw exception
             } finally {
+                closer.cancel()
                 connection.disconnect()
             }
         }

@@ -11,6 +11,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import {
   notificationLimits,
   protocol,
+  phoneWait,
   sessionWait,
   type PairingSession,
   type ReceiverBuild,
@@ -122,6 +123,7 @@ export function createPairingReceiver(
     response: ServerResponse,
     after: string | null,
     version: () => string,
+    ms = holdMs,
   ) => {
     if (after === null || after !== version() || held.size >= heldLimit)
       return Promise.resolve();
@@ -139,7 +141,7 @@ export function createPairingReceiver(
           finish();
         }
       };
-      const timer = setTimeout(finish, holdMs);
+      const timer = setTimeout(finish, ms);
       held.add(check);
       response.once('close', finish);
     });
@@ -249,7 +251,12 @@ export function createPairingReceiver(
           const after = url.searchParams.get('after');
           waitVersion(after);
           store.expireTexts();
-          await hold(response, after, () => hash(store.waitingForPhone()));
+          await hold(
+            response,
+            after,
+            () => hash(store.waitingForPhone()),
+            phoneWait.holdMs,
+          );
           if (response.destroyed || response.writableEnded) return;
           const waiting = store.waitingForPhone();
           return json({ ...waiting, version: hash(waiting) });

@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.res.Resources
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserManager
 import android.security.keystore.KeyGenParameterSpec
@@ -241,6 +242,25 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
 
     fun collectsTexts() = enabled && hasAccess() && storageAvailable()
 
+    /**
+     * Whether to keep a request waiting at the receiver for what browsers send: whenever the phone may sync, locked
+     * too (ADR 0009). With **Sync only while unlocked** on, only while the screen is on and unlocked, since the screen
+     * goes off before the phone locks.
+     */
+    fun waitsForBrowsers() =
+        collectsTexts() &&
+            (
+                !syncOnlyWhileUnlocked ||
+                    context.getSystemService(PowerManager::class.java).isInteractive &&
+                    !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+            )
+
+    /** Keeps the processor up while a response from the receiver is handled on a locked phone. */
+    private val handling by lazy {
+        context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PhoneRelay:browsers")
+            .apply { setReferenceCounted(false) }
+    }
+
     /** When this process dismissed each record, so one its app posts again unchanged isn't dismissed over and over. */
     private val dismissedAt = mutableMapOf<String, Long>()
 
@@ -302,39 +322,49 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
             val enrolled = checkNotNull(EnrolledInstallation.of(identities.read())) { "Pair first" }
             val installation = enrolled.installation
             val browsers = pairedBrowsers()
-            TextCollector(
-                object : TextCollectionPorts {
-                    override fun installation() = enrolled
+            var syncing = false
+            try {
+                TextCollector(
+                    object : TextCollectionPorts {
+                        override fun installation() = enrolled
 
-                    override fun pairedBrowsers() = this@AndroidMirroringPlatform.pairedBrowsers().keys
+                        override fun pairedBrowsers() = this@AndroidMirroringPlatform.pairedBrowsers().keys
 
-                    override fun textKey(browserId: String) = textKeyBytes(installation, browserId)
+                        override fun textKey(browserId: String) = textKeyBytes(installation, browserId)
 
-                    override fun sign(command: JSONObject) = PairingProtocol.sign(command, identities.signingKey(installation))
+                        override fun sign(command: JSONObject) = PairingProtocol.sign(command, identities.signingKey(installation))
 
-                    override fun knows(id: String) = ReceivedTexts(receivedTextStore).knows(id)
+                        override fun knows(id: String) = ReceivedTexts(receivedTextStore).knows(id)
 
-                    override fun receive(text: ReceivedText) {
-                        // One lock with the save, so turning mirroring off can't erase the text before it shows.
-                        synchronized(publicationLock) {
-                            changeReceivedTexts { it.add(text) }
-                            receivedTextNotifications.show(text, browsers[text.browserId])
+                        override fun receive(text: ReceivedText) {
+                            // One lock with the save, so turning mirroring off can't erase the text before it shows.
+                            synchronized(publicationLock) {
+                                changeReceivedTexts { it.add(text) }
+                                receivedTextNotifications.show(text, browsers[text.browserId])
+                            }
+                            received()
                         }
-                        received()
-                    }
 
-                    override fun dismiss(
-                        record: String,
-                        revision: Long,
-                    ) = this@AndroidMirroringPlatform.dismiss(record, revision, dismissed)
+                        override fun dismiss(
+                            record: String,
+                            revision: Long,
+                        ) = this@AndroidMirroringPlatform.dismiss(record, revision) {
+                            syncing = true
+                            dismissed()
+                        }
 
-                    override suspend fun call(
-                        path: String,
-                        body: JSONObject?,
-                    ) = PairingReceiverClient(enrolled.origin)
-                        .call(path, body, HELD_READ_TIMEOUT_MILLIS) { collectsTexts() && identities.current() }
-                },
-            ).collect(after)
+                        override suspend fun call(
+                            path: String,
+                            body: JSONObject?,
+                        ) = PairingReceiverClient(enrolled.origin)
+                            .call(path, body, HELD_READ_TIMEOUT_MILLIS) { collectsTexts() && identities.current() }
+                            .also { handling.acquire(HANDLING_MILLIS) }
+                    },
+                ).collect(after)
+            } finally {
+                // The sync a dismissal starts keeps the lock until it times out; otherwise the work is done.
+                if (!syncing) handling.release()
+            }
         }
 
     fun pushText(
@@ -557,8 +587,11 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         )
 }
 
-/** The receiver holds a request for up to 25 seconds. */
-private const val HELD_READ_TIMEOUT_MILLIS = 40_000
+/** The receiver holds the listing for up to 10 minutes; the margin covers a slow answer. */
+private const val HELD_READ_TIMEOUT_MILLIS = 10 * 60_000 + 30_000
+
+/** Handling a listing takes about a second, with the sync a dismissal starts. */
+private const val HANDLING_MILLIS = 10_000L
 
 enum class UnlockedOnlyChoice { NOT_ENROLLED, CHOOSABLE, FIXED_ON }
 

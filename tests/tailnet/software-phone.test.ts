@@ -577,6 +577,39 @@ test('a dismissal the phone never collected goes after a day', async () => {
   expect(await listedDismissals(browserId)).toEqual([]);
 });
 
+test("the phone's listing is held on its own wait, far longer than a browser session's", async () => {
+  receiver.server.close();
+  receiver.server.closeAllConnections();
+  receiver = createPairingReceiver(
+    {
+      origin,
+      ownerId: owner,
+      ownerLogin,
+      databaseFile: join(directory, 'receiver.sqlite'),
+    },
+    { wait: { holdMs: 200 } },
+  );
+  receiver.server.listen(0, '127.0.0.1');
+  await once(receiver.server, 'listening');
+  endpoint = `http://127.0.0.1:${(receiver.server.address() as { port: number }).port}`;
+  const phone = await enrolledPhone();
+  const { browserId } = await pairBrowser(phone);
+  const session = (await call(`/session?browserId=${browserId}`)).body;
+  const { version } = (await call('/texts')).body;
+  let answered = false;
+  const held = call(`/texts?after=${version}`).finally(() => {
+    answered = true;
+  });
+  const startedAt = performance.now();
+  await call(`/session?browserId=${browserId}&after=${session.version}`);
+  expect(performance.now() - startedAt).toBeLessThan(1000);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  expect(answered).toBe(false);
+  const text = await sealed(browserId);
+  await call('/texts', text);
+  expect((await held).body.texts).toEqual([{ id: text.id, browserId }]);
+});
+
 test('a held phone request answers when a dismissal arrives', async () => {
   const phone = await enrolledPhone();
   const { browserId } = await pairBrowser(phone);

@@ -1,9 +1,11 @@
 package dev.phonerelay
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ComponentName
+import android.os.PowerManager
 import android.provider.Settings
 import com.nimbusds.jose.JWSObject
 import com.nimbusds.jose.crypto.ECDSAVerifier
@@ -25,6 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowPowerManager
 import javax.crypto.spec.SecretKeySpec
 
 /**
@@ -231,6 +234,46 @@ class SnapshotPublicationTest {
         assertEquals(emptyList<PushedText>(), runBlocking { platform.pushedTexts() })
     }
 
+    /** The phone's screen and lock, as Android reports them. */
+    private fun phone(
+        interactive: Boolean,
+        locked: Boolean,
+    ) {
+        shadowOf(context.getSystemService(PowerManager::class.java)).setIsInteractive(interactive)
+        shadowOf(context.getSystemService(KeyguardManager::class.java)).apply {
+            setIsDeviceLocked(locked)
+            setKeyguardLocked(locked)
+        }
+    }
+
+    @Test
+    fun aPhoneThatMaySyncWaitsForBrowsersEvenLockedUnlessItSyncsOnlyWhileUnlocked() {
+        saveIdentity { put(PairingProtocol.SIGNS_WHILE_LOCKED, true) }
+        platform.enabled = true
+        phone(interactive = false, locked = true)
+        assertTrue(platform.waitsForBrowsers())
+        platform.syncOnlyWhileUnlocked = true
+        assertFalse(platform.waitsForBrowsers())
+        // The screen goes off before the phone locks, and the wait stops then.
+        phone(interactive = false, locked = false)
+        assertFalse(platform.waitsForBrowsers())
+        phone(interactive = true, locked = false)
+        assertTrue(platform.waitsForBrowsers())
+        platform.enabled = false
+        assertFalse(platform.waitsForBrowsers())
+    }
+
+    @Test
+    fun aListingFromTheReceiverKeepsTheProcessorAwakeOnlyWhileItIsHandled() {
+        platform.enabled = true
+        assertEquals(null, ShadowPowerManager.getLatestWakeLock())
+        assertEquals("v1", runBlocking { platform.collectTexts(null) {} })
+        val lock = ShadowPowerManager.getLatestWakeLock()!!
+        assertEquals(1, shadowOf(lock).timesHeld)
+        // Nothing to handle, as when a hold ends unchanged every 10 minutes.
+        assertFalse(lock.isHeld)
+    }
+
     private fun saveIdentity(change: JSONObject.() -> Unit = {}) {
         val state =
             JSONObject().put("owner", "owner").put("origin", "https://$RECEIVER_HOST").put("installation", "phone")
@@ -292,6 +335,7 @@ private class PublicationReceiver(
                 snapshots.add(jws)
                 JSONObject().put("jws", jws).put("acceptedAt", 1_234L)
             }
+            "/api/mirroring/texts" -> JSONObject().put("texts", JSONArray()).put("dismissals", JSONArray()).put("version", "v1")
             else -> error("Unexpected receiver route $path")
         }
     }

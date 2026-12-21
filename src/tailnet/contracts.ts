@@ -191,6 +191,11 @@ export const notificationLimits = {
   stagingLifetimeMs: 60 * 60_000,
   snapshotLifetimeMs: 24 * 60 * 60_000,
 } as const;
+/** The phone's `/texts?after=` wait, held whenever it may sync (ADR 0009). */
+export const phoneWait = {
+  /** Longest time the receiver holds an unchanged listing; the phone's read timeout adds a margin. */
+  holdMs: 10 * 60_000,
+} as const;
 /** Browser-scoped `/session?after=` long-polling. */
 export const sessionWait = {
   /** Longest time the receiver holds an unchanged session. */

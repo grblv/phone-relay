@@ -1,25 +1,27 @@
 package dev.phonerelay
 
-import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
-import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** One process-local runner coalesces source events; source plaintext is never queued on disk. */
 class MirroringRuntime private constructor(private val context: Context) {
@@ -30,7 +32,10 @@ class MirroringRuntime private constructor(private val context: Context) {
     private var dirty = false
     private val mutableInventoryVersion = MutableStateFlow(0L)
     val inventoryVersion: StateFlow<Long> = mutableInventoryVersion
-    private var watchingTexts = false
+    private var watchingTexts: Job? = null
+
+    /** A sync while the wait pauses after a failure, which ends the pause: a delay doesn't count while the phone sleeps. */
+    private val syncedWhilePaused = Channel<Unit>(Channel.CONFLATED)
     private val mutableReceivedTextVersion = MutableStateFlow(0L)
 
     /** Advances when a text arrives. */
@@ -62,6 +67,20 @@ class MirroringRuntime private constructor(private val context: Context) {
             platform.unlocked()
             changed()
         }
+        // The held request would otherwise outlast the screen by up to 10 minutes.
+        ContextCompat.registerReceiver(
+            context.applicationContext,
+            object : BroadcastReceiver() {
+                override fun onReceive(
+                    context: Context,
+                    intent: Intent,
+                ) {
+                    if (platform.syncOnlyWhileUnlocked) watchingTexts?.cancel()
+                }
+            },
+            IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         // Dynamic registration works while the listener/runtime is alive, including when settings are closed.
         // A fresh process/listener connection always rebuilds current state and the full inventory.
         ContextCompat.registerReceiver(
@@ -120,24 +139,32 @@ class MirroringRuntime private constructor(private val context: Context) {
 
     /** Follows each sync, as a phone that can't sync can't collect either. An unlock syncs, so it starts the waiting. */
     private fun collectTexts() {
-        if (watchingTexts || !platform.collectsTexts()) return
-        watchingTexts = true
-        scope.launch {
-            try {
-                watchTexts(
-                    inUse = {
-                        context.getSystemService(PowerManager::class.java).isInteractive &&
-                            !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked && platform.collectsTexts()
-                    },
-                    pause = ::delay,
-                    elapsed = SystemClock::elapsedRealtime,
-                ) { after ->
-                    platform.collectTexts(after, received = { mutableReceivedTextVersion.update { it + 1 } }, dismissed = ::changed)
-                }
-            } finally {
-                watchingTexts = false
-            }
+        if (watchingTexts != null) {
+            syncedWhilePaused.trySend(Unit)
+            return
         }
+        if (!platform.collectsTexts()) return
+        // Lazily started, so the job is recorded before its end clears it.
+        val watch =
+            scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    watchTexts(
+                        inUse = platform::waitsForBrowsers,
+                        pause = { millis ->
+                            syncedWhilePaused.tryReceive()
+                            delay(minOf(millis, 3_000))
+                            withTimeoutOrNull(millis - 3_000) { syncedWhilePaused.receive() }
+                        },
+                        elapsed = SystemClock::elapsedRealtime,
+                    ) { after ->
+                        platform.collectTexts(after, received = { mutableReceivedTextVersion.update { it + 1 } }, dismissed = ::changed)
+                    }
+                } finally {
+                    watchingTexts = null
+                }
+            }
+        watchingTexts = watch
+        watch.start()
     }
 
     /** A security reset began or finished: fence work started under the old authority, then rebuild. */
