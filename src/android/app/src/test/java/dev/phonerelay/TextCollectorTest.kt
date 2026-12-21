@@ -27,6 +27,13 @@ class TextCollectorTest {
     private val received = mutableListOf<ReceivedText>()
     private var acknowledge = true
 
+    /** The receiver's waiting dismissals: ID to their listing. */
+    private val dismissals = linkedMapOf<String, JSONObject>()
+
+    /** What the phone was asked to dismiss, and whether its snapshot no longer has it. */
+    private val dismissed = mutableListOf<Pair<String, Long>>()
+    private var snapshotDropsIt = false
+
     private val ports =
         object : TextCollectionPorts {
             override fun installation() =
@@ -42,6 +49,14 @@ class TextCollectorTest {
             override fun sign(command: JSONObject) = command.toString()
 
             override fun knows(id: String) = received.any { it.id == id }
+
+            override fun dismiss(
+                record: String,
+                revision: Long,
+            ): Boolean {
+                dismissed.add(record to revision)
+                return snapshotDropsIt
+            }
 
             override fun receive(text: ReceivedText) {
                 received.add(text)
@@ -59,7 +74,10 @@ class TextCollectorTest {
                         assertEquals("collect-texts", command.getString("type"))
                         assertEquals("phone", command.getString("installation"))
                         val ids = command.getJSONArray("ids")
-                        for (index in 0 until ids.length()) waiting.remove(ids.getString(index))
+                        for (index in 0 until ids.length()) {
+                            waiting.remove(ids.getString(index))
+                            dismissals.remove(ids.getString(index))
+                        }
                         JSONObject().put("collected", true)
                     }
                     path.startsWith("/api/mirroring/texts/") ->
@@ -68,7 +86,7 @@ class TextCollectorTest {
                         JSONObject().put("version", "v1").put(
                             "texts",
                             JSONArray(waiting.map { (id, text) -> JSONObject().put("id", id).put("browserId", text.first) }),
-                        )
+                        ).put("dismissals", JSONArray(dismissals.values))
                 }
             }
         }
@@ -107,6 +125,10 @@ class TextCollectorTest {
         assumeTrue(file != null)
         val sealed = JSONObject(File(file!!).readText())
         waiting["sealed"] = sealed.getString("browserId") to sealed.getString("jwe")
+        dismissals["dismissal"] =
+            JSONObject().put("id", "dismissal").put("browserId", sealed.getString("browserId")).put("record", "chat")
+                .put("revision", 4).put("jwe", sealed.getString("dismissal"))
+        snapshotDropsIt = true
         val dashboard =
             object : TextCollectionPorts by ports {
                 override fun installation() =
@@ -119,6 +141,7 @@ class TextCollectorTest {
             }
         runBlocking { TextCollector(dashboard).collect() }
         assertEquals(" Zażółć 😀\n\"https://example.com\"\u0001 ", received.single().text)
+        assertEquals(listOf("chat" to 4L), dismissed)
         File(System.getenv("TEXT_OPENED_FILE")!!).writeText(received.single().text)
     }
 
@@ -198,5 +221,60 @@ class TextCollectorTest {
         runBlocking { TextCollector(racing) { now }.collect() }
         assertEquals(setOf("a", "b"), listing.keys)
         assertEquals(listOf("b"), received.map { it.id })
+    }
+
+    private fun dismissal(
+        id: String,
+        browserId: String = "laptop",
+        key: ByteArray = keys.getValue("laptop"),
+        change: JSONObject.() -> Unit = {},
+    ) {
+        val content =
+            JSONObject().put("protocol", PairingProtocol.VERSION).put("type", "dismissal")
+                .put("origin", "https://receiver.example.ts.net").put("owner", "owner").put("installation", "phone")
+                .put("browserId", browserId).put("id", id).put("record", "chat").put("revision", 4).put("sentAt", now - 1_000)
+                .apply(change)
+        val jwe =
+            JWEObject(JWEHeader.Builder(JWEAlgorithm.DIR, EncryptionMethod.A256GCM).keyID(browserId).build(), Payload(content.toString()))
+                .apply { encrypt(DirectEncrypter(key)) }.serialize()
+        dismissals[id] =
+            JSONObject().put("id", id).put("browserId", browserId).put("record", "chat").put("revision", 4).put("jwe", jwe)
+    }
+
+    @Test
+    fun aDismissalIsAppliedAndAcknowledgedOnlyOnceTheSyncedSnapshotNoLongerHasThatRevision() {
+        dismissal("d")
+        // Asked again soon, after the sync that drops the record.
+        assertEquals(null, collect("v0"))
+        assertEquals(listOf("chat" to 4L), dismissed)
+        assertEquals(setOf("d"), dismissals.keys)
+        snapshotDropsIt = true
+        assertEquals("v1", collect())
+        assertEquals(emptySet<String>(), dismissals.keys)
+    }
+
+    @Test
+    fun aDismissalThatIsNotAuthenticIsNeitherAppliedNorAcknowledged() {
+        snapshotDropsIt = true
+        dismissal("other-key", key = keys.getValue("desktop"))
+        dismissal("text") { put("type", "text-to-phone") }
+        dismissal("other-record") { put("record", "mail") }
+        dismissal("other-revision") { put("revision", 5) }
+        dismissal("other-browser") { put("browserId", "desktop") }
+        dismissal("other-id") { put("id", "x") }
+        dismissal("other-phone") { put("installation", "tablet") }
+        dismissal("a-day-old") { put("sentAt", now - 24 * 3_600_000L) }
+        collect()
+        assertEquals(emptyList<Pair<String, Long>>(), dismissed)
+        assertEquals(8, dismissals.size)
+    }
+
+    @Test
+    fun aDismissalFromABrowserThisPhoneHasNotListedYetWaits() {
+        snapshotDropsIt = true
+        dismissal("d", browserId = "tablet", key = ByteArray(32) { 3 })
+        assertEquals(null, collect())
+        assertEquals(emptyList<Pair<String, Long>>(), dismissed)
+        assertEquals(setOf("d"), dismissals.keys)
     }
 }

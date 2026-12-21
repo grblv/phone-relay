@@ -131,7 +131,9 @@ class MirroringRuntime private constructor(private val context: Context) {
                     },
                     pause = ::delay,
                     elapsed = SystemClock::elapsedRealtime,
-                ) { after -> platform.collectTexts(after) { mutableReceivedTextVersion.update { it + 1 } } }
+                ) { after ->
+                    platform.collectTexts(after, received = { mutableReceivedTextVersion.update { it + 1 } }, dismissed = ::changed)
+                }
             } finally {
                 watchingTexts = false
             }

@@ -34,6 +34,8 @@ data class MirroringSource(
     val pushedText: Boolean = false,
     /** The one browser a pushed text is for, or null for all of them. */
     val browserId: String? = null,
+    /** A browser may ask the phone to dismiss it: Android refuses to cancel an ongoing notification. */
+    val dismissable: Boolean = false,
     /** Process-local correlation only; never serialized into notification envelopes or checkpoints. */
     val testAttempt: String? = null,
 )
@@ -478,7 +480,11 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
                             it.notificationTime
                         }.thenBy { it.id },
                     ).take(room).map(::boundedNotification) +
-                        texts.map { MirroringSource(it.id, "", "", it.text, it.pushedAt, pushedText = true, browserId = it.browserId) }
+                        texts.map {
+                            MirroringSource(
+                                it.id, "", "", it.text, it.pushedAt, pushedText = true, browserId = it.browserId, dismissable = true,
+                            )
+                        }
                 show(MirroringReadiness.AWAITING_SYNC)
                 publishingTest = testAttempt?.takeIf { attempt -> sources.any { it.testAttempt == attempt } }
                 if (testAttempt != null) testIncluded = publishingTest != null

@@ -32,6 +32,20 @@ class AndroidNotificationContentTest {
     }
 
     @Test
+    fun onlyANotificationThatIsNotOngoingCanBeDismissed() {
+        fun read(ongoing: Boolean) =
+            AndroidNotificationContent.read(
+                Notification.Builder(RuntimeEnvironment.getApplication(), "synthetic").setContentTitle("Song").setOngoing(ongoing).build(),
+                "media",
+                "Player",
+                "player-app",
+                null,
+            )
+        assertEquals(true, read(ongoing = false).dismissable)
+        assertEquals(false, read(ongoing = true).dismissable)
+    }
+
+    @Test
     @Config(sdk = [26])
     @Suppress("DEPRECATION")
     fun minimumApiMessagingUsesSupportedCompatibilityExtractionAndExcludesHistoricMessages() {

@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.res.Resources
 import android.os.Build
+import android.os.SystemClock
 import android.os.UserManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -240,9 +241,59 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
 
     fun collectsTexts() = enabled && hasAccess() && storageAvailable()
 
+    /** When this process dismissed each record, so one its app posts again unchanged isn't dismissed over and over. */
+    private val dismissedAt = mutableMapOf<String, Long>()
+
+    /**
+     * Dismisses [record] if the snapshot last synced has it at [revision], and calls [changed] for the sync that drops
+     * it. True once that snapshot doesn't have it: then the dismissal is done.
+     */
+    internal fun dismiss(
+        record: String,
+        revision: Long,
+        changed: () -> Unit,
+    ): Boolean {
+        synchronized(publicationLock) {
+            val synced = runCatching { NotificationPublication.syncedRevisions(checkpoints.read()) }.getOrNull() ?: return false
+            if (synced[record] != revision) {
+                dismissedAt.remove(record)
+                return true
+            }
+            val now = SystemClock.elapsedRealtime()
+            // shortcut: gives up 30 s after dismissing a record that is still synced, as when its app posts it again unchanged or
+            // Android refuses; a sync takes about a second. Count syncs instead if 30 s turns out too short on a slow network.
+            dismissedAt[record]?.let { return now - it > 30_000 }
+            dismissedAt[record] = now
+            if (PushedTexts(pushedTextStore).current().any { it.id == record }) {
+                changePushedTexts { it.remove(record) }
+            } else {
+                cancelNotification(record)
+            }
+        }
+        // Outside the lock: the sync it starts takes the lock itself.
+        changed()
+        return false
+    }
+
+    /** Cancels the notification with this opaque identity, and its group's summary when no other notification is left in it. */
+    private fun cancelNotification(record: String) {
+        val listener = listener ?: return
+        val identities = opaqueIdentities()
+        val active = listener.activeNotifications ?: return
+        val notification = active.firstOrNull { identities(it.key) == record } ?: return
+        listener.cancelNotification(notification.key)
+        // A swipe in the drawer takes a group's summary with its last notification; a listener's cancel doesn't.
+        if (!notification.isGroup) return
+        val group = active.filter { it.groupKey == notification.groupKey && it.key != notification.key }
+        if (group.all { it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0 }) {
+            group.forEach { listener.cancelNotification(it.key) }
+        }
+    }
+
     /** Collects what browsers left at the receiver; [after] makes it wait there for the next change. */
     suspend fun collectTexts(
         after: String?,
+        dismissed: () -> Unit = {},
         received: () -> Unit,
     ): String? =
         withContext(Dispatchers.IO) {
@@ -271,6 +322,11 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                         }
                         received()
                     }
+
+                    override fun dismiss(
+                        record: String,
+                        revision: Long,
+                    ) = this@AndroidMirroringPlatform.dismiss(record, revision, dismissed)
 
                     override suspend fun call(
                         path: String,

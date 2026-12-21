@@ -34,6 +34,7 @@ const pushed = (body: string): NotificationContent => ({
   body,
   notificationTime: 2_000,
   pushedText: true,
+  dismissable: true,
 });
 const show = (...records: NotificationContent[]) => {
   render(<NotificationSnapshot view={{ status: 'synced', records }} />);

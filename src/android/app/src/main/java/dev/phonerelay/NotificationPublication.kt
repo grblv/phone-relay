@@ -29,6 +29,17 @@ class NotificationPublication(
 
         /** The receiver closes staging, deleting what was staged, an hour after it opened. */
         const val STAGED_REUSE_MILLIS = 50 * 60_000L
+
+        /**
+         * Each record of the snapshot the receiver last accepted from [journal], at its revision. Null while a
+         * publication is under way or since one failed, and while mirroring isn't syncing: then nobody knows.
+         */
+        fun syncedRevisions(journal: JSONObject?): Map<String, Long>? {
+            if (journal == null) return emptyMap()
+            if (journal.has("pending") || !journal.has("committed")) return null
+            val acknowledged = journal.getJSONObject("acknowledged")
+            return acknowledged.keys().asSequence().associateWith { acknowledged.getJSONObject(it).getLong("revision") }
+        }
     }
 
     /** The last acknowledged synced snapshot: its content digest, revision, receiver time and local time. */
@@ -282,6 +293,7 @@ class NotificationPublication(
             .apply { if (source.appIcon.isNotEmpty()) put("appIcon", source.appIcon) }
             .apply { if (source.redacted) put("redacted", true) }
             .apply { if (source.pushedText) put("pushedText", true) }
+            .put("dismissable", source.dismissable)
     }
 
     private fun encrypt(

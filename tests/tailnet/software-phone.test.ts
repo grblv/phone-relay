@@ -15,7 +15,7 @@ import {
 } from '../../src/web/mirroringPairing.js';
 import type { PairedBrowser } from '../../src/web/mirroringPairing.js';
 import { MirroringLifetime } from '../../src/web/mirroringLifetime.js';
-import { sealText } from '../../src/web/textToPhone.js';
+import { sealDismissal, sealText } from '../../src/web/textToPhone.js';
 import { softwarePhone, type SoftwarePhone } from './softwarePhone.js';
 
 // The software phone's commands, checked by the real receiver over HTTP.
@@ -482,21 +482,214 @@ test.runIf(process.env.TEXT_INTEROP_FILE)(
   '[interop:text] the dashboard seals a text for the Android app to open',
   async () => {
     const browserId = 'laptop';
+    const profile = {
+      ...(await newBrowserIdentity(owner, origin)),
+      browserId,
+      installation: 'phone',
+      phoneKey: (await softwarePhone({ origin, owner })).key,
+    };
     const jwe = await sealText(
-      {
-        ...(await newBrowserIdentity(owner, origin)),
-        browserId,
-        installation: 'phone',
-        phoneKey: (await softwarePhone({ origin, owner })).key,
-      },
+      profile,
       textKey,
       'sealed',
       ' Zażółć 😀\n"https://example.com"\u0001 ',
       Date.now(),
     );
+    const dismissal = await sealDismissal(
+      profile,
+      textKey,
+      'dismissal',
+      { record: 'chat', revision: 4 },
+      Date.now(),
+    );
     await writeFile(
       process.env.TEXT_INTEROP_FILE!,
-      JSON.stringify({ origin, owner, browserId, textKey, jwe }),
+      JSON.stringify({ origin, owner, browserId, textKey, jwe, dismissal }),
     );
   },
 );
+
+/** A dismissal as the dashboard sends it: the receiver sees which record, never who sealed it. */
+async function dismissal(browserId: string, record = 'record', revision = 1) {
+  return { ...(await sealed(browserId)), record, revision };
+}
+const waitingDismissals = async () =>
+  (await call('/texts')).body.dismissals as unknown[];
+const listedDismissals = async (browserId: string) =>
+  (await call(`/session?browserId=${browserId}`)).body.dismissals;
+
+test('a dismissal waits for the phone until the phone acknowledges it', async () => {
+  const phone = await enrolledPhone();
+  const { browserId } = await pairBrowser(phone);
+  const other = await pairBrowser(phone);
+  const sent = await dismissal(browserId, 'chat', 4);
+  expect((await call('/dismissals', sent)).status).toBe(200);
+  // A lost answer makes the browser send again.
+  expect((await call('/dismissals', sent)).status).toBe(200);
+
+  expect(await waitingDismissals()).toEqual([sent]);
+  expect(await listedDismissals(browserId)).toEqual([
+    { record: 'chat', revision: 4 },
+  ]);
+  expect(await listedDismissals(other.browserId)).toEqual([]);
+
+  const collected = await phone.collected([sent.id]);
+  expect((await call('/texts/collected', collected)).status).toBe(200);
+  expect(await waitingDismissals()).toEqual([]);
+  expect(await listedDismissals(browserId)).toEqual([]);
+});
+
+test('only a paired browser leaves a well-formed dismissal, at most 200 at once', async () => {
+  const phone = await enrolledPhone();
+  const { browserId } = await pairBrowser(phone);
+  expect((await call('/dismissals', await dismissal('stranger'))).status).toBe(
+    403,
+  );
+  const sent = await dismissal(browserId);
+  expect((await call('/dismissals', sent, false)).status).toBe(401);
+  for (const changes of [
+    { jwe: 'a.b.c' },
+    { jwe: sent.jwe.repeat(10) },
+    { record: '../x' },
+    { revision: 0 },
+    { revision: 1.5 },
+    { revision: '1' },
+  ])
+    expect((await call('/dismissals', { ...sent, ...changes })).status).toBe(
+      400,
+    );
+  for (let index = 0; index < 200; index++)
+    expect(
+      (await call('/dismissals', await dismissal(browserId, `r${index}`)))
+        .status,
+    ).toBe(200);
+  const refused = await call('/dismissals', sent);
+  expect(refused.status).toBe(409);
+  expect(refused.body.error).toBe('200 dismissals already wait for the phone.');
+});
+
+test('a dismissal the phone never collected goes after a day', async () => {
+  const phone = await enrolledPhone();
+  const { browserId } = await pairBrowser(phone);
+  await call('/dismissals', await dismissal(browserId));
+  ahead = 24 * hour;
+  expect(await waitingDismissals()).toEqual([]);
+  expect(await listedDismissals(browserId)).toEqual([]);
+});
+
+test('a held phone request answers when a dismissal arrives', async () => {
+  const phone = await enrolledPhone();
+  const { browserId } = await pairBrowser(phone);
+  const { version } = (await call('/texts')).body;
+  const held = call(`/texts?after=${version}`);
+  const sent = await dismissal(browserId);
+  await call('/dismissals', sent);
+  expect((await held).body.dismissals).toEqual([sent]);
+});
+
+test('revoking a browser deletes its dismissals, and resetting the phone deletes all', async () => {
+  const phone = await enrolledPhone();
+  const revoked = await pairBrowser(phone);
+  const kept = await pairBrowser(phone);
+  await call('/dismissals', await dismissal(revoked.browserId));
+  const sent = await dismissal(kept.browserId);
+  await call('/dismissals', sent);
+  await call('/revocations', await phone.revoke(revoked.browserId));
+  expect(await waitingDismissals()).toEqual([sent]);
+  await call('/reset', await phone.reset(), false);
+  await enrolledPhone();
+  expect(await waitingDismissals()).toEqual([]);
+});
+
+const chat = {
+  id: 'chat',
+  appName: 'Chat',
+  title: 'Ana',
+  body: 'Lunch?',
+  notificationTime: 1,
+  truncated: false,
+  dismissable: true,
+};
+
+test('the dashboard seals a dismissal for the phone and keeps the row hidden until the phone drops it', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  const published = await phone.publish(
+    [chat],
+    [browser],
+    {},
+    {
+      [browser.browserId]: textKey,
+    },
+  );
+  for (const record of published.records) await call('/records', record);
+  await call('/snapshots', published.snapshot);
+  const tab = dashboard(browser);
+  await tab.check();
+  const [record] = tab.getSnapshot().notifications.records;
+  expect(tab.getSnapshot().dismissals).toEqual([]);
+
+  const dismissing = tab.dismiss(record!);
+  // The row goes at once, before the receiver answers.
+  const hidden = [{ record: 'chat', revision: record!.revision }];
+  expect(tab.getSnapshot().dismissals).toEqual(hidden);
+  await dismissing;
+  const [waiting] = (await call('/texts')).body.dismissals;
+  expect(waiting).toMatchObject(hidden[0]!);
+  const opened = await compactDecrypt(
+    waiting.jwe,
+    Buffer.from(textKey, 'base64url'),
+  );
+  expect(JSON.parse(new TextDecoder().decode(opened.plaintext))).toEqual({
+    protocol: 'phone-relay-pairing/1',
+    type: 'dismissal',
+    origin,
+    owner,
+    installation: phone.installation,
+    browserId: browser.browserId,
+    id: waiting.id,
+    record: 'chat',
+    revision: record!.revision,
+    sentAt: expect.any(Number),
+  });
+  await tab.check();
+  expect(tab.getSnapshot().dismissals).toEqual(hidden);
+  // After a reload the receiver still says it waits.
+  const reloaded = dashboard(browser);
+  await reloaded.check();
+  expect(reloaded.getSnapshot().dismissals).toEqual(hidden);
+
+  await sync(phone, browser);
+  await call('/texts/collected', await phone.collected([waiting.id]));
+  await tab.check();
+  expect(tab.getSnapshot().dismissals).toEqual([]);
+  tab.close();
+  reloaded.close();
+});
+
+test('a refused dismissal brings the row back and gives the receiver’s reason', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  const published = await phone.publish(
+    [chat],
+    [browser],
+    {},
+    {
+      [browser.browserId]: textKey,
+    },
+  );
+  for (const record of published.records) await call('/records', record);
+  await call('/snapshots', published.snapshot);
+  for (let index = 0; index < 200; index++)
+    await call('/dismissals', await dismissal(browser.browserId, `r${index}`));
+  const tab = dashboard(browser);
+  await tab.check();
+  const [record] = tab.getSnapshot().notifications.records;
+  await expect(tab.dismiss(record!)).rejects.toThrow(
+    '200 dismissals already wait for the phone.',
+  );
+  expect(
+    tab.getSnapshot().dismissals.some((waiting) => waiting.record === 'chat'),
+  ).toBe(false);
+  tab.close();
+});

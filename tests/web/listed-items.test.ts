@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { NotificationContent } from '../../src/tailnet/contracts';
-import { arrivals, dismissing, listedItems } from '../../src/web/listedItems';
+import { arrivals, listedItems } from '../../src/web/listedItems';
 
 const record = (
   id: string,
@@ -21,7 +21,7 @@ const record = (
   ...changes,
 });
 const list = (...records: NotificationContent[]) =>
-  listedItems({ status: 'synced', records }, null);
+  listedItems({ status: 'synced', records });
 const ids = (items: readonly { id: string }[]) => items.map(({ id }) => id);
 
 test('items are listed newest first, then by ID, with an unavailable time last; the records keep their order', () => {
@@ -50,7 +50,7 @@ const chat = { ...summary, groupSummary: false };
 
 // WhatsApp posts one group summary over its conversations; the phone's drawer shows only the conversations.
 test('a group summary is listed only while its own app and Android group has no notification, as in the phone’s drawer', () => {
-  const { items, dismissed } = list(
+  const { items } = list(
     record('alice', chat),
     record('bob', chat),
     record('covered', summary),
@@ -65,30 +65,24 @@ test('a group summary is listed only while its own app and Android group has no 
     'other-app',
     'other-group',
   ]);
-  expect(dismissed).toBe(0);
 });
 
 test('nothing is listed unless the records are synced or kept through an outage', () => {
   const records = [record('a')];
-  expect(
-    listedItems({ status: 'unavailable', records }, null).items,
-  ).toHaveLength(1);
-  expect(listedItems({ status: 'stopped', records }, null).items).toEqual([]);
+  expect(listedItems({ status: 'unavailable', records }).items).toHaveLength(1);
+  expect(listedItems({ status: 'stopped', records }).items).toEqual([]);
 });
 
 test('the newest notifications the phone had room for exclude the pushed texts', () => {
-  const { omitted, newest } = listedItems(
-    {
-      status: 'synced',
-      records: [record('a'), record('b', { pushedText: true })],
-      omitted: 3,
-    },
-    null,
-  );
+  const { omitted, newest } = listedItems({
+    status: 'synced',
+    records: [record('a'), record('b', { pushedText: true })],
+    omitted: 3,
+  });
   expect([omitted, newest]).toEqual([3, 199]);
 });
 
-test('a pushed text for another browser is not listed, dismissed or news, but takes a notification’s place', () => {
+test('a pushed text for another browser is not listed or news, but takes a notification’s place', () => {
   const other = record('other', {
     appName: '',
     title: '',
@@ -96,58 +90,31 @@ test('a pushed text for another browser is not listed, dismissed or news, but ta
     pushedText: true,
     otherBrowser: true,
   });
-  const marks = dismissing('other', [other], null);
-  for (const marked of [null, marks])
-    expect(
-      listedItems({ status: 'synced', records: [other], omitted: 3 }, marked),
-    ).toEqual({ items: [], dismissed: 0, omitted: 3, newest: 199 });
+  expect(
+    listedItems({ status: 'synced', records: [other], omitted: 3 }),
+  ).toEqual({ items: [], omitted: 3, newest: 199 });
   const records = [record('a'), other];
   expect(ids(arrivals(list(...records).items, records, []))).toEqual(['a']);
 });
 
-test('an item keeps its mark while later syncs reuse it, and returns once republished or sent by another phone', () => {
-  const records = [record('a'), record('b')];
-  const marks = dismissing('a', records, null);
-  const shown = (...next: NotificationContent[]) => {
-    const { items, dismissed } = listedItems(
-      { status: 'synced', records: next },
-      marks,
+test('a dismissal waiting for the phone hides only the revision the owner saw', () => {
+  const shown = (...next: NotificationContent[]) =>
+    ids(
+      listedItems({ status: 'synced', records: next }, [
+        { record: 'a', revision: 1 },
+      ]).items,
     );
-    return [ids(items), dismissed];
-  };
-  expect(shown(...records)).toEqual([['b'], 1]);
-  expect(shown(record('a'), record('b', { revision: 2 }))).toEqual([['b'], 1]);
-  expect(shown(record('a', { revision: 3 }))).toEqual([['a'], 0]);
-  expect(shown(record('a', { installation: 'replacement' }))).toEqual([
-    ['a'],
-    0,
-  ]);
-});
-
-test('marks are kept only for records still synced from the same phone', () => {
-  const marks = dismissing('a', [record('a'), record('b')], null);
-  expect(dismissing('b', [record('a'), record('b')], marks)?.marks).toEqual([
-    'a:1',
-    'b:1',
-  ]);
-  expect(dismissing('b', [record('b')], marks)?.marks).toEqual(['b:1']);
-  const replacement = { installation: 'replacement' };
-  expect(
-    dismissing(
-      'b',
-      [record('a', replacement), record('b', replacement)],
-      marks,
-    ),
-  ).toEqual({ ...replacement, marks: ['b:1'] });
+  expect(shown(record('a'), record('b'))).toEqual(['b']);
+  expect(shown(record('a', { revision: 3 }))).toEqual(['a']);
 });
 
 test('a dismissed notification still covers its group summary', () => {
   const records = [record('alice', chat), record('summary', summary)];
-  const { items, dismissed } = listedItems(
-    { status: 'synced', records },
-    dismissing('alice', records, null),
-  );
-  expect([items, dismissed]).toEqual([[], 1]);
+  expect(
+    listedItems({ status: 'synced', records }, [
+      { record: 'alice', revision: 1 },
+    ]).items,
+  ).toEqual([]);
 });
 
 const only = (changes: Partial<NotificationContent>) =>

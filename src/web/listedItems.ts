@@ -1,12 +1,16 @@
 import {
   notificationLimits,
   type NotificationContent,
+  type WaitingDismissal,
 } from '../tailnet/contracts.js';
 import type { NotificationView } from './mirroringViews.js';
 
 /** A mirrored notification or pushed text, ready to show in the list and on the desktop. */
 export type ListedItem = {
   readonly id: string;
+  readonly revision: number;
+  /** The phone can dismiss it. */
+  readonly dismissable: boolean;
   /** The app's name, or what stands in for it. */
   readonly name: string;
   /** Names the item in its buttons. */
@@ -25,19 +29,10 @@ export type ListedItem = {
   readonly desktop: { readonly title: string; readonly body: string };
 };
 
-/** The records the owner dismissed in this browser from one phone installation's list, never their text. */
-export type DismissedMarks = {
-  readonly installation: string;
-  readonly marks: readonly string[];
-};
-
-/** The phone gives changed content a new revision, and sometimes unchanged content too; either way the item returns. */
-const mark = ({ id, revision }: NotificationContent) => `${id}:${revision}`;
-
 /** What the dashboard lists, newest first, and what it leaves out. */
 export function listedItems(
   { status, records, omitted = 0 }: NotificationView,
-  marks: DismissedMarks | null,
+  dismissals: readonly WaitingDismissal[] = [],
 ) {
   // A dismissed notification still covers its group's summary, as on the phone.
   const uncovered =
@@ -46,10 +41,14 @@ export function listedItems(
           (record) => !record.otherBrowser && !coveredSummary(record, records),
         )
       : [];
+  // The phone gives changed content a new revision, and sometimes unchanged content too; either way the item returns.
   const listed = uncovered.filter(
     (record) =>
-      marks?.installation !== record.installation ||
-      !marks.marks.includes(mark(record)),
+      !dismissals.some(
+        (dismissal) =>
+          dismissal.record === record.id &&
+          dismissal.revision === record.revision,
+      ),
   );
   return {
     items: listed
@@ -59,32 +58,11 @@ export function listedItems(
           (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
       )
       .map(listedItem),
-    dismissed: uncovered.length - listed.length,
     /** Older notifications the phone left out, and how many of the newest it had room for beside every pushed text. */
     omitted,
     newest:
       notificationLimits.records -
       records.filter((record) => record.pushedText).length,
-  };
-}
-
-/** The marks once the owner dismisses one more record. */
-export function dismissing(
-  id: string,
-  records: readonly NotificationContent[],
-  previous: DismissedMarks | null,
-): DismissedMarks | null {
-  const record = records.find((record) => record.id === id);
-  if (!record) return previous;
-  const { installation } = record;
-  const kept = previous?.installation === installation ? previous.marks : [];
-  return {
-    installation,
-    // Only records still in the list can keep a mark.
-    marks: [
-      ...records.map(mark).filter((item) => kept.includes(item)),
-      mark(record),
-    ],
   };
 }
 
@@ -158,6 +136,8 @@ function listedItem(record: NotificationContent): ListedItem {
   ];
   return {
     id: record.id,
+    revision: record.revision,
+    dismissable: record.dismissable ?? false,
     name: pushedText ? 'Pushed text' : appName || 'Unknown app',
     label: pushedText ? 'pushed text' : title || appName || 'notification',
     pushedText,

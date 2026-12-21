@@ -25,6 +25,7 @@ import {
   validateRevocation,
   validateCollection,
   validateReset,
+  validateDismissal,
   validateText,
 } from './phoneCommands.js';
 import {
@@ -248,10 +249,10 @@ export function createPairingReceiver(
           const after = url.searchParams.get('after');
           waitVersion(after);
           store.expireTexts();
-          await hold(response, after, () => hash(store.waitingTexts()));
+          await hold(response, after, () => hash(store.waitingForPhone()));
           if (response.destroyed || response.writableEnded) return;
-          const texts = store.waitingTexts();
-          return json({ texts, version: hash(texts) });
+          const waiting = store.waitingForPhone();
+          return json({ ...waiting, version: hash(waiting) });
         }
         if (request.method === 'GET' && /^\/texts\/[\w-]{1,100}$/.test(route))
           return json(store.readText(route.split('/')[2]!));
@@ -310,6 +311,8 @@ export function createPairingReceiver(
         }
         if (route === '/texts')
           return json(store.leaveText(validateText(data)));
+        if (route === '/dismissals')
+          return json(store.leaveDismissal(validateDismissal(data)));
         if (/^\/texts\/[\w-]{1,100}\/remove$/.test(route))
           return json(
             store.removeText(identifier(data.browserId), route.split('/')[2]!),

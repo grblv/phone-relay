@@ -32,13 +32,20 @@ export function NotificationMirroring({
   dormant?: boolean;
 }) {
   const { view, pairing } = useNotificationView(owner);
+  const dismissals = useMirroringView(owner, (view) => view.dismissals);
   const card = useMirroringView(owner, (view) =>
     pairingCardShown(view.pairing, view.notifications),
   );
   return (
     <>
       <TextsToPhone owner={owner} />
-      <NotificationSnapshot view={view} pairing={pairing} dormant={dormant} />
+      <NotificationSnapshot
+        view={view}
+        pairing={pairing}
+        dormant={dormant}
+        dismissals={dismissals}
+        onDismiss={owner.dismiss}
+      />
       {card && <MirroringPairing owner={owner} />}
     </>
   );

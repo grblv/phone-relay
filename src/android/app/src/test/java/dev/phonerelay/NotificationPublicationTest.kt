@@ -610,6 +610,44 @@ class NotificationPublicationTest {
         }
 
     @Test
+    fun whetherTheBrowserMayDismissARecordTravelsInsideTheEncryptionAndChangesTheRecord() =
+        runBlocking {
+            val phone = ECKeyGenerator(Curve.P_256).generate()
+            val browser = browsers(1)
+            val uploads = mutableListOf<String>()
+            val journal = MemoryPublicationStore()
+            val publication = NotificationPublication(journal)
+
+            suspend fun publish(
+                revision: Long,
+                dismissable: Boolean,
+            ) = publication.publish(
+                iconContext(revision),
+                recipients(browser),
+                listOf(MirroringSource("song", "Player", "Song", "", 1, dismissable = dismissable)),
+                "synced",
+                phone.toECPrivateKey(),
+            ) { path, body ->
+                if (path.endsWith("/records")) uploads.add(body.getString("jws"))
+                JSONObject().put("jws", body.getString("jws")).put("acceptedAt", 1234)
+            }
+            publish(1, dismissable = true)
+            assertEquals(mapOf("song" to 1L), NotificationPublication.syncedRevisions(journal.read()))
+            publish(2, dismissable = false)
+            assertEquals(listOf(true, false), contents(uploads, browser[0]).map { it.getBoolean("dismissable") })
+            assertFalse(uploads.any { JWSObject.parse(it).payload.toString().contains("dismissable") })
+            assertEquals(mapOf("song" to 2L), NotificationPublication.syncedRevisions(journal.read()))
+        }
+
+    @Test
+    fun noSyncedRevisionIsKnownWhileAPublicationIsUnderWay() {
+        assertEquals(emptyMap<String, Long>(), NotificationPublication.syncedRevisions(null))
+        val unfinished =
+            JSONObject().put("version", 1).put("acknowledged", JSONObject()).put("pending", JSONObject())
+        assertEquals(null, NotificationPublication.syncedRevisions(unfinished))
+    }
+
+    @Test
     fun onlyTheChosenBrowserReceivesAPushedTextIncludingAfterTheRecipientsChange() =
         runBlocking {
             val phone = ECKeyGenerator(Curve.P_256).generate()
@@ -714,4 +752,14 @@ class NotificationPublicationTest {
             assertEquals("😀".repeat(16_000), content.getString("body"))
             assertFalse(content.has("appIcon"))
         }
+}
+
+private class MemoryPublicationStore : NotificationPublicationStore {
+    private var saved: String? = null
+
+    override fun read() = saved?.let(::JSONObject)
+
+    override fun write(value: JSONObject) {
+        saved = value.toString()
+    }
 }

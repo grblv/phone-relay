@@ -1,8 +1,10 @@
 import { base64url, compactDecrypt, CompactEncrypt } from 'jose';
 import {
   protocol,
+  type DismissalContent,
   type TextToPhone,
   type TextToPhoneContent,
+  type WaitingDismissal,
 } from '../tailnet/contracts.js';
 import type { PairedBrowser } from './mirroringPairing.js';
 
@@ -25,7 +27,7 @@ export function sealText(
   text: string,
   sentAt: number,
 ) {
-  const content: TextToPhoneContent = {
+  return seal(profile, key, {
     protocol,
     type: 'text-to-phone',
     origin: profile.origin,
@@ -35,7 +37,31 @@ export function sealText(
     id,
     text,
     sentAt,
-  };
+  } satisfies TextToPhoneContent);
+}
+
+/** Sealed like a text, so only this browser can have asked the phone to dismiss `dismissal`. */
+export function sealDismissal(
+  profile: PairedBrowser,
+  key: string,
+  id: string,
+  dismissal: WaitingDismissal,
+  sentAt: number,
+) {
+  return seal(profile, key, {
+    protocol,
+    type: 'dismissal',
+    origin: profile.origin,
+    owner: profile.owner,
+    installation: profile.installation,
+    browserId: profile.browserId,
+    id,
+    ...dismissal,
+    sentAt,
+  } satisfies DismissalContent);
+}
+
+function seal(profile: PairedBrowser, key: string, content: object) {
   return new CompactEncrypt(new TextEncoder().encode(JSON.stringify(content)))
     .setProtectedHeader({ alg: 'dir', enc: 'A256GCM', kid: profile.browserId })
     .encrypt(base64url.decode(key));

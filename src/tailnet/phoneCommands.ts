@@ -2,6 +2,7 @@ import { compactVerify, decodeProtectedHeader, importJWK } from 'jose';
 import {
   protocol,
   notificationLimits,
+  dismissalLimits,
   textToPhoneLimits,
   type Approval,
   type Enrollment,
@@ -240,6 +241,24 @@ export function validateText(data: Record<string, unknown>) {
     'Supported encrypted text required',
   );
   return { id, browserId, jwe };
+}
+
+/** A dismissal is sealed like a text; the record and revision it names travel in the clear too. */
+export function validateDismissal(data: Record<string, unknown>) {
+  const text = validateText(data);
+  const { revision } = data;
+  requireValue(
+    text.jwe.length <= dismissalLimits.jweCharacters &&
+      Number.isSafeInteger(revision) &&
+      (revision as number) > 0,
+    400,
+    'Bounded dismissal of one record revision required',
+  );
+  return {
+    ...text,
+    record: identifier(data.record),
+    revision: revision as number,
+  };
 }
 
 export async function validateReset(

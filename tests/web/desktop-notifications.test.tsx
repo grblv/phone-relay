@@ -72,6 +72,7 @@ const item = (
   body: `Body ${id}`,
   notificationTime: 1_000,
   truncated: false,
+  dismissable: true,
   ...changes,
 });
 const synced = (...records: NotificationContent[]): NotificationView => ({
@@ -83,11 +84,13 @@ const synced = (...records: NotificationContent[]): NotificationView => ({
 /** The dashboard, with `show` as its next view from the receiver. */
 function dashboard(first: NotificationView) {
   let view: MirroringView;
+  let dismissals: MirroringView['dismissals'] = [];
   const set = (notifications: NotificationView) => {
     view = {
       pairing: { status: 'paired', phoneEnrolled: true },
       notifications,
       texts: { canPush: false, items: [] },
+      dismissals,
     };
   };
   set(first);
@@ -98,6 +101,12 @@ function dashboard(first: NotificationView) {
       return () => listeners.delete(listener);
     },
     getSnapshot: () => view,
+    // The receiver lists the dismissal at once, as for the tab that sent it.
+    dismiss: async ({ id, revision }: { id: string; revision: number }) => {
+      dismissals = [...dismissals, { record: id, revision }];
+      set(view.notifications);
+      for (const listener of listeners) listener();
+    },
   } as unknown as MirroringLifetime;
   const { rerender } = render(<NotificationMirroring owner={owner} />);
   return Object.assign(
@@ -161,7 +170,7 @@ test('a desktop notification goes when the phone’s does, and when the list is 
   expect(b!.open).toBe(false);
 });
 
-test('dismissing an item closes its desktop notification, and Restore does not bring that back', () => {
+test('dismissing an item closes its desktop notification', () => {
   const press = (name: string) =>
     fireEvent.click(screen.getByRole('button', { name }));
   const show = dashboard(synced());
@@ -169,7 +178,6 @@ test('dismissing an item closes its desktop notification, and Restore does not b
   const [a, b] = Desktop.shown;
   press('Dismiss Title a');
   expect([a!.open, b!.open]).toEqual([false, true]);
-  press('Restore');
   expect(Desktop.shown).toHaveLength(2);
   // Also while the receiver is out of reach.
   show({

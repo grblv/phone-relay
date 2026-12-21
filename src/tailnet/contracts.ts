@@ -104,6 +104,8 @@ export type PairingSession = {
   pairing: { requestId: string; status: string } | null;
   /** This browser's texts that the phone has not collected; absent from older receivers. */
   texts?: TextToPhone[];
+  /** This browser's dismissals that the phone has not collected; absent from older receivers. */
+  dismissals?: WaitingDismissal[];
   /** Change marker that `after=` waits on. */
   version: string;
 };
@@ -113,8 +115,24 @@ export type TextToPhone = { id: string; sentAt: number; expired: boolean };
 /** `GET /texts`: what waits for the phone; `after=` waits on `version`. */
 export type WaitingTexts = {
   texts: { id: string; browserId: string }[];
+  dismissals: (WaitingDismissal & {
+    id: string;
+    browserId: string;
+    jwe: string;
+  })[];
   version: string;
 };
+/** A record the owner dismissed, at the revision they saw. */
+export type WaitingDismissal = { record: string; revision: number };
+/** What a dismissal's JWE holds, sealed like a text with the browser's text key. */
+export type DismissalContent = Omit<TextToPhoneContent, 'type' | 'text'> &
+  WaitingDismissal & { type: 'dismissal' };
+export const dismissalLimits = {
+  /** Dismissals one browser may have waiting: a snapshot holds no more records. */
+  waiting: 200,
+  /** Fits the content's identifiers with room to spare. */
+  jweCharacters: 2_000,
+} as const;
 /** What a text's JWE holds. `sentAt` is the browser's clock. */
 export type TextToPhoneContent = {
   protocol: typeof protocol;
@@ -239,6 +257,8 @@ export type NotificationContent = NotificationContext & {
   pushedText?: boolean;
   // True on a pushed text the owner sent to another browser: this one gets no text, and shows nothing.
   otherBrowser?: boolean;
+  // True when the phone can dismiss it; absent from older phones, which can't.
+  dismissable?: boolean;
 };
 export type AcceptedSnapshot = { jws: string; acceptedAt: number };
 export type SnapshotResponse = {

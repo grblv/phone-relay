@@ -16,6 +16,7 @@ import {
   sessionWait,
   type PairingSession,
   type ReceiverBuild,
+  type WaitingDismissal,
 } from '../tailnet/contracts.js';
 import { desktopNotificationsOn } from './desktopNotificationSetting.js';
 import type { PairingView, NotificationView } from './mirroringViews.js';
@@ -27,6 +28,7 @@ import {
 import { SnapshotReader } from './snapshotReader.js';
 import {
   openText,
+  sealDismissal,
   sealText,
   type TextItem,
   type TextsView,
@@ -48,6 +50,8 @@ export type MirroringView = Readonly<{
   pairing: PairingView;
   notifications: NotificationView;
   texts: TextsView;
+  /** Records this browser asked the phone to dismiss, which it hasn't yet. */
+  dismissals: readonly WaitingDismissal[];
   /** The dashboard the receiver serves now: null when it names none, undefined before the first answer. */
   dashboard?: string | null;
   /** The receiver's own build, when it names one. */
@@ -91,6 +95,7 @@ const empty: MirroringView = {
   pairing: { status: 'unpaired', phoneEnrolled: null },
   notifications: { status: 'unpaired', records: [] },
   texts: { canPush: false, items: [] },
+  dismissals: [],
 };
 /** Browser-scoped session path; an empty ID means this browser has no identity yet. */
 const sessionPath = (browserId: string, after?: string) =>
@@ -113,6 +118,7 @@ export class MirroringLifetime {
     pairing: { status: 'loading', phoneEnrolled: null },
     notifications: { status: 'loading', records: [] },
     texts: empty.texts,
+    dismissals: empty.dismissals,
   });
   private vault?: Vault;
   private stopChange?: () => void;
@@ -134,6 +140,8 @@ export class MirroringLifetime {
   );
   /** The texts to the phone this tab has written or read, by ID. */
   private readonly knownTexts = new Map<string, string>();
+  /** Dismissals sent from this tab that no session has listed yet, by `record:revision`. */
+  private readonly sentDismissals = new Map<string, WaitingDismissal>();
   /** The receiver's last browser-scoped session version, and the browser ID it belongs to. */
   private version?: { browserId: string; value: string };
   private readonly listeners = new Set<() => void>();
@@ -200,12 +208,14 @@ export class MirroringLifetime {
     this.epoch++;
     this.profile = null;
     this.knownTexts.clear();
+    this.sentDismissals.clear();
     this.checkChain = { failed: false };
     this.loopChain = { failed: false };
     this.snapshots.clear('unpaired');
     this.show({
       pairing: empty.pairing,
       texts: empty.texts,
+      dismissals: empty.dismissals,
       ...(this.debugConnection ? { connectionDebug: undefined } : {}),
     });
   }
@@ -642,6 +652,7 @@ export class MirroringLifetime {
         },
       });
       await this.showTexts(epoch, session.texts);
+      this.showDismissals(session.dismissals ?? []);
       if (result === 'read' && this.current(epoch))
         this.connectionEvent(
           'Snapshot verification completed',
@@ -694,6 +705,67 @@ export class MirroringLifetime {
     if (JSON.stringify(texts) !== JSON.stringify(this.view.texts))
       this.show({ texts });
   }
+  /**
+   * Lists what the receiver holds for the phone, and what this tab sent that it hasn't listed yet, until the
+   * snapshot no longer has that revision: the phone may drop the record and collect the dismissal before a read.
+   */
+  private showDismissals(listed: readonly WaitingDismissal[]) {
+    const mark = ({ record, revision }: WaitingDismissal) =>
+      `${record}:${revision}`;
+    const marks = new Set(listed.map(mark));
+    const current = new Set(
+      this.view.notifications.records.map(({ id, revision }) =>
+        mark({ record: id, revision }),
+      ),
+    );
+    for (const sent of this.sentDismissals.keys())
+      if (marks.has(sent) || !current.has(sent))
+        this.sentDismissals.delete(sent);
+    const dismissals = [...listed, ...this.sentDismissals.values()];
+    if (JSON.stringify(dismissals) !== JSON.stringify(this.view.dismissals))
+      this.show({ dismissals });
+  }
+  /** Asks the phone to dismiss the record at the revision the owner saw. Its row goes at once. */
+  dismiss = async ({
+    id: record,
+    revision,
+  }: {
+    id: string;
+    revision: number;
+  }) => {
+    const epoch = this.epoch;
+    const dismissal = { record, revision };
+    const mark = `${record}:${revision}`;
+    this.sentDismissals.set(mark, dismissal);
+    this.show({ dismissals: [...this.view.dismissals, dismissal] });
+    try {
+      const { profile } = await this.load(epoch);
+      const key = this.snapshots.textKey;
+      if (!profile || !('phoneKey' in profile) || !key)
+        throw new Error('This browser isn’t synced with the phone.');
+      const id = crypto.randomUUID();
+      const jwe = await sealDismissal(
+        profile,
+        key,
+        id,
+        dismissal,
+        this.snapshots.serverNow(),
+      );
+      await this.send(epoch, '/dismissals', {
+        browserId: profile.browserId,
+        id,
+        ...dismissal,
+        jwe,
+      });
+    } catch (error) {
+      this.sentDismissals.delete(mark);
+      if (this.current(epoch))
+        this.show({
+          dismissals: this.view.dismissals.filter((item) => item !== dismissal),
+        });
+      throw error;
+    }
+  };
   /** Leaves `text` for the phone. Pushing the same `id` again never sends it twice. */
   pushText = async (id: string, text: string) => {
     const epoch = this.epoch;

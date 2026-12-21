@@ -1,12 +1,19 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { WaitingDismissal } from '../tailnet/contracts.js';
 import { flushSync } from 'react-dom';
 import type { NotificationView, PairingView } from './mirroringViews.js';
 import { relayBroken, relayHops, syncTime } from './dashboardStatus.js';
 import { RelativeTime } from './RelativeTime.js';
 import { RelayLine } from './RelayLine.js';
 import { useDesktopNotifications } from './desktopNotifications.js';
-import { useDismissedMarks } from './dismissedItems.js';
-import { dismissing, listedItems, type ListedItem } from './listedItems.js';
+import { listedItems, type ListedItem } from './listedItems.js';
 import { LinkedText, useCopy } from './PushedText.js';
 import { Alert, Badge, Button, Icon, Muted, WithTooltip } from './ui.js';
 import styled from '@emotion/styled';
@@ -18,21 +25,32 @@ export function NotificationSnapshot({
   view,
   pairing = pairedView,
   dormant = false,
+  dismissals = noDismissals,
+  onDismiss = async () => {},
 }: {
   view: NotificationView;
   pairing?: PairingView;
   dormant?: boolean;
+  /** What waits for the phone to dismiss, so it isn't listed. */
+  dismissals?: readonly WaitingDismissal[];
+  /** Asks the phone to dismiss the record; it lists the dismissal at once. */
+  onDismiss?: (record: { id: string; revision: number }) => Promise<void>;
 }) {
-  const [marks, setMarks] = useDismissedMarks(view.status === 'unpaired');
-  const { items, dismissed, omitted, newest } = useMemo(
-    () => listedItems(view, marks),
-    [view, marks],
+  const { items, omitted, newest } = useMemo(
+    () => listedItems(view, dismissals),
+    [view, dismissals],
   );
   useDesktopNotifications(view, items, dormant);
+  // shortcut: deletes what dismissing in one browser saved before dismissals reached the phone; drop once every browser has loaded this.
+  useEffect(() => {
+    try {
+      localStorage.removeItem('phone-relay-dismissed-items');
+    } catch {}
+  }, []);
+  const [failure, setFailure] = useState('');
   const list = useRef<HTMLUListElement>(null);
-  const restore = useRef<HTMLButtonElement>(null);
   const relay = relayHops(view, pairing);
-  const empty = items.length + dismissed === 0;
+  const empty = items.length === 0;
   const dismissButton = (index: number) =>
     list.current?.children[index]?.querySelector<HTMLElement>('[data-dismiss]');
   return (
@@ -47,6 +65,7 @@ export function NotificationSnapshot({
           )}
         </RelayRow>
       )}
+      {failure && <Failure role="alert">{failure}</Failure>}
       {items.length > 0 && (
         <List ref={list}>
           {items.map((item, index) => (
@@ -54,34 +73,27 @@ export function NotificationSnapshot({
               key={item.id}
               item={item}
               onDismiss={() => {
-                flushSync(() =>
-                  setMarks(dismissing(item.id, view.records, marks)),
-                );
+                setFailure('');
+                let dismissing: Promise<void> | undefined;
+                flushSync(() => {
+                  dismissing = onDismiss(item);
+                });
                 // The next item takes this one's place, then the one before it.
-                (dismissButton(index) ??
-                  dismissButton(index - 1) ??
-                  restore.current)!.focus();
+                (dismissButton(index) ?? dismissButton(index - 1))?.focus();
+                dismissing!.catch((error: unknown) =>
+                  setFailure(
+                    `Couldn’t dismiss ${item.label}: ${
+                      (error instanceof Error && error.message) ||
+                      'the connection to the receiver changed. Try again.'
+                    }`,
+                  ),
+                );
               }}
             />
           ))}
         </List>
       )}
       {view.status === 'synced' && empty && <Empty>No notifications</Empty>}
-      {dismissed > 0 && (
-        <Dismissed>
-          {dismissed} dismissed
-          <Button
-            ref={restore}
-            variant="ghost"
-            onClick={() => {
-              flushSync(() => setMarks(null));
-              dismissButton(0)?.focus();
-            }}
-          >
-            Restore
-          </Button>
-        </Dismissed>
-      )}
       {omitted > 0 && (
         <Note>
           {omitted} older notification{omitted === 1 ? '' : 's'} omitted; only
@@ -169,16 +181,18 @@ function NotificationItem({
               </RowButton>
             </WithTooltip>
           )}
-          <WithTooltip label="Dismiss">
-            <RowButton
-              data-dismiss
-              variant="ghost"
-              aria-label={`Dismiss ${item.label}`}
-              onClick={onDismiss}
-            >
-              <Icon path="M6 6l12 12M18 6L6 18" size={14} />
-            </RowButton>
-          </WithTooltip>
+          {item.dismissable && (
+            <WithTooltip label="Dismiss">
+              <RowButton
+                data-dismiss
+                variant="ghost"
+                aria-label={`Dismiss ${item.label}`}
+                onClick={onDismiss}
+              >
+                <Icon path="M6 6l12 12M18 6L6 18" size={14} />
+              </RowButton>
+            </WithTooltip>
+          )}
           {item.time > 0 && (
             <Age>
               <RelativeTime timestamp={item.time} />
@@ -331,12 +345,6 @@ const Empty = styled.p({
   color: 'var(--muted-foreground)',
   textAlign: 'center',
 });
-const Dismissed = styled(Muted)({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  margin: 0,
-  padding: '6px 8px 6px 18px',
-  borderTop: '1px solid var(--divider)',
-});
+const Failure = styled(Alert)({ margin: '14px 18px 0' });
+const noDismissals: readonly WaitingDismissal[] = [];
 const Note = styled(Muted)({ margin: 0, padding: '0 18px 14px' });

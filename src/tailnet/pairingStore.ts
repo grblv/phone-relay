@@ -8,6 +8,7 @@ import {
   protocol,
   notificationLimits,
   textToPhoneLimits,
+  dismissalLimits,
   type Approval,
   type Enrollment,
   type EnrollmentCode,
@@ -22,6 +23,8 @@ import {
   type PhoneReset,
   type TextCollection,
   type TextToPhone,
+  type WaitingDismissal,
+  type WaitingTexts,
 } from './contracts.js';
 import { digest, keyIdentity, requireValue } from './validation.js';
 
@@ -121,6 +124,10 @@ export class PairingStore {
       );
       CREATE TABLE IF NOT EXISTS phone_texts (
         id TEXT PRIMARY KEY, browser_id TEXT NOT NULL, sent_at INTEGER NOT NULL, jwe TEXT
+      );
+      CREATE TABLE IF NOT EXISTS phone_dismissals (
+        id TEXT PRIMARY KEY, browser_id TEXT NOT NULL, record TEXT NOT NULL,
+        revision INTEGER NOT NULL, sent_at INTEGER NOT NULL, jwe TEXT NOT NULL
       );
       DROP TABLE IF EXISTS battery_registration;
       DROP TABLE IF EXISTS battery_requests;
@@ -236,7 +243,7 @@ export class PairingStore {
             .prepare('UPDATE phones SET active=0, last_jws=NULL WHERE id=?')
             .run(command.installation);
           this.db.exec(
-            'DELETE FROM recipients; DELETE FROM pairings; DELETE FROM revocations; DELETE FROM notification_records; DELETE FROM notification_snapshot; DELETE FROM notification_publication; DELETE FROM phone_texts;',
+            'DELETE FROM recipients; DELETE FROM pairings; DELETE FROM revocations; DELETE FROM notification_records; DELETE FROM notification_snapshot; DELETE FROM notification_publication; DELETE FROM phone_texts; DELETE FROM phone_dismissals;',
           );
           this.db
             .prepare('DELETE FROM enrollment WHERE expected=?')
@@ -309,7 +316,7 @@ export class PairingStore {
         'Installation identity already used',
       );
       this.db.exec(
-        'UPDATE phones SET active=0, last_jws=NULL; DELETE FROM recipients; DELETE FROM pairings; DELETE FROM revocations; DELETE FROM notification_records; DELETE FROM notification_snapshot; DELETE FROM notification_publication; DELETE FROM phone_texts;',
+        'UPDATE phones SET active=0, last_jws=NULL; DELETE FROM recipients; DELETE FROM pairings; DELETE FROM revocations; DELETE FROM notification_records; DELETE FROM notification_snapshot; DELETE FROM notification_publication; DELETE FROM phone_texts; DELETE FROM phone_dismissals;',
       );
       this.db
         .prepare('INSERT INTO phones(id, key, active) VALUES(?, ?, 1)')
@@ -580,6 +587,9 @@ export class PairingStore {
       this.db
         .prepare('DELETE FROM phone_texts WHERE browser_id=?')
         .run(command.browserId);
+      this.db
+        .prepare('DELETE FROM phone_dismissals WHERE browser_id=?')
+        .run(command.browserId);
       // An unconfirmed proof reserves an older generation; it cannot activate after this cutover.
       this.db
         .prepare(
@@ -664,10 +674,11 @@ export class PairingStore {
     recipients: { browserId: string; publicKey: PublicKey }[];
     pairing: { requestId: string; status: string } | null;
     texts: TextToPhone[];
+    dismissals: WaitingDismissal[];
   } {
     const phone = this.phoneRow();
     if (!browserId || !phone)
-      return { recipients: [], pairing: null, texts: [] };
+      return { recipients: [], pairing: null, texts: [], dismissals: [] };
     const recipient = this.db
       .prepare(
         'SELECT key FROM recipients WHERE installation=? AND browser_id=?',
@@ -695,6 +706,15 @@ export class PairingStore {
           sentAt: Number(row.sent_at),
           expired: Number(row.sent_at) <= this.textsExpiredBefore(),
         })),
+      dismissals: this.db
+        .prepare(
+          'SELECT record, revision FROM phone_dismissals WHERE browser_id=? AND sent_at>? ORDER BY sent_at, rowid',
+        )
+        .all(browserId, this.textsExpiredBefore())
+        .map((row) => ({
+          record: String(row.record),
+          revision: Number(row.revision),
+        })),
     };
   }
 
@@ -712,6 +732,9 @@ export class PairingStore {
     this.db
       .prepare('DELETE FROM phone_texts WHERE sent_at<=?')
       .run(this.now() - textToPhoneLimits.markerMs);
+    this.db
+      .prepare('DELETE FROM phone_dismissals WHERE sent_at<=?')
+      .run(this.textsExpiredBefore());
   }
 
   leaveText(text: { id: string; browserId: string; jwe: string }) {
@@ -744,6 +767,49 @@ export class PairingStore {
     });
   }
 
+  leaveDismissal(dismissal: {
+    id: string;
+    browserId: string;
+    record: string;
+    revision: number;
+    jwe: string;
+  }) {
+    return this.transaction(() => {
+      this.requireRecipient(dismissal.browserId);
+      this.expireTexts();
+      const known = this.db
+        .prepare('SELECT browser_id FROM phone_dismissals WHERE id=?')
+        .get(dismissal.id);
+      requireValue(
+        !known || known.browser_id === dismissal.browserId,
+        409,
+        'Dismissal identity already used',
+      );
+      if (known) return { waiting: true };
+      const { count } = this.db
+        .prepare(
+          'SELECT count(*) AS count FROM phone_dismissals WHERE browser_id=?',
+        )
+        .get(dismissal.browserId)!;
+      requireValue(
+        Number(count) < dismissalLimits.waiting,
+        409,
+        `${dismissalLimits.waiting} dismissals already wait for the phone.`,
+      );
+      this.db
+        .prepare('INSERT INTO phone_dismissals VALUES(?, ?, ?, ?, ?, ?)')
+        .run(
+          dismissal.id,
+          dismissal.browserId,
+          dismissal.record,
+          dismissal.revision,
+          this.now(),
+          dismissal.jwe,
+        );
+      return { waiting: true };
+    });
+  }
+
   removeText(browserId: string, id: string) {
     this.requireRecipient(browserId);
     this.db
@@ -752,8 +818,26 @@ export class PairingStore {
     return { removed: true };
   }
 
-  /** Every browser's waiting texts, oldest first. */
-  waitingTexts(): { id: string; browserId: string }[] {
+  /** Every browser's waiting texts and dismissals, oldest first. */
+  waitingForPhone(): Omit<WaitingTexts, 'version'> {
+    return {
+      texts: this.waitingTexts(),
+      dismissals: this.db
+        .prepare(
+          'SELECT id, browser_id, record, revision, jwe FROM phone_dismissals WHERE sent_at>? ORDER BY sent_at, rowid',
+        )
+        .all(this.textsExpiredBefore())
+        .map((row) => ({
+          id: String(row.id),
+          browserId: String(row.browser_id),
+          record: String(row.record),
+          revision: Number(row.revision),
+          jwe: String(row.jwe),
+        })),
+    };
+  }
+
+  private waitingTexts(): { id: string; browserId: string }[] {
     return this.db
       .prepare(
         'SELECT id, browser_id FROM phone_texts WHERE sent_at>? ORDER BY sent_at, rowid',
@@ -780,8 +864,12 @@ export class PairingStore {
         409,
         'Wrong phone installation',
       );
-      const collect = this.db.prepare('DELETE FROM phone_texts WHERE id=?');
-      for (const id of command.ids) collect.run(id);
+      // Texts and dismissals share one acknowledgement; their IDs are random UUIDs.
+      const collect = [
+        this.db.prepare('DELETE FROM phone_texts WHERE id=?'),
+        this.db.prepare('DELETE FROM phone_dismissals WHERE id=?'),
+      ];
+      for (const id of command.ids) for (const table of collect) table.run(id);
       return { collected: true };
     });
   }

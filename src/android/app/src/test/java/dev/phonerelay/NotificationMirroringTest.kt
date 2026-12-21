@@ -818,7 +818,7 @@ class NotificationMirroringTest {
             val mirror = NotificationMirroring(platform)
             mirror.sourceChanged()
             val (text, chat) = platform.published.single().sortedByDescending { it.notificationTime }
-            assertEquals(MirroringSource("text", "", "", "Buy milk\n", 20, pushedText = true), text)
+            assertEquals(MirroringSource("text", "", "", "Buy milk\n", 20, pushedText = true, dismissable = true), text)
             assertEquals("chat", chat.id)
             assertEquals(setOf("text"), platform.syncedTexts)
         }

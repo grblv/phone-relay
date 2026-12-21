@@ -1,5 +1,7 @@
 package dev.phonerelay
 
+import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.provider.Settings
@@ -12,6 +14,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -165,6 +168,67 @@ class SnapshotPublicationTest {
 
         assertEquals(2, receiver.records.size)
         assertEquals(2, receiver.snapshots.size)
+    }
+
+    /** Posts a notification the listener sees, as an app would. */
+    private fun post(
+        id: Int,
+        build: Notification.Builder.() -> Unit,
+    ) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("chat", "Chat", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.notify(id, Notification.Builder(context, "chat").setSmallIcon(android.R.drawable.ic_dialog_info).apply(build).build())
+        shadowOf(platform.listener!!).addActiveNotification(manager.activeNotifications.single { it.id == id })
+    }
+
+    /** Syncs as the mirroring loop does, and returns the record IDs in the published snapshot, newest first. */
+    private fun sync(mirror: NotificationMirroring): List<String> {
+        runBlocking { mirror.sourceChanged() }
+        assertEquals(MirroringReadiness.SYNCED, mirror.status.value.readiness)
+        val records = verified(receiver.snapshots.last()).getJSONArray("records")
+        return (0 until records.length()).map { records.getJSONObject(it).getString("id") }
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun aDismissalCancelsTheNotificationAtTheSyncedRevisionAndIsDoneOnceTheNextSyncDropsIt() {
+        platform.enabled = true
+        post(1) { setContentTitle("Ana").setContentText("Lunch?") }
+        val mirror = NotificationMirroring(platform)
+        val record = sync(mirror).single()
+        var changed = 0
+        // The owner saw an older revision.
+        assertTrue(platform.dismiss(record, 7) { changed++ })
+        assertEquals(1, platform.listener!!.activeNotifications.size)
+        assertFalse(platform.dismiss(record, 8) { changed++ })
+        assertEquals(0, platform.listener!!.activeNotifications.size)
+        assertEquals(1, changed)
+        // Not done, and not cancelled again, until a sync drops the record.
+        assertFalse(platform.dismiss(record, 8) { changed++ })
+        assertEquals(1, changed)
+        assertEquals(emptyList<String>(), sync(mirror))
+        assertTrue(platform.dismiss(record, 8) { changed++ })
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun dismissingTheLastNotificationOfAGroupAlsoDismissesItsSummary() {
+        platform.enabled = true
+        post(1) { setContentTitle("Ana").setGroup("chats").setWhen(2_000) }
+        post(2) { setContentTitle("1 new message").setGroup("chats").setGroupSummary(true).setWhen(1_000) }
+        post(3) { setContentTitle("Ben").setGroup("other").setWhen(500) }
+        val records = sync(NotificationMirroring(platform))
+        assertFalse(platform.dismiss(records.first(), 8) {})
+        assertEquals(listOf("Ben"), platform.listener!!.activeNotifications.map { it.notification.extras.getString("android.title") })
+    }
+
+    @Test
+    fun aDismissedPushedTextLeavesThePhonesList() {
+        platform.enabled = true
+        platform.pushText("Buy milk")
+        val record = sync(NotificationMirroring(platform)).single()
+        assertFalse(platform.dismiss(record, 8) {})
+        assertEquals(emptyList<PushedText>(), runBlocking { platform.pushedTexts() })
     }
 
     private fun saveIdentity(change: JSONObject.() -> Unit = {}) {

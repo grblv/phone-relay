@@ -66,6 +66,7 @@ object AndroidNotificationContent {
                     groupSummary = groupId != null && (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0,
                     expandedTitle = expandedTitle, summaryText = summaryText,
                     redacted = redactedText != null && body == redactedText,
+                    dismissable = (notification.flags and Notification.FLAG_ONGOING_EVENT) == 0,
                 ),
             )
         var remaining = 16_000 - base.textCodepointCount().toInt()

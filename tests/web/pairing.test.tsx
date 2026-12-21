@@ -24,6 +24,7 @@ function owner(pairing: PairingView): MirroringLifetime {
     pairing,
     notifications: { status: 'synced', records: [], acceptedAt: 1000 },
     texts: { canPush: false, items: [] },
+    dismissals: [],
   };
   return {
     subscribe: () => () => {},

@@ -25,20 +25,30 @@ interface TextCollectionPorts {
     /** Saves the text, then notifies. */
     fun receive(text: ReceivedText)
 
+    /**
+     * Dismisses [record] if the snapshot this phone last synced has it at [revision]. True once that snapshot
+     * doesn't, which is when the dismissal is done and every browser stops listing the record.
+     */
+    fun dismiss(
+        record: String,
+        revision: Long,
+    ): Boolean
+
     suspend fun call(
         path: String,
         body: JSONObject? = null,
     ): JSONObject
 }
 
-/** Collects the texts that browsers left at the receiver for this phone. */
+/** Collects the texts and dismissals that browsers left at the receiver for this phone. */
 class TextCollector(
     private val ports: TextCollectionPorts,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     /**
      * Returns the version to pass as [after] next time, which makes the receiver answer only once something changed;
-     * null when a text waits for a browser this phone has not listed yet, so the next call reads the list again.
+     * null when something waits for a browser this phone has not listed yet, or for this phone's next sync, so the next
+     * call reads the list again.
      */
     suspend fun collect(after: String? = null): String? {
         val waiting = ports.call("/api/mirroring/texts" + after?.let { "?after=$it" }.orEmpty())
@@ -63,12 +73,59 @@ class TextCollector(
             if (!ports.knows(id)) ports.receive(read(id, browserId, installation) ?: continue)
             saved.put(id)
         }
+        var syncing = false
+        val dismissals = waiting.optJSONArray("dismissals") ?: JSONArray()
+        for (entry in (0 until dismissals.length()).map(dismissals::getJSONObject)) {
+            val id = entry.getString("id")
+            val browserId = entry.getString("browserId")
+            if (!Regex("[\\w-]{1,100}").matches(id)) continue
+            if (browserId !in browsers) {
+                unlisted = true
+                continue
+            }
+            val (record, revision) = dismissal(entry, browserId, installation) ?: continue
+            if (ports.dismiss(record, revision)) saved.put(id) else syncing = true
+        }
         if (saved.length() > 0) {
             val command = installation.command().put("type", "collect-texts").put("ids", saved)
             ports.call("/api/mirroring/texts/collected", JSONObject().put("jws", ports.sign(command)))
         }
-        return version.takeUnless { unlisted }
+        return version.takeUnless { unlisted || syncing }
     }
+
+    /** The record and revision to dismiss, or null when that browser didn't seal it for them, this phone, now. */
+    private fun dismissal(
+        entry: JSONObject,
+        browserId: String,
+        installation: EnrolledInstallation,
+    ): Pair<String, Long>? {
+        val content = open(entry.getString("jwe"), browserId) ?: return null
+        val record = entry.getString("record")
+        val revision = (entry.opt("revision") as? Number)?.toLong() ?: return null
+        val expected =
+            installation.command().put("type", "dismissal").put("browserId", browserId).put("id", entry.getString("id"))
+                .put("record", record)
+        if (expected.keys().asSequence().any { content.opt(it) != expected.get(it) }) return null
+        if ((content.opt("revision") as? Number)?.toLong() != revision) return null
+        val sentAt = (content.opt("sentAt") as? Number)?.toLong() ?: return null
+        return (record to revision).takeIf { now() - sentAt < ReceivedText.LIFETIME_MILLIS }
+    }
+
+    /** What [browserId] sealed with the key this phone gave it, or null. */
+    private fun open(
+        jwe: String,
+        browserId: String,
+    ): JSONObject? =
+        try {
+            val encrypted = JWEObject.parse(jwe)
+            val header = encrypted.header
+            require(header.algorithm == JWEAlgorithm.DIR && header.encryptionMethod == EncryptionMethod.A256GCM)
+            require(header.compressionAlgorithm == null)
+            encrypted.decrypt(DirectDecrypter(ports.textKey(browserId)))
+            JSONObject(encrypted.payload.toString())
+        } catch (_: Exception) {
+            null
+        }
 
     /** The text, or null when it is gone, too old or not written by that browser for this phone. */
     private suspend fun read(
@@ -83,17 +140,7 @@ class TextCollector(
                 if (rejected.status == 404) return null
                 throw rejected
             }
-        val content =
-            try {
-                val encrypted = JWEObject.parse(jwe)
-                val header = encrypted.header
-                require(header.algorithm == JWEAlgorithm.DIR && header.encryptionMethod == EncryptionMethod.A256GCM)
-                require(header.compressionAlgorithm == null)
-                encrypted.decrypt(DirectDecrypter(ports.textKey(browserId)))
-                JSONObject(encrypted.payload.toString())
-            } catch (_: Exception) {
-                return null
-            }
+        val content = open(jwe, browserId) ?: return null
         val expected = installation.command().put("type", "text-to-phone").put("browserId", browserId).put("id", id)
         if (expected.keys().asSequence().any { content.opt(it) != expected.get(it) }) return null
         val text = content.opt("text") as? String ?: return null
