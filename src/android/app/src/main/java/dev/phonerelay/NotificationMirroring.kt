@@ -353,8 +353,8 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
         if (status.value.readiness == MirroringReadiness.CREDENTIALS_REJECTED) authorizationChanged()
     }
 
-    /** Failures still count toward the next backoff. */
-    private fun retryNow() {
+    /** The owner did something that needs a sync, so it skips the wait. Failures still count toward the next backoff. */
+    fun retryNow() {
         if (platform.retryState.notBefore != 0L) platform.retryState = platform.retryState.copy(notBefore = 0)
     }
 
@@ -362,6 +362,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
         generation++
         platform.enabled = enabled
         if (!enabled) requestCleanup(MirroringCleanupState.STOPPED)
+        retryNow()
         enforceCapturePolicy()
         updateStatus(
             when {
@@ -412,7 +413,9 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
                 time: Long? = null,
             ) {
                 if (current == generation) {
-                    updateStatus(readiness, time)
+                    // Switched off is off, whether or not the receiver could be told yet.
+                    val off = readiness == MirroringReadiness.FAILED && !platform.switchedOn
+                    updateStatus(if (off) MirroringReadiness.STOPPED else readiness, time)
                 }
             }
             try {

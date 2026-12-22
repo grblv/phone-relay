@@ -10,7 +10,6 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -34,8 +33,11 @@ class MirroringRuntime private constructor(private val context: Context) {
     val inventoryVersion: StateFlow<Long> = mutableInventoryVersion
     private var watchingTexts: Job? = null
 
-    /** A sync while the wait pauses after a failure, which ends the pause: a delay doesn't count while the phone sleeps. */
-    private val syncedWhilePaused = Channel<Unit>(Channel.CONFLATED)
+    /** A pass while the wait pauses after a failure, which ends the pause: a delay doesn't count while the phone sleeps. */
+    private val passedWhilePaused = Channel<Unit>(Channel.CONFLATED)
+
+    /** A sync the receiver accepted while a request waits there. */
+    private val synced = Channel<Unit>(Channel.CONFLATED)
     private val mutableReceivedTextVersion = MutableStateFlow(0L)
 
     /** Advances when a text arrives. */
@@ -67,7 +69,8 @@ class MirroringRuntime private constructor(private val context: Context) {
             platform.unlocked()
             changed()
         }
-        // The held request would otherwise outlast the screen by up to 10 minutes.
+        // The held request would otherwise outlast the screen by up to 10 minutes. The screen may come back on before the
+        // phone locks, which Android doesn't announce as an unlock.
         ContextCompat.registerReceiver(
             context.applicationContext,
             object : BroadcastReceiver() {
@@ -75,10 +78,15 @@ class MirroringRuntime private constructor(private val context: Context) {
                     context: Context,
                     intent: Intent,
                 ) {
-                    if (platform.syncOnlyWhileUnlocked) watchingTexts?.cancel()
+                    if (!platform.syncOnlyWhileUnlocked) return
+                    if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                        watchingTexts?.cancel()
+                    } else if (platform.waitsForBrowsers()) {
+                        collectTexts()
+                    }
                 }
             },
-            IntentFilter(Intent.ACTION_SCREEN_OFF),
+            IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         // Dynamic registration works while the listener/runtime is alive, including when settings are closed.
@@ -139,32 +147,35 @@ class MirroringRuntime private constructor(private val context: Context) {
 
     /** Follows each sync, as a phone that can't sync can't collect either. An unlock syncs, so it starts the waiting. */
     private fun collectTexts() {
-        if (watchingTexts != null) {
-            syncedWhilePaused.trySend(Unit)
+        if (watchingTexts?.isActive == true) {
+            passedWhilePaused.trySend(Unit)
+            if (mirror.status.value.readiness == MirroringReadiness.SYNCED) synced.trySend(Unit)
             return
         }
         if (!platform.collectsTexts()) return
-        // Lazily started, so the job is recorded before its end clears it.
-        val watch =
-            scope.launch(start = CoroutineStart.LAZY) {
-                try {
-                    watchTexts(
-                        inUse = platform::waitsForBrowsers,
-                        pause = { millis ->
-                            syncedWhilePaused.tryReceive()
-                            delay(minOf(millis, 3_000))
-                            withTimeoutOrNull(millis - 3_000) { syncedWhilePaused.receive() }
-                        },
-                        elapsed = SystemClock::elapsedRealtime,
-                    ) { after ->
-                        platform.collectTexts(after, received = { mutableReceivedTextVersion.update { it + 1 } }, dismissed = ::changed)
-                    }
-                } finally {
-                    watchingTexts = null
+        watchingTexts =
+            scope.launch {
+                watchTexts(
+                    inUse = platform::waitsForBrowsers,
+                    pause = { millis ->
+                        passedWhilePaused.tryReceive()
+                        delay(minOf(millis, 3_000))
+                        withTimeoutOrNull(millis - 3_000) { passedWhilePaused.receive() }
+                    },
+                    synced = synced,
+                    elapsed = SystemClock::elapsedRealtime,
+                ) { after ->
+                    platform.collectTexts(after, received = { mutableReceivedTextVersion.update { it + 1 } }, dismissed = ::dismissed)
                 }
             }
-        watchingTexts = watch
-        watch.start()
+    }
+
+    /** A browser's dismissal needs a sync. It just came through the receiver, so a wait between retries is pointless. */
+    private fun dismissed() {
+        scope.launch {
+            mirror.retryNow()
+            changed()
+        }
     }
 
     /** A security reset began or finished: fence work started under the old authority, then rebuild. */

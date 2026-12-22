@@ -31,21 +31,27 @@ class NotificationPublication(
         const val STAGED_REUSE_MILLIS = 50 * 60_000L
 
         /**
-         * Each record of the snapshot the receiver last accepted from [journal], at its revision. Null while a
-         * publication is under way or since one failed, and while mirroring isn't syncing: then nobody knows.
+         * Each record of the snapshot the receiver last accepted from [journal]. Null while a publication is under
+         * way or since one failed, and while mirroring isn't syncing: then nobody knows.
          */
-        fun syncedRevisions(journal: JSONObject?): Map<String, Long>? {
+        fun synced(journal: JSONObject?): Map<String, Reference>? {
             if (journal == null) return emptyMap()
             if (journal.has("pending") || !journal.has("committed")) return null
-            val acknowledged = journal.getJSONObject("acknowledged")
-            return acknowledged.keys().asSequence().associateWith { acknowledged.getJSONObject(it).getLong("revision") }
+            return references(journal.getJSONObject("acknowledged"))
         }
+
+        private fun references(value: JSONObject): MutableMap<String, Reference> =
+            value.keys().asSequence().associateWith { id ->
+                val reference = value.getJSONObject(id)
+                Reference(reference.getString("fingerprint"), reference.getLong("revision"), reference.getString("hash"))
+            }.toMutableMap().also { require(it.size <= 200) }
     }
 
     /** The last acknowledged synced snapshot: its content digest, revision, receiver time and local time. */
     private data class Committed(val desired: String, val revision: Long, val acceptedAt: Long, val at: Long)
 
-    private data class Reference(val fingerprint: String, val revision: Long, val hash: String)
+    /** A record the receiver holds: its content's fingerprint, the revision that sent it and its signature's hash. */
+    data class Reference(val fingerprint: String, val revision: Long, val hash: String)
 
     private data class RetryRecord(val recordId: String, val jws: String)
 
@@ -64,12 +70,6 @@ class NotificationPublication(
     private var committed: Committed? = null
     private var pending: Attempt? = null
     private var loaded = false
-
-    private fun references(value: JSONObject): MutableMap<String, Reference> =
-        value.keys().asSequence().associateWith { id ->
-            val reference = value.getJSONObject(id)
-            Reference(reference.getString("fingerprint"), reference.getLong("revision"), reference.getString("hash"))
-        }.toMutableMap().also { require(it.size <= 200) }
 
     private fun encoded(values: Map<String, Reference>): JSONObject =
         JSONObject().apply {
@@ -154,8 +154,7 @@ class NotificationPublication(
         require(omitted >= 0 && (state == "synced" || omitted == 0))
         val scopeContext = JSONObject(context.toString()).apply { remove("revision") }
         val scope = PairingProtocol.digest(scopeContext.toString() + recipients.toString())
-        val fingerprints =
-            records.associate { it.id to PairingProtocol.digest(content(JSONObject(), it).toString() + it.browserId.orEmpty()) }
+        val fingerprints = records.associate { it.id to fingerprint(it) }
         // Counts the text key, or the first sync after an update from a build without one is skipped as unchanged.
         val details = if (textKey == null) "$omitted" else "$omitted+textKey"
         val desired = PairingProtocol.digest("$state:$details:" + fingerprints.entries.joinToString { it.key + ":" + it.value })
@@ -263,6 +262,10 @@ class NotificationPublication(
         checkpoint()
         return accepted.getLong("acceptedAt")
     }
+
+    /** Changes with anything a browser would show of [source], and with who may read it. */
+    fun fingerprint(source: MirroringSource): String =
+        PairingProtocol.digest(content(JSONObject(), source).toString() + source.browserId.orEmpty())
 
     /** What [browserId] decrypts: the record, or only that it is a pushed text meant for another browser. */
     private fun contentFor(

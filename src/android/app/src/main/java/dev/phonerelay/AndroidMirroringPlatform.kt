@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.res.Resources
 import android.os.Build
 import android.os.PowerManager
-import android.os.SystemClock
 import android.os.UserManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -55,6 +54,10 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
     private val publicationLock = Any()
     private val appIcons = NotificationAppIcons(context.packageManager)
     private var publicationGeneration = 0L
+
+    /** How often this process has read the active notifications, and the read its last accepted sync published. */
+    private var observations = 0L
+    private var syncedObservation = 0L
 
     init {
         // Recover the crash window between durable intent and local deletion, before reading any retry content.
@@ -261,12 +264,12 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
             .apply { setReferenceCounted(false) }
     }
 
-    /** When this process dismissed each record, so one its app posts again unchanged isn't dismissed over and over. */
-    private val dismissedAt = mutableMapOf<String, Long>()
+    /** Each record this process dismissed whose sync hasn't settled it yet, with [observations] at that time. */
+    private val dismissedAfter = mutableMapOf<String, Long>()
 
     /**
-     * Dismisses [record] if the snapshot last synced has it at [revision], and calls [changed] for the sync that drops
-     * it. True once that snapshot doesn't have it: then the dismissal is done.
+     * Dismisses [record] if the snapshot last synced has it at [revision] and it still shows what that snapshot says.
+     * True once the dismissal is settled; until then a sync has to come first, and [changed] asks for it.
      */
     internal fun dismiss(
         record: String,
@@ -274,20 +277,19 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         changed: () -> Unit,
     ): Boolean {
         synchronized(publicationLock) {
-            val synced = runCatching { NotificationPublication.syncedRevisions(checkpoints.read()) }.getOrNull() ?: return false
-            if (synced[record] != revision) {
-                dismissedAt.remove(record)
-                return true
-            }
-            val now = SystemClock.elapsedRealtime()
-            // shortcut: gives up 30 s after dismissing a record that is still synced, as when its app posts it again unchanged or
-            // Android refuses; a sync takes about a second. Count syncs instead if 30 s turns out too short on a slow network.
-            dismissedAt[record]?.let { return now - it > 30_000 }
-            dismissedAt[record] = now
-            if (PushedTexts(pushedTextStore).current().any { it.id == record }) {
-                changePushedTexts { it.remove(record) }
-            } else {
-                cancelNotification(record)
+            val synced = runCatching { NotificationPublication.synced(checkpoints.read()) }.getOrNull()
+            if (synced != null) {
+                val shown = synced[record]?.takeIf { it.revision == revision }
+                val dismissed = dismissedAfter[record]
+                // A sync since the dismissal still has the record when its app posted it again unchanged, or Android refused.
+                if (shown == null || dismissed != null && syncedObservation > dismissed) {
+                    dismissedAfter.remove(record)
+                    return true
+                }
+                if (dismissed != null) return false
+                val pushedText = PushedTexts(pushedTextStore).current().any { it.id == record }
+                if (pushedText) changePushedTexts { it.remove(record) }
+                if (pushedText || cancelNotification(record, shown)) dismissedAfter[record] = observations
             }
         }
         // Outside the lock: the sync it starts takes the lock itself.
@@ -295,19 +297,28 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         return false
     }
 
-    /** Cancels the notification with this opaque identity, and its group's summary when no other notification is left in it. */
-    private fun cancelNotification(record: String) {
-        val listener = listener ?: return
+    /**
+     * Cancels the notification with this opaque identity, and its group's summary when no other notification is left in
+     * it. False when that has to wait: for the listener, or for a sync to show what the notification says since [shown].
+     */
+    private fun cancelNotification(
+        record: String,
+        shown: NotificationPublication.Reference,
+    ): Boolean {
+        val listener = listener ?: return false
         val identities = opaqueIdentities()
-        val active = listener.activeNotifications ?: return
-        val notification = active.firstOrNull { identities(it.key) == record } ?: return
+        val active = listener.activeNotifications ?: return false
+        val notification = active.firstOrNull { identities(it.key) == record } ?: return true
+        val current = boundedNotification(source(notification, identities, redactedNotificationText()))
+        if (NotificationPublication().fingerprint(current) != shown.fingerprint) return false
         listener.cancelNotification(notification.key)
         // A swipe in the drawer takes a group's summary with its last notification; a listener's cancel doesn't.
-        if (!notification.isGroup) return
+        if (!notification.isGroup) return true
         val group = active.filter { it.groupKey == notification.groupKey && it.key != notification.key }
         if (group.all { it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0 }) {
             group.forEach { listener.cancelNotification(it.key) }
         }
+        return true
     }
 
     /** Collects what browsers left at the receiver; [after] makes it wait there for the next change. */
@@ -315,14 +326,15 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         after: String?,
         dismissed: () -> Unit = {},
         received: () -> Unit,
-    ): String? =
+    ): Collected =
         withContext(Dispatchers.IO) {
             check(collectsTexts())
             val identities = PairingIdentityStore(context)
             val enrolled = checkNotNull(EnrolledInstallation.of(identities.read())) { "Pair first" }
             val installation = enrolled.installation
             val browsers = pairedBrowsers()
-            var syncing = false
+            // A restarted app may collect before its first sync.
+            this@AndroidMirroringPlatform.enrolled = enrolled
             try {
                 TextCollector(
                     object : TextCollectionPorts {
@@ -348,10 +360,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                         override fun dismiss(
                             record: String,
                             revision: Long,
-                        ) = this@AndroidMirroringPlatform.dismiss(record, revision) {
-                            syncing = true
-                            dismissed()
-                        }
+                        ) = this@AndroidMirroringPlatform.dismiss(record, revision, dismissed)
 
                         override suspend fun call(
                             path: String,
@@ -362,8 +371,8 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                     },
                 ).collect(after)
             } finally {
-                // The sync a dismissal starts keeps the lock until it times out; otherwise the work is done.
-                if (!syncing) handling.release()
+                // The sync a dismissal starts keeps the lock, at most until it times out; otherwise the work is done.
+                if (synchronized(publicationLock) { dismissedAfter.values.all { syncedObservation > it } }) handling.release()
             }
         }
 
@@ -454,6 +463,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
     private fun observe(filter: MirroringFilter): MirroringObservation {
         check(enabled && resetFinished() && hasAccess())
         val identities = opaqueIdentities()
+        synchronized(publicationLock) { observations++ }
         val listener = listener ?: error("Listener disconnected")
         val active = listener.activeNotifications ?: error("Listener disconnected")
         val rankings = listener.currentRanking
@@ -473,20 +483,28 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                     }.thenBy { it.key },
                 )
                 .take(200).map { notification ->
-                    val app = runCatching { context.packageManager.getApplicationInfo(notification.packageName, 0) }.getOrNull()
-                    AndroidNotificationContent.read(
-                        notification.notification,
-                        identities(notification.key),
-                        app?.let { context.packageManager.getApplicationLabel(it) } ?: "Unknown app",
-                        identities("app:${notification.packageName}"),
-                        if (notification.isGroup) identities("group:${notification.groupKey}") else null,
-                        redactedText,
-                    ).copy(
-                        appIcon = appIcons.icon(notification.packageName),
-                        testAttempt = MirroringTestNotifications.attempt(context, notification),
-                    )
+                    source(notification, identities, redactedText)
                 }.toList()
         return MirroringObservation(records, maxOf(0, personal.size - records.size))
+    }
+
+    private fun source(
+        notification: StatusBarNotification,
+        identities: (String) -> String,
+        redactedText: String?,
+    ): MirroringSource {
+        val app = runCatching { context.packageManager.getApplicationInfo(notification.packageName, 0) }.getOrNull()
+        return AndroidNotificationContent.read(
+            notification.notification,
+            identities(notification.key),
+            app?.let { context.packageManager.getApplicationLabel(it) } ?: "Unknown app",
+            identities("app:${notification.packageName}"),
+            if (notification.isGroup) identities("group:${notification.groupKey}") else null,
+            redactedText,
+        ).copy(
+            appIcon = appIcons.icon(notification.packageName),
+            testAttempt = MirroringTestNotifications.attempt(context, notification),
+        )
     }
 
     /**
@@ -532,7 +550,9 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         isCurrent: () -> Boolean,
     ): Long =
         withContext(Dispatchers.IO) {
-            SnapshotPublisher(publicationPorts()).publish(records, state, omitted, (pairing as? ReceiverPairing)?.session, isCurrent)
+            SnapshotPublisher(publicationPorts()).publish(records, state, omitted, (pairing as? ReceiverPairing)?.session, isCurrent).also {
+                if (state == "synced") synchronized(publicationLock) { syncedObservation = observations }
+            }
         }
 
     private fun publicationPorts() =

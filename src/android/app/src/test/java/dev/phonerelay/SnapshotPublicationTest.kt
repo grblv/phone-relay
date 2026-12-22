@@ -5,9 +5,18 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ComponentName
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.work.Configuration
+import androidx.work.WorkManager
+import com.nimbusds.jose.EncryptionMethod
+import com.nimbusds.jose.JWEAlgorithm
+import com.nimbusds.jose.JWEHeader
+import com.nimbusds.jose.JWEObject
 import com.nimbusds.jose.JWSObject
+import com.nimbusds.jose.Payload
+import com.nimbusds.jose.crypto.DirectEncrypter
 import com.nimbusds.jose.crypto.ECDSAVerifier
 import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.ECKey
@@ -28,6 +37,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowPowerManager
+import org.robolectric.shadows.ShadowSystemClock
+import java.io.IOException
+import java.time.Duration
+import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
@@ -181,8 +194,32 @@ class SnapshotPublicationTest {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("chat", "Chat", NotificationManager.IMPORTANCE_DEFAULT))
         manager.notify(id, Notification.Builder(context, "chat").setSmallIcon(android.R.drawable.ic_dialog_info).apply(build).build())
-        shadowOf(platform.listener!!).addActiveNotification(manager.activeNotifications.single { it.id == id })
+        val posted = manager.activeNotifications.single { it.id == id }
+        // An app posting again under the same ID replaces its notification.
+        platform.listener!!.cancelNotification(posted.key)
+        shadowOf(platform.listener!!).addActiveNotification(posted)
     }
+
+    /** A dismissal the paired browser left at the receiver, sealed with the key this phone gave it. */
+    private fun leaveDismissal(
+        record: String,
+        revision: Long,
+    ) {
+        val content =
+            JSONObject().put("protocol", PairingProtocol.VERSION).put("type", "dismissal").put("origin", "https://$RECEIVER_HOST")
+                .put("owner", "owner").put("installation", "phone").put("browserId", "first").put("id", "dismissal")
+                .put("record", record).put("revision", revision).put("sentAt", System.currentTimeMillis())
+        val key =
+            Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(ByteArray(32) { 7 }, "HmacSHA256")) }
+                .doFinal("text-key:first".toByteArray())
+        val jwe =
+            JWEObject(JWEHeader.Builder(JWEAlgorithm.DIR, EncryptionMethod.A256GCM).keyID("first").build(), Payload(content.toString()))
+                .apply { encrypt(DirectEncrypter(key)) }.serialize()
+        receiver.dismissals["dismissal"] =
+            JSONObject().put("id", "dismissal").put("browserId", "first").put("record", record).put("revision", revision).put("jwe", jwe)
+    }
+
+    private fun titles() = platform.listener!!.activeNotifications.map { it.notification.extras.getString("android.title") }
 
     /** Syncs as the mirroring loop does, and returns the record IDs in the published snapshot, newest first. */
     private fun sync(mirror: NotificationMirroring): List<String> {
@@ -215,6 +252,138 @@ class SnapshotPublicationTest {
 
     @Test
     @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun aNotificationThatChangedSinceTheLastSyncSurvivesADismissalOfWhatTheOwnerSaw() {
+        platform.enabled = true
+        post(1) { setContentTitle("Ana").setContentText("Lunch?") }
+        val mirror = NotificationMirroring(platform)
+        val record = sync(mirror).single()
+        post(1) { setContentTitle("Ana").setContentText("Are you there?") }
+        var changed = 0
+        assertFalse(platform.dismiss(record, 8) { changed++ })
+        assertEquals(listOf("Ana"), titles())
+        // The sync that lists its new content is wanted, and settles the dismissal.
+        assertEquals(1, changed)
+        assertEquals(listOf(record), sync(mirror))
+        assertTrue(platform.dismiss(record, 8) { changed++ })
+        assertEquals(listOf("Ana"), titles())
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun aDismissalWaitsForADisconnectedListenerHoweverLongThatTakes() {
+        platform.enabled = true
+        post(1) { setContentTitle("Ana") }
+        val record = sync(NotificationMirroring(platform)).single()
+        val listener = platform.listener
+        platform.listener = null
+        assertFalse(platform.dismiss(record, 8) {})
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(5))
+        assertFalse(platform.dismiss(record, 8) {})
+        platform.listener = listener
+        assertFalse(platform.dismiss(record, 8) {})
+        assertEquals(emptyList<String>(), titles())
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun aRestartedAppAppliesADismissalBeforeItsFirstSync() {
+        platform.enabled = true
+        post(1) { setContentTitle("Ana") }
+        val record = sync(NotificationMirroring(platform)).single()
+        val listener = platform.listener
+        platform = AndroidMirroringPlatform(context)
+        platform.listener = listener
+        leaveDismissal(record, 8)
+        runBlocking { platform.collectTexts(null) {} }
+        assertEquals(emptyList<String>(), titles())
+        assertEquals(setOf("dismissal"), receiver.dismissals.keys)
+        sync(NotificationMirroring(platform))
+        runBlocking { platform.collectTexts(null) {} }
+        assertEquals(emptySet<String>(), receiver.dismissals.keys)
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun aNotificationPostedAgainUnchangedEndsItsDismissalAndCanBeDismissedAgain() {
+        platform.enabled = true
+        post(1) { setContentTitle("Ana").setWhen(1_000) }
+        val mirror = NotificationMirroring(platform)
+        val record = sync(mirror).single()
+        assertFalse(platform.dismiss(record, 8) {})
+        assertEquals(emptyList<String>(), titles())
+        post(1) { setContentTitle("Ana").setWhen(1_000) }
+        // Without a sync since, nobody knows yet whether the record went.
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(5))
+        assertFalse(platform.dismiss(record, 8) {})
+        assertEquals(listOf(record), sync(mirror))
+        assertTrue(platform.dismiss(record, 8) {})
+        assertEquals(listOf("Ana"), titles())
+        // The owner's next attempt cancels it again.
+        assertFalse(platform.dismiss(record, 8) {})
+        assertEquals(emptyList<String>(), titles())
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun theProcessorStaysAwakeUntilTheSyncADismissalStartedIsReflected() {
+        platform.enabled = true
+        post(1) { setContentTitle("Ana") }
+        val mirror = NotificationMirroring(platform)
+        val record = sync(mirror).single()
+        leaveDismissal(record, 8)
+        runBlocking { platform.collectTexts(null) {} }
+        val lock = ShadowPowerManager.getLatestWakeLock()!!
+        assertTrue(lock.isHeld)
+        // Another listing handled before that sync doesn't end it.
+        runBlocking { platform.collectTexts(null) {} }
+        assertTrue(lock.isHeld)
+        sync(mirror)
+        runBlocking { platform.collectTexts(null) {} }
+        assertEquals(emptySet<String>(), receiver.dismissals.keys)
+        assertFalse(lock.isHeld)
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun aDismissalDuringABackoffSyncsAtOnceButOnlyOnceWhileSyncsKeepFailing() {
+        runCatching { WorkManager.initialize(context, Configuration.Builder().build()) }
+        shadowOf(context).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        val listener = platform.listener
+        val runtime = MirroringRuntime.get(context)
+        platform = runtime.platform
+        platform.listener = listener
+        platform.enabled = true
+
+        fun pass(seconds: Int) =
+            repeat(seconds) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                Thread.sleep(20)
+            }
+
+        fun passUntil(done: () -> Boolean) = repeat(500) { if (!done()) pass(1) }
+        post(1) { setContentTitle("Ana") }
+        runtime.changed()
+        passUntil { runtime.mirror.status.value.readiness == MirroringReadiness.SYNCED }
+        val record = verified(receiver.snapshots.single()).getJSONArray("records").getJSONObject(0).getString("id")
+
+        platform.retryState = MirroringRetryState(failures = 8, notBefore = System.currentTimeMillis() + 3_600_000)
+        receiver.onSnapshot = { throw IOException("Synthetic offline receiver") }
+        leaveDismissal(record, 8)
+        passUntil { receiver.refused > 0 }
+        pass(60)
+        assertEquals(emptyList<String>(), titles())
+        assertEquals(1, receiver.refused)
+        assertEquals(setOf("dismissal"), receiver.dismissals.keys)
+
+        receiver.onSnapshot = {}
+        runtime.syncNow()
+        passUntil { receiver.dismissals.isEmpty() }
+        assertEquals(emptySet<String>(), receiver.dismissals.keys)
+        platform.enabled = false
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
     fun dismissingTheLastNotificationOfAGroupAlsoDismissesItsSummary() {
         platform.enabled = true
         post(1) { setContentTitle("Ana").setGroup("chats").setWhen(2_000) }
@@ -222,7 +391,7 @@ class SnapshotPublicationTest {
         post(3) { setContentTitle("Ben").setGroup("other").setWhen(500) }
         val records = sync(NotificationMirroring(platform))
         assertFalse(platform.dismiss(records.first(), 8) {})
-        assertEquals(listOf("Ben"), platform.listener!!.activeNotifications.map { it.notification.extras.getString("android.title") })
+        assertEquals(listOf("Ben"), titles())
     }
 
     @Test
@@ -267,7 +436,7 @@ class SnapshotPublicationTest {
     fun aListingFromTheReceiverKeepsTheProcessorAwakeOnlyWhileItIsHandled() {
         platform.enabled = true
         assertEquals(null, ShadowPowerManager.getLatestWakeLock())
-        assertEquals("v1", runBlocking { platform.collectTexts(null) {} })
+        assertEquals(Collected("v1"), runBlocking { platform.collectTexts(null) {} })
         val lock = ShadowPowerManager.getLatestWakeLock()!!
         assertEquals(1, shadowOf(lock).timesHeld)
         // Nothing to handle, as when a hold ends unchanged every 10 minutes.
@@ -302,7 +471,12 @@ private class PublicationReceiver(
     val requests = mutableListOf<String>()
     val records = mutableListOf<String>()
     val snapshots = mutableListOf<String>()
+
+    /** Waiting dismissals: ID to their listing. */
+    val dismissals = linkedMapOf<String, JSONObject>()
     var onRecord: () -> Unit = {}
+    var onSnapshot: () -> Unit = {}
+    var refused = 0
 
     @Synchronized
     fun answer(
@@ -318,7 +492,7 @@ private class PublicationReceiver(
                         JSONObject().put("installation", "phone").put("publicKey", JSONObject(phone.toPublicJWK().toJSONString()))
                             .put("sequence", 3).put("epoch", 3),
                     )
-                    .put("notificationRevision", 7)
+                    .put("notificationRevision", 7 + snapshots.size)
                     .put(
                         "recipients",
                         JSONArray().put(
@@ -332,10 +506,20 @@ private class PublicationReceiver(
             }
             "/api/mirroring/snapshots" -> {
                 val jws = JSONObject(body).getString("jws")
+                refused++
+                onSnapshot()
+                refused--
                 snapshots.add(jws)
                 JSONObject().put("jws", jws).put("acceptedAt", 1_234L)
             }
-            "/api/mirroring/texts" -> JSONObject().put("texts", JSONArray()).put("dismissals", JSONArray()).put("version", "v1")
+            "/api/mirroring/texts" ->
+                JSONObject().put("texts", JSONArray()).put("dismissals", JSONArray(dismissals.values))
+                    .put("version", if (dismissals.isEmpty()) "v1" else "v2")
+            "/api/mirroring/texts/collected" -> {
+                val ids = JSONObject(JWSObject.parse(JSONObject(body).getString("jws")).payload.toString()).getJSONArray("ids")
+                (0 until ids.length()).forEach { dismissals.remove(ids.getString(it)) }
+                JSONObject().put("collected", true)
+            }
             else -> error("Unexpected receiver route $path")
         }
     }

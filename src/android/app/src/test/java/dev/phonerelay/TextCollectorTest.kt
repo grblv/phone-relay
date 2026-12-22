@@ -112,7 +112,7 @@ class TextCollectorTest {
     @Test
     fun aWaitingTextIsSavedAsSentAndThenAcknowledged() {
         send("a")
-        assertEquals("v1", collect("v0"))
+        assertEquals(Collected("v1"), collect("v0"))
         assertEquals("/api/mirroring/texts?after=v0", requests.first())
         assertEquals(listOf(ReceivedText("a", " Buy milk\n", "laptop", now - 1_000)), received)
         assertEquals(emptySet<String>(), waiting.keys)
@@ -198,11 +198,11 @@ class TextCollectorTest {
             object : TextCollectionPorts by ports {
                 override fun pairedBrowsers() = paired
             }
-        val next = runBlocking { TextCollector(listing) { now }.collect("v0") }
+        // The receiver's list is unchanged after that sync, so waiting on its version would hold until the next text.
+        assertEquals(Collected("v1", awaitsSync = true), runBlocking { TextCollector(listing) { now }.collect("v0") })
         assertEquals(emptyList<ReceivedText>(), received)
         paired = keys.keys
-        // The receiver's list is unchanged, so waiting on its version would hold until the next text.
-        runBlocking { TextCollector(listing) { now }.collect(next) }
+        runBlocking { TextCollector(listing) { now }.collect() }
         assertEquals(listOf("a"), received.map { it.id })
     }
 
@@ -244,12 +244,11 @@ class TextCollectorTest {
     @Test
     fun aDismissalIsAppliedAndAcknowledgedOnlyOnceTheSyncedSnapshotNoLongerHasThatRevision() {
         dismissal("d")
-        // Asked again soon, after the sync that drops the record.
-        assertEquals(null, collect("v0"))
+        assertEquals(Collected("v1", awaitsSync = true), collect("v0"))
         assertEquals(listOf("chat" to 4L), dismissed)
         assertEquals(setOf("d"), dismissals.keys)
         snapshotDropsIt = true
-        assertEquals("v1", collect())
+        assertEquals(Collected("v1"), collect())
         assertEquals(emptySet<String>(), dismissals.keys)
     }
 
@@ -273,7 +272,7 @@ class TextCollectorTest {
     fun aDismissalFromABrowserThisPhoneHasNotListedYetWaits() {
         snapshotDropsIt = true
         dismissal("d", browserId = "tablet", key = ByteArray(32) { 3 })
-        assertEquals(null, collect())
+        assertEquals(Collected("v1", awaitsSync = true), collect())
         assertEquals(emptyList<Pair<String, Long>>(), dismissed)
         assertEquals(setOf("d"), dismissals.keys)
     }

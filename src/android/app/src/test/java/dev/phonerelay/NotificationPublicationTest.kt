@@ -632,19 +632,19 @@ class NotificationPublicationTest {
                 JSONObject().put("jws", body.getString("jws")).put("acceptedAt", 1234)
             }
             publish(1, dismissable = true)
-            assertEquals(mapOf("song" to 1L), NotificationPublication.syncedRevisions(journal.read()))
+            assertEquals(mapOf("song" to 1L), NotificationPublication.synced(journal.read())?.mapValues { it.value.revision })
             publish(2, dismissable = false)
             assertEquals(listOf(true, false), contents(uploads, browser[0]).map { it.getBoolean("dismissable") })
             assertFalse(uploads.any { JWSObject.parse(it).payload.toString().contains("dismissable") })
-            assertEquals(mapOf("song" to 2L), NotificationPublication.syncedRevisions(journal.read()))
+            assertEquals(mapOf("song" to 2L), NotificationPublication.synced(journal.read())?.mapValues { it.value.revision })
         }
 
     @Test
     fun noSyncedRevisionIsKnownWhileAPublicationIsUnderWay() {
-        assertEquals(emptyMap<String, Long>(), NotificationPublication.syncedRevisions(null))
+        assertEquals(emptyMap<String, NotificationPublication.Reference>(), NotificationPublication.synced(null))
         val unfinished =
             JSONObject().put("version", 1).put("acknowledged", JSONObject()).put("pending", JSONObject())
-        assertEquals(null, NotificationPublication.syncedRevisions(unfinished))
+        assertEquals(null, NotificationPublication.synced(unfinished))
     }
 
     @Test

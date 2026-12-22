@@ -5,6 +5,11 @@ import com.nimbusds.jose.JWEAlgorithm
 import com.nimbusds.jose.JWEObject
 import com.nimbusds.jose.crypto.DirectDecrypter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -40,57 +45,58 @@ interface TextCollectionPorts {
     ): JSONObject
 }
 
+/**
+ * The receiver's list as this phone last read it. [awaitsSync]: something in it can't be settled before this phone's next
+ * sync, so the same list has to be read again after it.
+ */
+data class Collected(val version: String, val awaitsSync: Boolean = false)
+
 /** Collects the texts and dismissals that browsers left at the receiver for this phone. */
 class TextCollector(
     private val ports: TextCollectionPorts,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    /**
-     * Returns the version to pass as [after] next time, which makes the receiver answer only once something changed;
-     * null when something waits for a browser this phone has not listed yet, or for this phone's next sync, so the next
-     * call reads the list again.
-     */
-    suspend fun collect(after: String? = null): String? {
+    /** Passing the last [Collected.version] as [after] makes the receiver answer only once something changed. */
+    suspend fun collect(after: String? = null): Collected {
         val waiting = ports.call("/api/mirroring/texts" + after?.let { "?after=$it" }.orEmpty())
         val version = waiting.getString("version")
         // Held as long as the receiver allows: what is still there, this phone refused before.
-        if (version == after) return version
+        if (version == after) return Collected(version)
         val texts = waiting.getJSONArray("texts")
         val installation = ports.installation()
         val browsers = ports.pairedBrowsers()
         val saved = JSONArray()
-        var unlisted = false
+        var awaitsSync = false
         for (entry in (0 until texts.length()).map(texts::getJSONObject)) {
             val id = entry.getString("id")
             val browserId = entry.getString("browserId")
             if (!Regex("[\\w-]{1,100}").matches(id)) continue
             // The receiver only takes texts from browsers it lists, so the phone's next sync lists this one too.
             if (browserId !in browsers) {
-                unlisted = true
+                awaitsSync = true
                 continue
             }
             // A known text only lost its acknowledgement.
             if (!ports.knows(id)) ports.receive(read(id, browserId, installation) ?: continue)
             saved.put(id)
         }
-        var syncing = false
         val dismissals = waiting.optJSONArray("dismissals") ?: JSONArray()
         for (entry in (0 until dismissals.length()).map(dismissals::getJSONObject)) {
             val id = entry.getString("id")
             val browserId = entry.getString("browserId")
             if (!Regex("[\\w-]{1,100}").matches(id)) continue
             if (browserId !in browsers) {
-                unlisted = true
+                awaitsSync = true
                 continue
             }
             val (record, revision) = dismissal(entry, browserId, installation) ?: continue
-            if (ports.dismiss(record, revision)) saved.put(id) else syncing = true
+            if (ports.dismiss(record, revision)) saved.put(id) else awaitsSync = true
         }
         if (saved.length() > 0) {
             val command = installation.command().put("type", "collect-texts").put("ids", saved)
             ports.call("/api/mirroring/texts/collected", JSONObject().put("jws", ports.sign(command)))
         }
-        return version.takeUnless { unlisted || syncing }
+        return Collected(version, awaitsSync)
     }
 
     /** The record and revision to dismiss, or null when that browser didn't seal it for them, this phone, now. */
@@ -151,26 +157,53 @@ class TextCollector(
 }
 
 /**
- * Asks once for waiting texts and, while the owner is using the phone, keeps a request waiting at the receiver so the
- * next text arrives at once. A sleeping phone holds no request.
+ * Asks once for what browsers left and, while [inUse] says the phone may wait for more, keeps a request at the receiver
+ * so the next text or dismissal arrives at once.
+ *
+ * Something on the list may have to wait for this phone's next sync, and a request held for long may have lost its
+ * connection without the phone noticing. So a sync, which [synced] reports, ends the request when either applies and
+ * asks again.
  */
 internal suspend fun watchTexts(
     inUse: () -> Boolean,
     pause: suspend (Long) -> Unit,
+    synced: ReceiveChannel<Unit>,
     elapsed: () -> Long,
-    collect: suspend (after: String?) -> String?,
+    collect: suspend (after: String?) -> Collected,
 ) {
-    var version: String? = null
+    var seen: Collected? = null
+    var syncedMeanwhile = false
+
+    fun awaitsSync() = seen?.awaitsSync == true
     do {
+        // That sync may have finished while the last answer was handled, or since.
+        if (awaitsSync() && (syncedMeanwhile || synced.tryReceive().isSuccess)) seen = null
+        syncedMeanwhile = false
         val started = elapsed()
         val wait =
             try {
-                version = collect(version)
+                coroutineScope {
+                    val request = async { collect(seen?.version) }
+                    val replacement =
+                        async {
+                            do {
+                                synced.receive()
+                                syncedMeanwhile = true
+                            } while (!awaitsSync() && elapsed() - started < REPLACE_AFTER_MILLIS)
+                        }
+                    select {
+                        // An unchanged list still waits for what it waited for.
+                        request.onAwait { if (it.version != seen?.version) seen = it }
+                        // Without a version, the receiver answers with the whole list at once.
+                        replacement.onAwait { if (awaitsSync()) seen = null }
+                    }
+                    coroutineContext.cancelChildren()
+                }
                 // A receiver with no room to hold the request answers at once.
                 MIN_INTERVAL_MILLIS - (elapsed() - started)
             } catch (exception: Exception) {
                 if (exception is CancellationException) throw exception
-                version = null
+                seen = null
                 RETRY_MILLIS
             }
         if (wait > 0 && inUse()) pause(wait)
@@ -179,3 +212,6 @@ internal suspend fun watchTexts(
 
 private const val MIN_INTERVAL_MILLIS = 3_000L
 private const val RETRY_MILLIS = 30_000L
+
+/** Replacing a request while a sync has the radio on costs little, and frequent syncs replace one at most once a minute. */
+private const val REPLACE_AFTER_MILLIS = 60_000L

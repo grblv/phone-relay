@@ -7,6 +7,8 @@ import android.app.NotificationManager
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
@@ -45,6 +47,8 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 import javax.crypto.spec.SecretKeySpec
 
@@ -146,6 +150,39 @@ class ReceivedTextTest {
             Thread.sleep(10)
             shadowOf(android.os.Looper.getMainLooper()).idle()
         }
+
+    @Test
+    fun aScreenThatGoesOffAndOnWithoutLockingKeepsWaitingForTexts() {
+        val asked = AtomicInteger()
+        val receiver = ReceiverConnections.current!!
+        ReceiverConnections.current = { path, body ->
+            if (path == "/api/mirroring/texts") asked.incrementAndGet()
+            receiver(path, body)
+        }
+        val power = shadowOf(context.getSystemService(PowerManager::class.java))
+
+        /** Lets [seconds] pass, and reports whether the phone asked for texts meanwhile. */
+        fun asksWithin(seconds: Long): Boolean {
+            val before = asked.get()
+            repeat(seconds.toInt()) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                Thread.sleep(20)
+            }
+            return asked.get() > before
+        }
+        platform.syncOnlyWhileUnlocked = true
+        power.setIsInteractive(true)
+        MirroringRuntime.get(context).changed()
+        assertTrue(asksWithin(10))
+        power.setIsInteractive(false)
+        context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        asksWithin(1)
+        assertFalse(asksWithin(10))
+        // Android announces no unlock, as the phone never locked.
+        power.setIsInteractive(true)
+        context.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+        assertTrue(asksWithin(10))
+    }
 
     @Test
     fun aReceivedTextIsSavedEncryptedNotifiedAndAcknowledged() {

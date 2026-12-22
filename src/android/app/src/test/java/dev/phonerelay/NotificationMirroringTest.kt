@@ -299,7 +299,8 @@ class NotificationMirroringTest {
             assertTrue(mirror.retryNeeded)
             platform.failure = java.io.IOException("Synthetic receiver unavailable")
             mirror.sourceChanged()
-            assertEquals(MirroringReadiness.FAILED, mirror.status.value.readiness)
+            // Mirroring is off, whether or not the receiver knows yet.
+            assertEquals(MirroringReadiness.STOPPED, mirror.status.value.readiness)
             assertTrue(mirror.status.value.cleanupPending)
             repeat(10) {
                 mirror.observationChanged()
@@ -551,6 +552,37 @@ class NotificationMirroringTest {
             mirror.sourceObserved()
             mirror.sourceChanged()
             assertEquals(3, platform.attempts)
+        }
+
+    @Test
+    fun turningMirroringOffDuringABackoffClearsTheReceiverAtOnceAndStaysOffWhenThatFails() =
+        runBlocking {
+            val platform = Platform()
+            platform.enabled = true
+            platform.failure = java.io.IOException("Synthetic offline receiver")
+            val mirror = NotificationMirroring(platform)
+            repeat(3) {
+                mirror.sourceChanged()
+                platform.time = platform.retryState.notBefore
+            }
+            platform.time -= 60_000
+
+            mirror.settingsChanged(false)
+            mirror.sourceChanged()
+            assertEquals(4, platform.attempts)
+            assertEquals(MirroringReadiness.STOPPED, mirror.status.value.readiness)
+            assertTrue(mirror.status.value.cleanupPending)
+            assertTrue(mirror.retryNeeded)
+            // The failure still counts: the next retry waits longer than the one before.
+            assertEquals(240_000L, mirror.retryDelayMillis)
+            mirror.sourceChanged()
+            assertEquals(MirroringReadiness.STOPPED, mirror.status.value.readiness)
+
+            platform.failure = null
+            mirror.settingsChanged(false)
+            mirror.sourceChanged()
+            assertEquals(listOf("stopped"), platform.states)
+            assertEquals(false, mirror.status.value.cleanupPending)
         }
 
     @Test
