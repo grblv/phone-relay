@@ -76,12 +76,20 @@ export function arrivals(
     new Map(from.map((record) => [record.id, message(record)]));
   const now = messages(records);
   const before = messages(previous);
-  return items.filter(({ id }) => before.get(id) !== now.get(id));
+  return items.filter(
+    ({ id }) =>
+      !before.has(id) || (now.get(id) && before.get(id) !== now.get(id)),
+  );
 }
 
-/** A chat reuses its notification for each message; others, such as a download, also change without news. */
+/**
+ * A chat reuses its notification for each message, and its lines tell two equal messages apart. Empty for the
+ * owner's own reply, which names no sender, and for others, such as a download, that also change without news.
+ */
 function message(record: NotificationContent) {
-  return record.sender ? listedItem(record).desktop.body : '';
+  return record.sender
+    ? [listedItem(record).desktop.body, ...(record.lines ?? [])].join('\n')
+    : '';
 }
 
 /**

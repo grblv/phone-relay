@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   MirroringAuthorizationError,
   mirroringRequest,
+  ReceiverError,
 } from './mirroringRequest';
 
 /** `user.uid` is the owner ID that keys this browser's pairing; `current` ends with the check. */
@@ -11,8 +12,10 @@ export type Authorization = {
 };
 export type OwnerAccess = 'checking' | 'owner' | 'refused' | 'unavailable';
 
-const none = (access: OwnerAccess) => ({
+/** `problem` is why the receiver's answer was no use, when it gave one. */
+const none = (access: OwnerAccess, problem?: string) => ({
   access,
+  problem,
   authorization: { user: null, current: () => false } as Authorization,
 });
 
@@ -32,21 +35,24 @@ export function useOwnerSession(active: boolean) {
       ({ owner }) => {
         if (!live) return;
         if (typeof owner !== 'string' || !/^[\w-]{1,128}$/.test(owner))
-          return setState(none('unavailable'));
+          return setState(none('unavailable', 'It names no valid owner.'));
         setState({
           access: 'owner',
+          problem: undefined,
           authorization: { user: { uid: owner }, current: () => live },
         });
       },
       (error: unknown) => {
-        if (live)
-          setState(
-            none(
-              error instanceof MirroringAuthorizationError
-                ? 'refused'
-                : 'unavailable',
-            ),
-          );
+        if (!live) return;
+        if (error instanceof MirroringAuthorizationError)
+          return setState(none('refused'));
+        const reached = !(error instanceof ReceiverError) || error.reached;
+        setState(
+          none(
+            'unavailable',
+            reached && error instanceof Error ? error.message : undefined,
+          ),
+        );
       },
     );
     return () => {

@@ -1,4 +1,8 @@
-import type { NotificationView, PairingView } from './mirroringViews.js';
+import type {
+  CheckFailure,
+  NotificationView,
+  PairingView,
+} from './mirroringViews.js';
 import { type Status, type Tone, toneNames } from './StatusLine.js';
 
 const about =
@@ -7,6 +11,14 @@ const about =
 function status(headline: string, tone: Tone, reason: string): Status {
   return { headline, tone, details: { reason } };
 }
+
+const failureHeadlines: Record<CheckFailure['kind'], string> = {
+  unreachable: 'Can’t reach the receiver',
+  refused: 'The receiver reported an error',
+  unverified: 'Couldn’t verify the notifications',
+  storage: 'Browser storage unavailable',
+};
+const unreachable: CheckFailure = { kind: 'unreachable', message: '' };
 
 export function syncTime(acceptedAt: number) {
   return new Date(acceptedAt).toLocaleTimeString([], {
@@ -85,18 +97,18 @@ export function notificationStatus(
         'failed',
         'No successful phone sync in 24 hours, so the notifications are hidden. Open Phone Relay on the phone and check Tailscale there.',
       );
-    case 'unavailable':
-      return view.acceptedAt
-        ? status(
-            'Can’t reach the receiver',
-            'failed',
-            'Showing the notifications from the last sync. Check Tailscale on this device.',
-          )
-        : status(
-            'Can’t reach the receiver',
-            'failed',
-            'Check Tailscale on this device.',
-          );
+    case 'unavailable': {
+      const { kind, message } = view.failure ?? unreachable;
+      const reason =
+        kind === 'unreachable' ? 'Check Tailscale on this device.' : message;
+      return status(
+        failureHeadlines[kind],
+        'failed',
+        view.acceptedAt
+          ? `Showing the notifications from the last sync. ${reason}`
+          : reason,
+      );
+    }
   }
 }
 
@@ -190,7 +202,16 @@ export function relayHops(
     case 'expired':
       return hops('failed', 'ok', 'ok');
     case 'unavailable':
-      return hops('unknown', 'failed', 'ok', 'unknown', 'failed');
+      switch (view.failure?.kind) {
+        case 'refused':
+          return hops('unknown', 'failed', 'ok');
+        case 'unverified':
+          return hops('unknown', 'ok', 'failed', 'unknown', 'ok');
+        case 'storage':
+          return hops('unknown', 'unknown', 'failed', 'unknown', 'unknown');
+        default:
+          return hops('unknown', 'failed', 'ok', 'unknown', 'failed');
+      }
   }
 }
 

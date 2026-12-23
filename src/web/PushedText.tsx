@@ -1,21 +1,23 @@
 import { useState } from 'react';
 
-const webLink = /https?:\/\/[^\s<>"]+/g;
+// Two addresses joined by a comma are two links.
+const webLink = /https?:\/\/(?:(?!,https?:\/\/)[^\s<>"])+/g;
+const brackets: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
 
-/** A link as written, without the punctuation of the sentence around it. */
+/** A link as written, without the punctuation of the sentence around it. Reads long text in one pass. */
 function trimmed(link: string): string {
-  const url = link.replace(/[.,;:!?'\])}]+$/, (end) => {
-    // Keep a closing bracket that the address itself opened, as in /wiki/Relay_(device).
-    let kept = '';
-    for (const mark of end) {
-      const open = { ')': '(', ']': '[', '}': '{' }[mark];
-      const before = link.slice(0, link.length - end.length) + kept;
-      if (!open || before.split(open).length <= before.split(mark).length)
-        break;
-      kept += mark;
-    }
-    return kept;
-  });
+  let end = link.length;
+  while (`.,;:!?…'’”)]}`.includes(link.charAt(end - 1))) end--;
+  // Keep a closing bracket that the address itself opened, as in /wiki/Relay_(device).
+  const seen: Record<string, number> = {};
+  for (const mark of link.slice(0, end)) seen[mark] = (seen[mark] ?? 0) + 1;
+  for (; end < link.length; end++) {
+    const mark = link.charAt(end);
+    const open = brackets[mark];
+    if (!open || (seen[open] ?? 0) <= (seen[mark] ?? 0)) break;
+    seen[mark] = (seen[mark] ?? 0) + 1;
+  }
+  const url = link.slice(0, end);
   return URL.canParse(url) ? url : '';
 }
 

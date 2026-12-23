@@ -212,6 +212,34 @@ test('a new record and a chat’s next message are news; other changes are not',
   ).toEqual(['chat', 'new']);
 });
 
+// The phone names no sender when the newest message is the owner's own.
+test('the owner’s own reply in a chat is not news, and an answer to it is', () => {
+  const asked = { title: 'Alice', sender: 'Alice', body: 'Lunch?' };
+  const replied = {
+    title: 'Alice',
+    sender: '',
+    body: 'Yes',
+    lines: ['Alice: Lunch?', 'Yes'],
+    revision: 2,
+  };
+  expect(news([record('chat', asked)], [record('chat', replied)])).toEqual([]);
+  expect(
+    news(
+      [record('chat', replied)],
+      [record('chat', { ...asked, revision: 3 })],
+    ),
+  ).toEqual(['chat']);
+});
+
+test('a second message with the same text is news', () => {
+  const message = (...lines: string[]) =>
+    record('chat', { title: 'Alice', sender: 'Alice', body: 'Hi', lines });
+  expect(
+    news([message('Alice: Hi')], [message('Alice: Hi', 'Alice: Hi')]),
+  ).toEqual(['chat']);
+  expect(news([message('Alice: Hi')], [message('Alice: Hi')])).toEqual([]);
+});
+
 test('a group summary is not news while covered, nor once its notifications are gone', () => {
   const both = [record('alice', chat), record('summary', summary)];
   expect(news([], both)).toEqual(['alice']);

@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import {
   MirroringAuthorizationError,
   mirroringRequest,
+  ReceiverError,
 } from '../../src/web/mirroringRequest';
 
 afterEach(() => {
@@ -90,8 +91,11 @@ test('only a refused Tailscale login reads as one, not a revoked browser or an u
     );
   for (const status of [401, 403]) {
     answer(status, { error: 'Refused', code: 'tailscale-login' });
-    await expect(request('/session')).rejects.toBeInstanceOf(
-      MirroringAuthorizationError,
+    const refused = await request('/session').catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(MirroringAuthorizationError);
+    expect(refused).toHaveProperty(
+      'message',
+      'The receiver refused this Tailscale login.',
     );
   }
   answer(403, { error: 'Active paired browser required' });
@@ -119,5 +123,28 @@ test('a refused request carries the receiver’s reason', async () => {
     'fetch',
     vi.fn(async () => new Response('Bad gateway', { status: 502 })),
   );
-  await expect(request('/texts', {})).rejects.toThrow('Receiver unavailable.');
+  // Tailscale Serve's own answer while the receiver behind it is down.
+  await expect(request('/texts', {})).rejects.toEqual(
+    new ReceiverError('Receiver unavailable (HTTP 502).', true),
+  );
+});
+
+test('a receiver that can’t be reached, also halfway through its answer, says so', async () => {
+  const request = mirroringRequest(() => true);
+  const unreachable = new ReceiverError('Can’t reach the receiver.', false);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }),
+  );
+  await expect(request('/session')).rejects.toEqual(unreachable);
+  const streamed = streamedResponse(payload, () => {
+    throw new TypeError('network error');
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => streamed.response),
+  );
+  await expect(request('/session')).rejects.toEqual(unreachable);
 });

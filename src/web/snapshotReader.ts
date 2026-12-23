@@ -6,7 +6,7 @@ import {
   verifySnapshot,
   type VerifiedRecords,
 } from './mirroringVerification.js';
-import type { NotificationView } from './mirroringViews.js';
+import type { CheckFailure, NotificationView } from './mirroringViews.js';
 import { receiverNow, slept, type ReceiverClock } from './versionWait.js';
 
 type NotificationReplay = NonNullable<PairedBrowser['notificationReplay']>;
@@ -55,7 +55,13 @@ export class SnapshotReader {
     return this.key;
   }
 
-  /** Receiver time now, for sealing pushed text; 0 before a snapshot is read. */
+  /** Whether `serverNow` is the receiver's time: not before a snapshot is read, nor after a sleep. */
+  hasClock() {
+    this.clockLost();
+    return !!this.clock;
+  }
+
+  /** Receiver time now, for sealing what goes to the phone; 0 without a clock. */
   serverNow() {
     return this.clock ? receiverNow(this.clock) : 0;
   }
@@ -130,20 +136,24 @@ export class SnapshotReader {
   }
 
   /** A check failed: the last records stay, marked unavailable, until they expire. */
-  fail() {
-    this.display({
-      ...this.view,
-      status: this.view.status === 'expired' ? 'expired' : 'unavailable',
-    });
+  fail(failure?: CheckFailure) {
+    this.display(
+      this.view.status === 'expired'
+        ? this.view
+        : { ...this.view, status: 'unavailable', failure },
+    );
   }
 
   /** The tab's pairing ended: show `status` and forget everything read. */
-  clear(status: 'unpaired' | 'unavailable' | 'authorization-required') {
+  clear(
+    status: 'unpaired' | 'unavailable' | 'authorization-required',
+    failure?: CheckFailure,
+  ) {
     clearTimeout(this.expiryTimer);
     this.clock = undefined;
     this.shown = undefined;
     this.key = undefined;
-    this.display({ status, records: [] });
+    this.display({ status, records: [], ...(failure && { failure }) });
   }
 
   /** Read the snapshot anew next time, keeping the view until then. */
@@ -170,7 +180,8 @@ export class SnapshotReader {
     if (!slept(receivedAt, wallAt)) return false;
     clearTimeout(this.expiryTimer);
     this.clock = undefined;
-    this.display({ status: 'unavailable', records: [] });
+    // The scheduler checks again at once.
+    this.display({ status: 'loading', records: [] });
     return true;
   }
 

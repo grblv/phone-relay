@@ -11,6 +11,10 @@ import { ConnectionDebug } from '../../src/web/ConnectionDebug';
 import { MirroringLifetime } from '../../src/web/mirroringLifetime';
 import type { VaultChange } from '../../src/web/mirroringPairingVault';
 import type { PairedBrowser } from '../../src/web/mirroringPairing';
+import {
+  MirroringAuthorizationError,
+  ReceiverError,
+} from '../../src/web/mirroringRequest';
 import { sessionWait } from '../../src/tailnet/contracts';
 import { day, snapshotReceiver } from './snapshotReceiver';
 
@@ -44,6 +48,7 @@ async function fixture(
   const receiver = await snapshotReceiver(age, state, empty);
   const { browser, phone, context } = receiver;
   let offline = false;
+  let refusal: Error | undefined;
   let authorized = true;
   const reads = { session: 0, held: 0 };
   // Long-poll receiver: `after=` equal to the current version holds until woken,
@@ -55,11 +60,14 @@ async function fixture(
   let forgotten = false;
   // Like the real vault, a changing save notifies this tab's listeners with its source.
   const changes = new Set<(change: VaultChange) => void>();
+  let slowVault = false;
   const vault = {
-    load: async () =>
-      forgotten
+    load: async () => {
+      if (slowVault) await new Promise((resolve) => setImmediate(resolve));
+      return forgotten
         ? { generation: 1, profile: null }
-        : { generation: 0, profile: browser.profile },
+        : { generation: 0, profile: browser.profile };
+    },
     save: async (
       owner: string,
       _generation: number,
@@ -93,7 +101,9 @@ async function fixture(
         _current?: unknown,
         options?: { signal?: AbortSignal },
       ): Promise<T> => {
-        if (offline) throw new TypeError('Synthetic offline');
+        if (offline)
+          throw new ReceiverError('Can’t reach the receiver.', false);
+        if (refusal) throw refusal;
         if (!path.startsWith('/session')) return receiver.answer<T>(path);
         reads.session++;
         const after = new URL(path, browser.profile.origin).searchParams.get(
@@ -169,11 +179,18 @@ async function fixture(
     answerAtOnce: () => {
       answerAtOnce = true;
     },
+    /** Each load takes a task of its own, as IndexedDB's do. */
+    slowVault: () => {
+      slowVault = true;
+    },
     offline: () => {
       offline = true;
     },
     online: () => {
       offline = false;
+    },
+    refuse: (error: Error) => {
+      refusal = error;
     },
     unauthorize: () => {
       authorized = false;
@@ -244,6 +261,50 @@ test('scheduled polls read one session per check and skip the snapshot until the
   expect(f.reads()).toMatchObject({ session: 7, snapshots: 2 });
   await act(() => f.owner.check());
   expect(f.reads()).toMatchObject({ session: 8, snapshots: 3 });
+});
+
+test('a failed check gives the receiver’s reason, or that its snapshot could not be verified', async () => {
+  const f = await fixture(60_000);
+  const { response } = f;
+  response({ snapshot: null, revision: 2, serverNow: Number.NaN });
+  await act(() => f.owner.check());
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Couldn’t verify the notifications',
+  );
+  f.refuse(new ReceiverError('Database is locked', true));
+  await act(() => f.owner.check());
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'The receiver reported an error',
+  );
+  expect(f.owner.getSnapshot().notifications).toMatchObject({
+    failure: { kind: 'refused', message: 'Database is locked' },
+  });
+  expect(document.body).not.toHaveTextContent('Check Tailscale');
+  // The last verified list stays.
+  expect(f.owner.getSnapshot().notifications.records).toHaveLength(1);
+});
+
+test('after a sleep the dashboard is checking, not out of reach', async () => {
+  const f = await fixture(60_000);
+  vi.setSystemTime(Date.now() + 2 * 3_600_000);
+  await act(async () => f.owner.setActive(true));
+  f.offline();
+  expect(screen.queryByText('Can’t reach the receiver')).toBeNull();
+});
+
+test('a login refused while pushing or dismissing is the reason given', async () => {
+  const f = await fixture(60_000);
+  const [record] = f.owner.getSnapshot().notifications.records;
+  const refused = 'The receiver refused this Tailscale login.';
+  f.refuse(new MirroringAuthorizationError(refused));
+  await expect(f.owner.pushText('id', 'text')).rejects.toThrow(refused);
+  await expect(f.owner.removeText('id')).rejects.toThrow(refused);
+  await expect(act(() => f.owner.dismiss(record!))).rejects.toThrow(refused);
+  // Also when the computer slept first, so the login is refused while reading the time.
+  vi.setSystemTime(Date.now() + 2 * 3_600_000);
+  await expect(act(() => f.owner.pushText('id', 'text'))).rejects.toThrow(
+    refused,
+  );
 });
 
 test('a poll re-reads the snapshot once the server-time anchor is lost', async () => {
@@ -409,7 +470,7 @@ test('connection diagnostics record failed attempts and recovery without exposin
       .some((event) => event.message === 'Snapshot verification completed'),
   ).toBe(false);
   for (const privateValue of [
-    'Synthetic offline',
+    'reach the receiver',
     'Private sample',
     'Release this content',
     'browserId',
@@ -614,33 +675,51 @@ test('a check that overlaps one still reading the snapshot leaves no newer commi
   );
 });
 
-test('a rejected pairing keeps its diagnostics and long-polls instead of rechecking every pass', async () => {
-  const f = await fixture(60_000, 'synced', false, false, true, true);
-  render(<ConnectionDebug owner={f.owner} />);
+test('a row comes back when the phone acknowledged its dismissal before any session listed it', async () => {
+  const f = await fixture(60_000, 'synced', false, false, true);
   await act(async () => f.owner.setActive(true));
   await act(() => vi.advanceTimersByTimeAsync(0));
-  f.replacePhone();
-  await act(async () => f.wake());
-  await act(() => vi.advanceTimersByTimeAsync(3000));
-  expect(f.owner.getSnapshot().pairing).toMatchObject({
-    status: 'unpaired',
-    phoneEnrolled: true,
-    error: expect.stringContaining('no longer authorized'),
-  });
-  // Logged before the rejection, so present only if the rejection kept the log.
-  const verified = expect.objectContaining({
-    message: 'Snapshot verification completed',
-  });
-  expect(f.owner.getSnapshot().connectionDebug).toContainEqual(verified);
-  const first = f.owner.getSnapshot().connectionDebug![0]!;
-  const before = f.reads().session;
-  await act(() => vi.advanceTimersByTimeAsync(20_000));
-  // An unchanged rejection is held by the receiver, not re-read every 3 s.
-  expect(f.reads().session - before).toBeLessThanOrEqual(1);
-  expect(f.owner.getSnapshot().connectionDebug![0]).toEqual(first);
-  expect(f.owner.getSnapshot().connectionDebug).toContainEqual(verified);
-  expect(screen.getByText('Connection debug · this tab')).toBeInTheDocument();
+  const [record] = f.owner.getSnapshot().notifications.records;
+  await act(() => f.owner.dismiss(record!));
+  expect(f.owner.getSnapshot().dismissals).toHaveLength(1);
+  // Nothing is waiting anymore, so the session reads as it did before and no change ends its wait.
+  await act(() => vi.advanceTimersByTimeAsync(sessionWait.holdMs + 5_000));
+  await vi.waitFor(() =>
+    expect(f.owner.getSnapshot().dismissals).toHaveLength(0),
+  );
 });
+
+test.each(['fast', 'slow'])(
+  'with %s storage, a rejected pairing keeps its diagnostics and long-polls instead of rechecking every pass',
+  async (storage) => {
+    const f = await fixture(60_000, 'synced', false, false, true, true);
+    if (storage === 'slow') f.slowVault();
+    render(<ConnectionDebug owner={f.owner} />);
+    await act(async () => f.owner.setActive(true));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    f.replacePhone();
+    await act(async () => f.wake());
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(f.owner.getSnapshot().pairing).toMatchObject({
+      status: 'unpaired',
+      phoneEnrolled: true,
+      error: expect.stringContaining('no longer authorized'),
+    });
+    // Logged before the rejection, so present only if the rejection kept the log.
+    const verified = expect.objectContaining({
+      message: 'Snapshot verification completed',
+    });
+    expect(f.owner.getSnapshot().connectionDebug).toContainEqual(verified);
+    const first = f.owner.getSnapshot().connectionDebug![0]!;
+    const before = f.reads().session;
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    // An unchanged rejection is held by the receiver, not re-read every 3 s.
+    expect(f.reads().session - before).toBeLessThanOrEqual(1);
+    expect(f.owner.getSnapshot().connectionDebug![0]).toEqual(first);
+    expect(f.owner.getSnapshot().connectionDebug).toContainEqual(verified);
+    expect(screen.getByText('Connection debug · this tab')).toBeInTheDocument();
+  },
+);
 
 test('the connection debug panel lists events newest first', async () => {
   const f = await fixture(60_000, 'synced', false, false, false, true);

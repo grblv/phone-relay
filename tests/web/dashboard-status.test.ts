@@ -7,6 +7,7 @@ import {
   relayLabel,
 } from '../../src/web/dashboardStatus';
 import type {
+  CheckFailure,
   NotificationView,
   PairingView,
 } from '../../src/web/mirroringViews';
@@ -192,6 +193,38 @@ test('unavailable with a last verified snapshot says the list is from the last s
       paired,
     ).details.reason,
   ).toMatch(/Showing the notifications from the last sync/);
+});
+
+test('only a receiver out of reach points at Tailscale; any other failed check gives its own reason', () => {
+  const shown = (kind: CheckFailure['kind'], message: string) => {
+    const view: NotificationView = {
+      status: 'unavailable',
+      records: [],
+      failure: { kind, message },
+    };
+    const { headline, details } = notificationStatus(view, paired);
+    return [headline, details.reason, relayLabel(relayHops(view, paired))];
+  };
+  expect(shown('unreachable', 'Can’t reach the receiver.')).toEqual([
+    'Can’t reach the receiver',
+    'Check Tailscale on this device.',
+    'Phone: unknown, receiver: Failed, this browser: OK',
+  ]);
+  expect(shown('refused', 'Receiver unavailable (HTTP 502).')).toEqual([
+    'The receiver reported an error',
+    'Receiver unavailable (HTTP 502).',
+    'Phone: unknown, receiver: Failed, this browser: OK',
+  ]);
+  expect(shown('unverified', 'Notification verification failed.')).toEqual([
+    'Couldn’t verify the notifications',
+    'Notification verification failed.',
+    'Phone: unknown, receiver: OK, this browser: Failed',
+  ]);
+  expect(shown('storage', 'Close other tabs.')).toEqual([
+    'Browser storage unavailable',
+    'Close other tabs.',
+    'Phone: unknown, receiver: unknown, this browser: Failed',
+  ]);
 });
 
 test('an unpaired browser is told the next pairing step', () => {

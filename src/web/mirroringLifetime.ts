@@ -19,10 +19,15 @@ import {
   type WaitingDismissal,
 } from '../tailnet/contracts.js';
 import { desktopNotificationsOn } from './desktopNotificationSetting.js';
-import type { PairingView, NotificationView } from './mirroringViews.js';
+import type {
+  CheckFailure,
+  PairingView,
+  NotificationView,
+} from './mirroringViews.js';
 export type { PairingView, NotificationView } from './mirroringViews.js';
 import {
   MirroringAuthorizationError,
+  ReceiverError,
   type RequestOptions,
 } from './mirroringRequest.js';
 import { SnapshotReader } from './snapshotReader.js';
@@ -36,10 +41,9 @@ import {
 import { waitForChanges, type WaitEvent } from './versionWait.js';
 
 type Vault = Pick<BrowserPairingVault, 'load' | 'save' | 'forget' | 'onChange'>;
-type SessionReader = (
-  epoch: number,
-  browserId: string,
-) => Promise<PairingSession>;
+/** A session and when this tab began reading it, counted together with its accepted dismissals. */
+type ReadSession = PairingSession & { startedAt: number };
+type SessionReader = (epoch: number, browserId: string) => Promise<ReadSession>;
 type Request = <T>(
   path: string,
   body?: unknown,
@@ -103,6 +107,12 @@ const sessionPath = (browserId: string, after?: string) =>
     after === undefined ? '' : `&after=${encodeURIComponent(after)}`
   }`;
 
+function checkFailure(error: unknown): CheckFailure {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!(error instanceof ReceiverError)) return { kind: 'unverified', message };
+  return { kind: error.reached ? 'refused' : 'unreachable', message };
+}
+
 function immutable<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) immutable(child);
@@ -129,7 +139,7 @@ export class MirroringLifetime {
   private closed = false;
   private blocked = false;
   private pairingBusy = false;
-  private notificationBusy = false;
+  private notificationCheck?: Promise<void>;
   private generation: number | null = null;
   private profile: BrowserPairingProfile | null = null;
   private forgetting?: Promise<ForgetResult>;
@@ -140,8 +150,13 @@ export class MirroringLifetime {
   );
   /** The texts to the phone this tab has written or read, by ID. */
   private readonly knownTexts = new Map<string, string>();
-  /** Dismissals sent from this tab that no session has listed yet, by `record:revision`. */
-  private readonly sentDismissals = new Map<string, WaitingDismissal>();
+  /** Dismissals sent from this tab that no session has listed yet, by `record:revision`, and when the receiver took them. */
+  private readonly sentDismissals = new Map<
+    string,
+    { dismissal: WaitingDismissal; takenAt?: number }
+  >();
+  /** Orders session reads and accepted dismissals. */
+  private order = 0;
   /** The receiver's last browser-scoped session version, and the browser ID it belongs to. */
   private version?: { browserId: string; value: string };
   private readonly listeners = new Set<() => void>();
@@ -256,14 +271,18 @@ export class MirroringLifetime {
     after?: string,
     options?: RequestOptions,
     chain = this.checkChain,
-  ) {
-    if (!this.debugConnection)
-      return this.send<PairingSession>(
+  ): Promise<ReadSession> {
+    const startedAt = ++this.order;
+    const read = async () => ({
+      ...(await this.send<PairingSession>(
         epoch,
         sessionPath(browserId, after),
         undefined,
         options,
-      );
+      )),
+      startedAt,
+    });
+    if (!this.debugConnection) return read();
     const started = performance.now();
     if (this.current(epoch))
       this.connectionEvent(
@@ -274,12 +293,7 @@ export class MirroringLifetime {
             : 'Long-poll wait started',
       );
     try {
-      const session = await this.send<PairingSession>(
-        epoch,
-        sessionPath(browserId, after),
-        undefined,
-        options,
-      );
+      const session = await read();
       if (this.current(epoch) && !options?.signal?.aborted) {
         this.connectionEvent(
           chain.failed
@@ -326,16 +340,13 @@ export class MirroringLifetime {
   private failStorage(error?: unknown) {
     this.blocked = true;
     this.invalidate();
-    this.snapshots.clear('unavailable');
+    const message =
+      error instanceof CoordinationError
+        ? error.message
+        : 'Secure browser storage or cross-tab coordination is unavailable. Close/reload other Phone Relay tabs, or explicitly forget this pairing.';
+    this.snapshots.clear('unavailable', { kind: 'storage', message });
     this.show({
-      pairing: {
-        status: 'unavailable',
-        phoneEnrolled: null,
-        error:
-          error instanceof CoordinationError
-            ? error.message
-            : 'Secure browser storage or cross-tab coordination is unavailable. Close/reload other Phone Relay tabs, or explicitly forget this pairing.',
-      },
+      pairing: { status: 'unavailable', phoneEnrolled: null, error: message },
     });
   }
   private async load(epoch: number) {
@@ -507,7 +518,7 @@ export class MirroringLifetime {
   private async run(
     start: boolean,
     poll: boolean,
-    seed?: { browserId: string; session: PairingSession },
+    seed?: { browserId: string; session: ReadSession },
   ) {
     if (!this.authorized()) {
       this.close();
@@ -516,7 +527,7 @@ export class MirroringLifetime {
     if (this.closed || this.blocked) return;
     // Both checks start in the same epoch and share one receiver session read per browser
     // ID; a long-poll response seeds it so a woken check makes no second read.
-    const reads = new Map<string, Promise<PairingSession>>();
+    const reads = new Map<string, Promise<ReadSession>>();
     if (seed) reads.set(seed.browserId, Promise.resolve(seed.session));
     const read: SessionReader = (epoch, browserId) => {
       let pending = reads.get(browserId);
@@ -528,7 +539,7 @@ export class MirroringLifetime {
     };
     // A notification check skipped as busy never read this pass's session, so the
     // version its pairing check recorded must not hold the wait past an unread commit.
-    const skipped = this.notificationBusy;
+    const skipped = !!this.notificationCheck;
     await Promise.all([
       this.checkPairing(start, read),
       this.checkNotifications(read, poll),
@@ -543,8 +554,8 @@ export class MirroringLifetime {
     try {
       await this.pairing.advance(this.pairingPorts(epoch, read), start);
     } catch (error) {
-      this.version = undefined;
       if (this.current(epoch)) {
+        this.version = undefined;
         if (error instanceof MirroringAuthorizationError) {
           this.rejectAuthorization();
           return;
@@ -581,9 +592,17 @@ export class MirroringLifetime {
     };
   }
 
+  /** Reads this browser's notifications, unless a check already does. */
   private async checkNotifications(read: SessionReader, poll: boolean) {
-    if (this.notificationBusy) return;
-    this.notificationBusy = true;
+    if (this.notificationCheck) return;
+    this.notificationCheck = this.readNotifications(read, poll);
+    try {
+      await this.notificationCheck;
+    } finally {
+      this.notificationCheck = undefined;
+    }
+  }
+  private async readNotifications(read: SessionReader, poll: boolean) {
     const epoch = this.epoch;
     let observed: { profile: PairedBrowser; generation: number } | undefined;
     try {
@@ -652,7 +671,7 @@ export class MirroringLifetime {
         },
       });
       await this.showTexts(epoch, session.texts);
-      this.showDismissals(session.dismissals ?? []);
+      this.showDismissals(session);
       if (result === 'read' && this.current(epoch))
         this.connectionEvent(
           'Snapshot verification completed',
@@ -661,23 +680,21 @@ export class MirroringLifetime {
         );
     } catch (error) {
       this.snapshots.readAnew();
-      // A failed check retries on the next loop pass instead of holding.
-      this.version = undefined;
       if (this.current(epoch)) {
+        // A failed check retries on the next loop pass instead of holding. A superseded one leaves its successor's version.
+        this.version = undefined;
         this.connectionEvent('Notification check failed');
         if (error instanceof MirroringAuthorizationError)
           this.rejectAuthorization();
         else if (observed) {
           try {
             await this.guard(epoch, observed.generation, observed.profile);
-            this.snapshots.fail();
+            this.snapshots.fail(checkFailure(error));
           } catch {
             /* Durable validation invalidated this lifetime's unsafe content. */
           }
         }
       }
-    } finally {
-      this.notificationBusy = false;
     }
   }
 
@@ -706,10 +723,10 @@ export class MirroringLifetime {
       this.show({ texts });
   }
   /**
-   * Lists what the receiver holds for the phone, and what this tab sent that it hasn't listed yet, until the
-   * snapshot no longer has that revision: the phone may drop the record and collect the dismissal before a read.
+   * Lists what the receiver holds for the phone, and what this tab sent that it hasn't listed yet. A session read
+   * after the receiver took a dismissal and without it means the phone has dealt with it, so its record shows again.
    */
-  private showDismissals(listed: readonly WaitingDismissal[]) {
+  private showDismissals({ dismissals: listed = [], startedAt }: ReadSession) {
     const mark = ({ record, revision }: WaitingDismissal) =>
       `${record}:${revision}`;
     const marks = new Set(listed.map(mark));
@@ -718,12 +735,38 @@ export class MirroringLifetime {
         mark({ record: id, revision }),
       ),
     );
-    for (const sent of this.sentDismissals.keys())
-      if (marks.has(sent) || !current.has(sent))
+    for (const [sent, { takenAt = startedAt }] of this.sentDismissals)
+      if (marks.has(sent) || !current.has(sent) || takenAt < startedAt)
         this.sentDismissals.delete(sent);
-    const dismissals = [...listed, ...this.sentDismissals.values()];
+    const dismissals = [
+      ...listed,
+      ...[...this.sentDismissals.values()].map(({ dismissal }) => dismissal),
+    ];
     if (JSON.stringify(dismissals) !== JSON.stringify(this.view.dismissals))
       this.show({ dismissals });
+  }
+  /** What sealing for the phone needs. After a sleep, that includes reading the receiver's time again. */
+  private async sealing(epoch: number) {
+    if (!this.snapshots.hasClock()) {
+      // Waking may already have started a check.
+      await this.notificationCheck;
+      if (!this.snapshots.hasClock()) await this.check();
+      // The check may have ended this pairing, for the reason it shows.
+      if (!this.current(epoch)) throw new Error(this.view.pairing.error);
+    }
+    const { profile } = await this.load(epoch);
+    const key = this.snapshots.textKey;
+    if (
+      !profile ||
+      !('phoneKey' in profile) ||
+      !key ||
+      !this.snapshots.hasClock()
+    )
+      throw new Error(
+        this.view.notifications.failure?.message ??
+          'This browser isn’t synced with the phone.',
+      );
+    return { profile, key, now: this.snapshots.serverNow() };
   }
   /** Asks the phone to dismiss the record at the revision the owner saw. Its row goes at once. */
   dismiss = async ({
@@ -736,27 +779,22 @@ export class MirroringLifetime {
     const epoch = this.epoch;
     const dismissal = { record, revision };
     const mark = `${record}:${revision}`;
-    this.sentDismissals.set(mark, dismissal);
+    const sent: { dismissal: WaitingDismissal; takenAt?: number } = {
+      dismissal,
+    };
+    this.sentDismissals.set(mark, sent);
     this.show({ dismissals: [...this.view.dismissals, dismissal] });
     try {
-      const { profile } = await this.load(epoch);
-      const key = this.snapshots.textKey;
-      if (!profile || !('phoneKey' in profile) || !key)
-        throw new Error('This browser isn’t synced with the phone.');
+      const { profile, key, now } = await this.sealing(epoch);
       const id = crypto.randomUUID();
-      const jwe = await sealDismissal(
-        profile,
-        key,
-        id,
-        dismissal,
-        this.snapshots.serverNow(),
-      );
+      const jwe = await sealDismissal(profile, key, id, dismissal, now);
       await this.send(epoch, '/dismissals', {
         browserId: profile.browserId,
         id,
         ...dismissal,
         jwe,
       });
+      sent.takenAt = ++this.order;
     } catch (error) {
       this.sentDismissals.delete(mark);
       if (this.current(epoch))
@@ -769,17 +807,8 @@ export class MirroringLifetime {
   /** Leaves `text` for the phone. Pushing the same `id` again never sends it twice. */
   pushText = async (id: string, text: string) => {
     const epoch = this.epoch;
-    const { profile } = await this.load(epoch);
-    const key = this.snapshots.textKey;
-    if (!profile || !('phoneKey' in profile) || !key)
-      throw new Error('This browser isn’t synced with the phone.');
-    const jwe = await sealText(
-      profile,
-      key,
-      id,
-      text,
-      this.snapshots.serverNow(),
-    );
+    const { profile, key, now } = await this.sealing(epoch);
+    const jwe = await sealText(profile, key, id, text, now);
     this.knownTexts.set(id, text);
     await this.send(epoch, '/texts', { browserId: profile.browserId, id, jwe });
   };
@@ -919,8 +948,14 @@ export class MirroringLifetime {
     if (!this.current(epoch)) return;
     try {
       const browserId = (await this.load(epoch)).profile?.browserId ?? '';
+      // The phone may have dealt with a dismissal already, which leaves no change to wait for.
+      const unsettled = [...this.sentDismissals.values()].some(
+        ({ takenAt }) => takenAt !== undefined,
+      );
       const known =
-        this.version?.browserId === browserId ? this.version.value : undefined;
+        !unsettled && this.version?.browserId === browserId
+          ? this.version.value
+          : undefined;
       const session = await this.readSession(
         epoch,
         browserId,

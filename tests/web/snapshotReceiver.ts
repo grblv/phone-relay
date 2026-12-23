@@ -62,7 +62,21 @@ export async function snapshotReceiver(
       ? []
       : [{ id: 'record', hash: await bindingCommitment(record) }];
   const manifest = async (fields: Record<string, unknown>) =>
-    (await phone.publish([], [], { ...context, ...fields })).snapshot.jws;
+    (
+      await phone.publish(
+        [],
+        [browser.profile],
+        { ...context, ...fields },
+        // Only a synchronizing phone names the key for text to it.
+        state === 'synced'
+          ? {
+              [browser.profile.browserId]: Buffer.alloc(32, 7).toString(
+                'base64url',
+              ),
+            }
+          : undefined,
+      )
+    ).snapshot.jws;
   const snapshot = await manifest({ state, records: references });
   const acceptedAt = 1_000_000;
   let response: SnapshotResponse = {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { once } from 'node:events';
@@ -15,6 +15,7 @@ import {
 } from '../../src/web/mirroringPairing.js';
 import type { PairedBrowser } from '../../src/web/mirroringPairing.js';
 import { MirroringLifetime } from '../../src/web/mirroringLifetime.js';
+import { ReceiverError } from '../../src/web/mirroringRequest.js';
 import { sealDismissal, sealText } from '../../src/web/textToPhone.js';
 import { softwarePhone, type SoftwarePhone } from './softwarePhone.js';
 
@@ -340,8 +341,14 @@ test('revoking a browser deletes its texts, and resetting the phone deletes all'
 
 const textKey = Buffer.alloc(32, 7).toString('base64url');
 
-/** A dashboard tab of this paired browser, talking to the real receiver. */
-function dashboard(paired: PairedBrowser) {
+/** A dashboard tab of this paired browser, talking to the real receiver; `through` can hold or lose a request. */
+function dashboard(
+  paired: PairedBrowser,
+  through: <T>(path: string, send: () => Promise<T>) => Promise<T> = (
+    _path,
+    send,
+  ) => send(),
+) {
   let profile = paired;
   return new MirroringLifetime(
     owner,
@@ -355,11 +362,12 @@ function dashboard(paired: PairedBrowser) {
       forget: async () => ({ deleted: false, notified: false }),
       onChange: () => () => {},
     }),
-    async <T>(path: string, body?: unknown) => {
-      const response = await call(path, body);
-      if (response.status !== 200) throw new Error(response.body.error);
-      return response.body as T;
-    },
+    <T>(path: string, body?: unknown) =>
+      through(path, async () => {
+        const response = await call(path, body);
+        if (response.status !== 200) throw new Error(response.body.error);
+        return response.body as T;
+      }),
     () => true,
   );
 }
@@ -434,6 +442,47 @@ test('a pushed text carries the receiver’s time, not a wrong browser clock', a
   const { sentAt } = JSON.parse(new TextDecoder().decode(opened.plaintext));
   expect(Math.abs(sentAt - (Date.now() + ahead))).toBeLessThan(60_000);
   tab.close();
+});
+
+test('a text pushed after the computer slept carries the receiver’s time, and is not sent without it', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await sync(phone, browser);
+  let offline = false;
+  const tab = dashboard(browser, async (_path, send) => {
+    if (offline) throw new ReceiverError('Synthetic offline', false);
+    return send();
+  });
+  await tab.check();
+  // Asleep, the page's monotonic clock stands still while the time of day moves on.
+  const real = Date.now;
+  let asleep = 2 * hour;
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + asleep);
+  try {
+    const id = randomUUID();
+    // The check that waking starts is still running.
+    const woke = tab.check();
+    await tab.pushText(id, 'synthetic');
+    await woke;
+    const { jwe } = (await call(`/texts/${id}`)).body;
+    const opened = await compactDecrypt(jwe, Buffer.from(textKey, 'base64url'));
+    const { sentAt } = JSON.parse(new TextDecoder().decode(opened.plaintext));
+    expect(Math.abs(sentAt - Date.now())).toBeLessThan(60_000);
+
+    asleep = 4 * hour;
+    offline = true;
+    const lost = randomUUID();
+    await expect(tab.pushText(lost, 'synthetic')).rejects.toThrow(
+      'Synthetic offline',
+    );
+    offline = false;
+    expect((await call(`/texts/${lost}`)).status).toBe(404);
+    await tab.pushText(lost, 'synthetic');
+    expect((await call(`/texts/${lost}`)).status).toBe(200);
+  } finally {
+    clock.mockRestore();
+    tab.close();
+  }
 });
 
 test('a waiting text can be removed, also while mirroring is off', async () => {
@@ -698,6 +747,47 @@ test('the dashboard seals a dismissal for the phone and keeps the row hidden unt
   expect(tab.getSnapshot().dismissals).toEqual([]);
   tab.close();
   reloaded.close();
+});
+
+test('a dismissal the phone acknowledged without dropping the record shows its row again', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  const published = await phone.publish(
+    [chat],
+    [browser],
+    {},
+    { [browser.browserId]: textKey },
+  );
+  for (const record of published.records) await call('/records', record);
+  await call('/snapshots', published.snapshot);
+  let release = () => {};
+  let hold: Promise<void> | undefined;
+  const tab = dashboard(browser, async (path, send) => {
+    const answer = await send();
+    if (path.startsWith('/session')) await hold;
+    return answer;
+  });
+  await tab.check();
+  const [record] = tab.getSnapshot().notifications.records;
+
+  // This session was read before the dismissal, so it can't tell that the phone has it.
+  hold = new Promise((resolve) => {
+    release = resolve;
+  });
+  const early = tab.check();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await tab.dismiss(record!);
+  const [waiting] = (await call('/texts')).body.dismissals;
+  await call('/texts/collected', await phone.collected([waiting.id]));
+  release();
+  await early;
+  expect(tab.getSnapshot().dismissals).toHaveLength(1);
+
+  hold = undefined;
+  await tab.check();
+  expect(tab.getSnapshot().dismissals).toEqual([]);
+  expect(tab.getSnapshot().notifications.records).toHaveLength(1);
+  tab.close();
 });
 
 test('a refused dismissal brings the row back and gives the receiver’s reason', async () => {

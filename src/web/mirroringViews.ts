@@ -15,6 +15,11 @@ export type PairingView = {
   /** How the paired browser is named: the phone's name for it, when given, and the start of its ID. */
   readonly browser?: { readonly name?: string; readonly shortId: string };
 };
+/** Why a check failed: no answer, the receiver's own refusal, an answer that failed verification, or this browser's storage. */
+export type CheckFailure = {
+  readonly kind: 'unreachable' | 'refused' | 'unverified' | 'storage';
+  readonly message: string;
+};
 export type NotificationView = {
   readonly status:
     | 'loading'
@@ -29,4 +34,6 @@ export type NotificationView = {
   readonly records: readonly Readonly<NotificationContent>[];
   readonly acceptedAt?: number;
   readonly omitted?: number;
+  /** Only while `unavailable`. */
+  readonly failure?: CheckFailure;
 };

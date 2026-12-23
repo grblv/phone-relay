@@ -2,6 +2,17 @@ import { loginRefusedCode, notificationLimits } from '../tailnet/contracts.js';
 
 export class MirroringAuthorizationError extends Error {}
 
+/** The receiver couldn't be reached, or refused with the reason in `message`. */
+export class ReceiverError extends Error {
+  constructor(
+    message: string,
+    readonly reached: boolean,
+  ) {
+    super(message);
+  }
+}
+const unreachable = () => new ReceiverError('Can’t reach the receiver.', false);
+
 /** Held long-polls need a longer timeout and cancellation when the tab hides. */
 export type RequestOptions = { timeoutMs?: number; signal?: AbortSignal };
 
@@ -28,6 +39,8 @@ export function mirroringRequest(authorized: () => boolean) {
             options.signal,
           ])
         : AbortSignal.timeout(options.timeoutMs ?? 15_000),
+    }).catch(() => {
+      throw unreachable();
     });
     if (!response.ok) {
       const refusal = (await response.json().catch(() => undefined)) as
@@ -38,11 +51,14 @@ export function mirroringRequest(authorized: () => boolean) {
         (response.status === 401 || response.status === 403) &&
         refusal?.code === loginRefusedCode
       )
-        throw new MirroringAuthorizationError();
-      throw new Error(
+        throw new MirroringAuthorizationError(
+          'The receiver refused this Tailscale login.',
+        );
+      throw new ReceiverError(
         typeof refusal?.error === 'string'
           ? refusal.error
-          : 'Receiver unavailable.',
+          : `Receiver unavailable (HTTP ${response.status}).`,
+        true,
       );
     }
     if (!(await live())) throw new Error('Receiver unavailable.');
@@ -58,12 +74,12 @@ export function mirroringRequest(authorized: () => boolean) {
         // Per chunk, only the cheap authorization check: sign-out stops the read at
         // once, and the durable `current` check runs once the body is complete.
         if (size > notificationLimits.requestBytes || !authorized())
-          throw new Error('Receiver response rejected.');
+          throw new ReceiverError('Receiver response rejected.', true);
         chunks.push(value);
       }
-    } catch {
+    } catch (error) {
       await reader.cancel().catch(() => {});
-      throw new Error('Receiver response rejected.');
+      throw error instanceof ReceiverError ? error : unreachable();
     } finally {
       reader.releaseLock();
     }

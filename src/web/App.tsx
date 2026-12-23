@@ -19,13 +19,15 @@ import { Button, headingStyle, Icon, Muted, Section, WithTooltip } from './ui';
 
 export function App() {
   const privateOrigin = pairingOnPrivateOrigin();
-  const { access, authorization, retry } = useOwnerSession(privateOrigin);
+  const { access, problem, authorization, retry } =
+    useOwnerSession(privateOrigin);
   const tab = useActiveTab(privateOrigin && Boolean(authorization.user));
   const dormant = tab.role !== 'active';
   const mirroring = useMirroringLifetime(authorization, privateOrigin, dormant);
   // Settings opens as a view inside the panel; the status and notifications stay mounted underneath.
   const [view, setView] = useState<View>('home');
   const left = useRef<View>('home');
+  const [unsentText, setUnsentText] = useState(false);
   const viewTitle = useRef<HTMLHeadingElement>(null);
   const settingsOpener = useRef<HTMLButtonElement>(null);
   const privateDashboard = Boolean(
@@ -74,7 +76,7 @@ export function App() {
           {privateDashboard && (
             <StatusSlot hidden={view !== 'home'}>
               <MirroringStatus owner={mirroring!} />
-              <PushText owner={mirroring!} />
+              <PushText owner={mirroring!} onUnsent={setUnsentText} />
             </StatusSlot>
           )}
           {view === 'home' && (
@@ -111,9 +113,14 @@ export function App() {
             )}
             {access === 'unavailable' && (
               <Section>
-                <Hero>Can’t reach the receiver.</Hero>
+                <Hero>
+                  {problem
+                    ? 'Unexpected answer from the receiver.'
+                    : 'Can’t reach the receiver.'}
+                </Hero>
                 <Muted>
-                  Check this device’s Tailscale connection, then try again.
+                  {problem ??
+                    'Check this device’s Tailscale connection, then try again.'}
                 </Muted>
                 <Button onClick={retry}>Try again</Button>
               </Section>
@@ -132,7 +139,10 @@ export function App() {
           )}
         </main>
       </Panel>
-      {privateDashboard && !dormant && <DashboardUpdate owner={mirroring!} />}
+      {/* Reloading would discard a text still in the Push text box. */}
+      {privateDashboard && !dormant && !unsentText && (
+        <DashboardUpdate owner={mirroring!} />
+      )}
       {tab.role === 'waiting' && (
         <BlockingDialog
           title="Phone Relay is open in another tab"

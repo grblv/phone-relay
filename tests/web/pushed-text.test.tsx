@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, expect, test, vi } from 'vitest';
 import { NotificationSnapshot } from '../../src/web/NotificationSnapshot';
+import { LinkedText } from '../../src/web/PushedText';
 import type { NotificationContent } from '../../src/tailnet/contracts';
 
 afterEach(() => {
@@ -110,6 +111,33 @@ test('web links in pushed text open in a new tab, and the text around them is un
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   }
   expect(text).toHaveTextContent(body);
+});
+
+test.each([
+  ['“https://example.com/a”, he said', ['https://example.com/a']],
+  ['‘https://example.com/a’', ['https://example.com/a']],
+  ['https://example.com/a… and more', ['https://example.com/a']],
+  [
+    'https://example.com/a,https://example.org/b',
+    ['https://example.com/a', 'https://example.org/b'],
+  ],
+  ['https://example.com/a,b', ['https://example.com/a,b']],
+  ['(https://example.com/x_(y)_[z])', ['https://example.com/x_(y)_[z]']],
+])('a link in %s leaves out what is around it', (body, expected) => {
+  const [text] = show(pushed(body));
+  const links = within(text!).getAllByRole('link');
+  expect(links.map((link) => link.getAttribute('href'))).toEqual(expected);
+  expect(text).toHaveTextContent(body);
+});
+
+test.each([
+  ['closing', ')'.repeat(16_000)],
+  ['paired', '('.repeat(8_000) + ')'.repeat(8_000)],
+  ['closing, then a letter', `${')'.repeat(16_000)}a`],
+])('finding links in 16,000 %s brackets takes no time', (_, brackets) => {
+  const startedAt = performance.now();
+  LinkedText({ text: `https://example.com/${brackets}` });
+  expect(performance.now() - startedAt).toBeLessThan(50);
 });
 
 test('web links in a notification open in a new tab too', () => {

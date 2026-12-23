@@ -16,6 +16,17 @@
   refuse it.
 - The phone picks up a text from a browser it hasn't listed yet.
 - Turning mirroring off no longer leaves a received text's notification behind.
+- Text pushed from the dashboard just after the computer wakes is no longer lost. The
+  dashboard asks the receiver for the time first, and keeps the text if that fails.
+- A push from the dashboard that fails after its box was closed opens the box again with the
+  reason, and **Dashboard updated** waits while the box holds an unsent text.
+- The dashboard blames Tailscale only when the receiver can't be reached. Other failed checks
+  give their own reason, and so does a refused Tailscale login while pushing or dismissing.
+- Desktop notifications no longer show your own reply in a chat, and show a second message
+  with the same text.
+- A notification that the phone couldn't remove shows its row again.
+- Links leave out a closing curly quote or an ellipsis, and two addresses joined by a comma
+  are two links. A text full of brackets no longer freezes the dashboard.
 - The Push text field takes no typing while a push is in flight.
 - The Push text heading no longer leaves a gap above the field.
 

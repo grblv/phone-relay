@@ -233,7 +233,7 @@ test('losing the receiver time to sleep hides the list, and the next poll reads 
   expect(r.reader.clockLost()).toBe(false);
   vi.setSystemTime(Date.now() + day * 2);
   expect(r.reader.clockLost()).toBe(true);
-  expect(r.view()).toEqual({ status: 'unavailable', records: [] });
+  expect(r.view()).toEqual({ status: 'loading', records: [] });
   expect(await r.read(true)).toBe('read');
   expect(receiver.reads.snapshots).toBe(2);
 });

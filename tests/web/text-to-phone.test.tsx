@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -76,6 +76,28 @@ test('a failed push keeps the text, gives the reason and retries as the same tex
   expect(field).toHaveValue('Buy milk');
   await user.click(push);
   expect(owner.pushText.mock.calls[1]).toEqual(owner.pushText.mock.calls[0]);
+});
+
+test('a push that fails after its box was closed opens it again with the text and the reason', async () => {
+  const owner = tab();
+  let fail = (_: Error) => {};
+  owner.pushText.mockReturnValueOnce(
+    new Promise<void>((_, reject) => {
+      fail = reject;
+    }),
+  );
+  const { user, field, push } = await open(owner);
+  await user.type(field, 'Buy milk');
+  await user.click(push);
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  await act(async () => fail(new Error('Can’t reach the receiver.')));
+  expect(
+    within(screen.getByRole('dialog', { name: 'Push text' })).getByRole(
+      'alert',
+    ),
+  ).toHaveTextContent('Couldn’t push the text: Can’t reach the receiver.');
+  expect(screen.getByRole('textbox')).toHaveValue('Buy milk');
 });
 
 test('closing the box keeps an unsent text', async () => {

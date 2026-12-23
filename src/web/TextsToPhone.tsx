@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import styled from '@emotion/styled';
 import { textToPhoneLimits } from '../tailnet/contracts.js';
@@ -27,7 +27,13 @@ const reason = (error: unknown) =>
   'the connection to the receiver changed. Try again.';
 
 /** **Push text**: opens a box whose text goes to the phone. An unsent text stays in it. */
-export function PushText({ owner }: { owner: MirroringLifetime }) {
+export function PushText({
+  owner,
+  onUnsent,
+}: {
+  owner: MirroringLifetime;
+  onUnsent?: (unsent: boolean) => void;
+}) {
   const available = useMirroringView(
     owner,
     (view) => view.notifications.status === 'synced' && view.texts.canPush,
@@ -40,6 +46,8 @@ export function PushText({ owner }: { owner: MirroringLifetime }) {
   const [draft, setDraft] = useState(() => newDraft(''));
   const [pushing, setPushing] = useState(false);
   const [failure, setFailure] = useState('');
+  const unsent = draft.text.trim() !== '';
+  useEffect(() => onUnsent?.(unsent), [onUnsent, unsent]);
   const length = Array.from(draft.text).length;
   const refusal =
     length > textToPhoneLimits.characters
@@ -56,6 +64,8 @@ export function PushText({ owner }: { owner: MirroringLifetime }) {
       setOpen(false);
     } catch (error) {
       setFailure(`Couldn’t push the text: ${reason(error)}`);
+      // The box may have been closed meanwhile.
+      setOpen(true);
     } finally {
       setPushing(false);
     }
@@ -89,10 +99,7 @@ export function PushText({ owner }: { owner: MirroringLifetime }) {
             <Dialog.Close asChild>
               <Button variant="secondary">Close</Button>
             </Dialog.Close>
-            <Button
-              disabled={pushing || !draft.text.trim() || !!refusal}
-              onClick={push}
-            >
+            <Button disabled={pushing || !unsent || !!refusal} onClick={push}>
               Push
             </Button>
           </Buttons>

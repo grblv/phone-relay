@@ -20,6 +20,7 @@ import {
 } from 'vitest';
 import { loginRefusedCode, protocol } from '../../src/tailnet/contracts';
 import { App } from '../../src/web/App';
+import { snapshotReceiver } from './snapshotReceiver';
 
 // RTL's default async drain uses a real setTimeout. At this controllable-time
 // seam, user-event advances Vitest timers and React act flushes resulting work.
@@ -44,6 +45,9 @@ const boundary = vi.hoisted(() => ({
   pairingPrivate: true,
   openVault: vi.fn(),
   forgetPairing: vi.fn(),
+  profile: null as unknown,
+  /** The receiver's answers beside the session. */
+  answer: undefined as ((path: string) => Promise<unknown>) | undefined,
 }));
 
 vi.mock('../../src/web/mirroringEnvironment', () => ({
@@ -51,7 +55,11 @@ vi.mock('../../src/web/mirroringEnvironment', () => ({
   pairingVault: () => {
     boundary.openVault();
     return {
-      load: async () => ({ generation: 0, profile: null }),
+      load: async () => ({ generation: 0, profile: boundary.profile }),
+      save: async (_owner: string, _generation: number, profile: unknown) => {
+        boundary.profile = profile;
+        return true;
+      },
       onChange: () => () => {},
       forget: boundary.forgetPairing,
     };
@@ -70,6 +78,12 @@ async function receiver(input: RequestInfo | URL) {
     const result = await boundary.session();
     return result instanceof Response ? result : Response.json(result.data);
   }
+  if (boundary.answer)
+    return Response.json(
+      await boundary.answer(
+        url.pathname.replace('/api/mirroring', '') + url.search,
+      ),
+    );
   return new Response(null, { status: 404 });
 }
 
@@ -114,6 +128,8 @@ beforeEach(() => {
   boundary.session.mockReset().mockResolvedValue({ data: { owner: 'owner' } });
   vi.stubGlobal('fetch', vi.fn(receiver));
   boundary.pairingPrivate = true;
+  boundary.profile = null;
+  boundary.answer = undefined;
   boundary.openVault.mockReset();
   boundary.forgetPairing
     .mockReset()
@@ -265,6 +281,51 @@ test('a tab offers a reload while the receiver serves another dashboard, and nev
   // The deploy was rolled back to what this tab runs.
   await serve('first');
   expect(reloadOffer()).toBeNull();
+});
+
+test('the reload waits while a text is unsent, so it never discards one', async () => {
+  const { happyDOM } = window as unknown as {
+    happyDOM: { setURL(url: string): void };
+  };
+  // Also one hidden under the open box.
+  const offered = () =>
+    screen.queryByRole('button', { name: 'Reload', hidden: true });
+  const before = location.href;
+  happyDOM.setURL('https://receiver.example.ts.net/');
+  onTestFinished(() => happyDOM.setURL(before));
+  const paired = await snapshotReceiver(60_000);
+  const { profile } = paired.browser;
+  boundary.profile = profile;
+  boundary.answer = paired.answer;
+  const session = {
+    phone: {
+      installation: paired.phone.installation,
+      publicKey: profile.phoneKey,
+    },
+    recipients: [
+      { browserId: profile.browserId, publicKey: profile.publicKey },
+    ],
+    snapshotRevision: 1,
+    texts: [],
+  };
+  const { serve } = await openDashboard('first');
+  await serve('first', session);
+  await act(() =>
+    vi.waitFor(() => screen.getByRole('button', { name: 'Push text' })),
+  );
+  await user.click(screen.getByRole('button', { name: 'Push text' }));
+  await user.type(screen.getByRole('textbox'), 'Buy milk');
+  await serve('second', session);
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(offered()).toBeNull();
+  // Closed, the box still holds it.
+  await user.keyboard('{Escape}');
+  expect(offered()).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: 'Push text' }));
+  expect(screen.getByRole('textbox')).toHaveValue('Buy milk');
+  await user.clear(screen.getByRole('textbox'));
+  expect(offered()).toBeInTheDocument();
 });
 
 test('a receiver this tab can no longer talk to still offers the reload', async () => {
@@ -471,12 +532,30 @@ test('an unreachable receiver offers to try again', async () => {
   ).toBeInTheDocument();
 });
 
+test('a receiver error on opening gives its reason and doesn’t blame Tailscale', async () => {
+  boundary.session.mockResolvedValue(
+    Response.json({ error: 'Database is locked' }, { status: 500 }),
+  );
+  await mount();
+  expect(
+    screen.getByRole('heading', {
+      name: 'Unexpected answer from the receiver.',
+    }),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Database is locked')).toBeVisible();
+  expect(container).not.toHaveTextContent('Tailscale');
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+});
+
 test('a session that does not name a valid owner ID is not trusted', async () => {
   boundary.session.mockResolvedValue({ data: { owner: 'a/b' } });
   await mount();
   expect(
-    screen.getByRole('heading', { name: 'Can’t reach the receiver.' }),
+    screen.getByRole('heading', {
+      name: 'Unexpected answer from the receiver.',
+    }),
   ).toBeInTheDocument();
+  expect(screen.getByText('It names no valid owner.')).toBeVisible();
   expect(boundary.openVault).not.toHaveBeenCalled();
 });
 
