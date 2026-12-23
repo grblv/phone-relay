@@ -16,6 +16,7 @@ import android.util.AtomicFile
 import androidx.core.app.NotificationManagerCompat
 import com.nimbusds.jose.util.Base64URL
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -136,7 +137,8 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
     override var excludedPackages: Set<String>
         get() = settings.getStringSet("excluded-packages", emptySet())!!.toSet()
         set(value) {
-            settings.edit().putStringSet("excluded-packages", value.toSet()).apply()
+            // Saved at once: the receiver forgets a browser's mute once it is acknowledged.
+            check(settings.edit().putStringSet("excluded-packages", value.toSet()).commit())
         }
 
     override var skipSilentNotifications: Boolean
@@ -248,7 +250,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
 
     /**
      * Whether to keep a request waiting at the receiver for what browsers send: whenever the phone may sync, locked
-     * too, so a text or a dismissal doesn't wait for the next sync. With **Sync only while unlocked** on, only while
+     * too, so a text, a dismissal or a mute doesn't wait for the next sync. With **Sync only while unlocked** on, only while
      * the screen is on and unlocked, since the screen goes off before the phone locks.
      */
     fun waitsForBrowsers() =
@@ -267,6 +269,12 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
 
     /** Each record this process dismissed whose sync hasn't settled it yet, with [observations] at that time. */
     private val dismissedAfter = mutableMapOf<String, Long>()
+
+    /**
+     * The mutes this process carried out, by ID, each with [observations] at that time. They stay once settled: one whose
+     * acknowledgement was lost is listed again, and must not undo what the owner chose since.
+     */
+    private val mutedAfter = mutableMapOf<String, Long>()
 
     /**
      * Dismisses [record] if the snapshot last synced has it at [revision] and it still shows what that snapshot says.
@@ -322,10 +330,39 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         return true
     }
 
+    /**
+     * Turns off the app that [installed] finds, if any, once for each mute [id]. True once a sync that began since has been
+     * accepted; [changed] asks for it.
+     */
+    internal suspend fun mute(
+        id: String,
+        installed: () -> String?,
+        turnOff: suspend (packageName: String) -> Unit,
+        changed: () -> Unit,
+    ): Boolean {
+        synchronized(publicationLock) { mutedAfter[id]?.let { return syncedObservation > it } }
+        val packageName = installed()
+        // The screen turning off can cancel this. Cut off halfway, it would turn the app off a second time later.
+        withContext(NonCancellable) {
+            packageName?.let { turnOff(it) }
+            // Only now: a sync that read the notifications before may still hold the app's records.
+            synchronized(publicationLock) { mutedAfter[id] = observations }
+            changed()
+        }
+        return false
+    }
+
+    /** The package name of every installed app, by the identity that browsers know it by. */
+    private fun packagesByIdentity(): Map<String, String> {
+        val identities = opaqueIdentities()
+        return context.packageManager.getInstalledApplications(0).associate { identities("app:${it.packageName}") to it.packageName }
+    }
+
     /** Collects what browsers left at the receiver; [after] makes it wait there for the next change. */
     suspend fun collectTexts(
         after: String?,
-        dismissed: () -> Unit = {},
+        changed: () -> Unit = {},
+        mute: suspend (packageName: String) -> Unit,
         received: () -> Unit,
     ): Collected =
         withContext(Dispatchers.IO) {
@@ -339,6 +376,9 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
             try {
                 TextCollector(
                     object : TextCollectionPorts {
+                        /** Read once for all mutes in a listing: the keystore computes each identity. */
+                        private val packages by lazy { packagesByIdentity() }
+
                         override fun installation() = enrolled
 
                         override fun pairedBrowsers() = this@AndroidMirroringPlatform.pairedBrowsers().keys
@@ -362,7 +402,12 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                         override fun dismiss(
                             record: String,
                             revision: Long,
-                        ) = this@AndroidMirroringPlatform.dismiss(record, revision, dismissed)
+                        ) = this@AndroidMirroringPlatform.dismiss(record, revision, changed)
+
+                        override suspend fun mute(
+                            id: String,
+                            appId: String,
+                        ) = this@AndroidMirroringPlatform.mute(id, { packages[appId] }, mute, changed)
 
                         override suspend fun call(
                             path: String,
@@ -373,8 +418,9 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                     },
                 ).collect(after)
             } finally {
-                // The sync a dismissal starts keeps the lock, at most until it times out; otherwise the work is done.
-                if (synchronized(publicationLock) { dismissedAfter.values.all { syncedObservation > it } }) handling.release()
+                // The sync a dismissal or a mute starts keeps the lock, at most until it times out; otherwise the work is done.
+                val settled = synchronized(publicationLock) { (dismissedAfter.values + mutedAfter.values).all { syncedObservation > it } }
+                if (settled) handling.release()
             }
         }
 
@@ -612,7 +658,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
 /** The receiver holds the listing for up to 10 minutes; the margin covers a slow answer. */
 private const val HELD_READ_TIMEOUT_MILLIS = 10 * 60_000 + 30_000
 
-/** Handling a listing takes about a second, with the sync a dismissal starts. */
+/** Handling a listing takes a few seconds, with the sync a dismissal or a mute starts. */
 private const val HANDLING_MILLIS = 10_000L
 
 enum class UnlockedOnlyChoice { NOT_ENROLLED, CHOOSABLE, FIXED_ON }

@@ -39,6 +39,15 @@ interface TextCollectionPorts {
         revision: Long,
     ): Boolean
 
+    /**
+     * Turns off the app that browsers know as [appId], once for each mute [id]. True once a sync made since has been
+     * accepted.
+     */
+    suspend fun mute(
+        id: String,
+        appId: String,
+    ): Boolean
+
     suspend fun call(
         path: String,
         body: JSONObject? = null,
@@ -51,7 +60,7 @@ interface TextCollectionPorts {
  */
 data class Collected(val version: String, val awaitsSync: Boolean = false)
 
-/** Collects the texts and dismissals that browsers left at the receiver for this phone. */
+/** Collects the texts, dismissals and mutes that browsers left at the receiver for this phone. */
 class TextCollector(
     private val ports: TextCollectionPorts,
     private val now: () -> Long = System::currentTimeMillis,
@@ -62,35 +71,36 @@ class TextCollector(
         val version = waiting.getString("version")
         // Held as long as the receiver allows: what is still there, this phone refused before.
         if (version == after) return Collected(version)
-        val texts = waiting.getJSONArray("texts")
         val installation = ports.installation()
         val browsers = ports.pairedBrowsers()
         val saved = JSONArray()
         var awaitsSync = false
-        for (entry in (0 until texts.length()).map(texts::getJSONObject)) {
+
+        /** What paired browsers left of this [kind]. Notes when an unlisted browser's has to wait for a sync. */
+        fun left(kind: String): List<JSONObject> {
+            val entries = waiting.optJSONArray(kind) ?: JSONArray()
+            return (0 until entries.length()).map(entries::getJSONObject)
+                .filter { Regex("[\\w-]{1,100}").matches(it.getString("id")) }
+                .filter { entry ->
+                    // The receiver only takes these from browsers it lists, so the phone's next sync lists this one too.
+                    (entry.getString("browserId") in browsers).also { if (!it) awaitsSync = true }
+                }
+        }
+        for (entry in left("texts")) {
             val id = entry.getString("id")
-            val browserId = entry.getString("browserId")
-            if (!Regex("[\\w-]{1,100}").matches(id)) continue
-            // The receiver only takes texts from browsers it lists, so the phone's next sync lists this one too.
-            if (browserId !in browsers) {
-                awaitsSync = true
-                continue
-            }
             // A known text only lost its acknowledgement.
-            if (!ports.knows(id)) ports.receive(read(id, browserId, installation) ?: continue)
+            if (!ports.knows(id)) ports.receive(read(id, entry.getString("browserId"), installation) ?: continue)
             saved.put(id)
         }
-        val dismissals = waiting.optJSONArray("dismissals") ?: JSONArray()
-        for (entry in (0 until dismissals.length()).map(dismissals::getJSONObject)) {
+        for (entry in left("dismissals")) {
+            val (record, revision) = dismissal(entry, installation) ?: continue
+            if (ports.dismiss(record, revision)) saved.put(entry.getString("id")) else awaitsSync = true
+        }
+        for (entry in left("mutes")) {
             val id = entry.getString("id")
-            val browserId = entry.getString("browserId")
-            if (!Regex("[\\w-]{1,100}").matches(id)) continue
-            if (browserId !in browsers) {
-                awaitsSync = true
-                continue
-            }
-            val (record, revision) = dismissal(entry, browserId, installation) ?: continue
-            if (ports.dismiss(record, revision)) saved.put(id) else awaitsSync = true
+            val content = open("mute", id, entry.getString("jwe"), entry.getString("browserId"), installation)
+            val appId = content?.opt("appId") as? String ?: continue
+            if (ports.mute(id, appId)) saved.put(id) else awaitsSync = true
         }
         if (saved.length() > 0) {
             val command = installation.command().put("type", "collect-texts").put("ids", saved)
@@ -102,23 +112,36 @@ class TextCollector(
     /** The record and revision to dismiss, or null when that browser didn't seal it for them, this phone, now. */
     private fun dismissal(
         entry: JSONObject,
-        browserId: String,
         installation: EnrolledInstallation,
     ): Pair<String, Long>? {
-        val content = open(entry.getString("jwe"), browserId) ?: return null
+        val content =
+            open("dismissal", entry.getString("id"), entry.getString("jwe"), entry.getString("browserId"), installation) ?: return null
         val record = entry.getString("record")
         val revision = (entry.opt("revision") as? Number)?.toLong() ?: return null
-        val expected =
-            installation.command().put("type", "dismissal").put("browserId", browserId).put("id", entry.getString("id"))
-                .put("record", record)
-        if (expected.keys().asSequence().any { content.opt(it) != expected.get(it) }) return null
-        if ((content.opt("revision") as? Number)?.toLong() != revision) return null
-        val sentAt = (content.opt("sentAt") as? Number)?.toLong() ?: return null
-        return (record to revision).takeIf { now() - sentAt < ReceivedText.LIFETIME_MILLIS }
+        return (record to revision).takeIf {
+            content.opt("record") == record && (content.opt("revision") as? Number)?.toLong() == revision
+        }
     }
 
-    /** What [browserId] sealed with the key this phone gave it, or null. */
+    /**
+     * What [browserId] sealed for this phone in the last 24 hours, with the key this phone gave it and under this [type]
+     * and [id], or null.
+     */
     private fun open(
+        type: String,
+        id: String,
+        jwe: String,
+        browserId: String,
+        installation: EnrolledInstallation,
+    ): JSONObject? {
+        val content = decrypt(jwe, browserId) ?: return null
+        val expected = installation.command().put("type", type).put("browserId", browserId).put("id", id)
+        if (expected.keys().asSequence().any { content.opt(it) != expected.get(it) }) return null
+        val sentAt = (content.opt("sentAt") as? Number)?.toLong() ?: return null
+        return content.takeIf { now() - sentAt < ReceivedText.LIFETIME_MILLIS }
+    }
+
+    private fun decrypt(
         jwe: String,
         browserId: String,
     ): JSONObject? =
@@ -146,19 +169,16 @@ class TextCollector(
                 if (rejected.status == 404) return null
                 throw rejected
             }
-        val content = open(jwe, browserId) ?: return null
-        val expected = installation.command().put("type", "text-to-phone").put("browserId", browserId).put("id", id)
-        if (expected.keys().asSequence().any { content.opt(it) != expected.get(it) }) return null
+        val content = open("text-to-phone", id, jwe, browserId, installation) ?: return null
         val text = content.opt("text") as? String ?: return null
-        val sentAt = (content.opt("sentAt") as? Number)?.toLong() ?: return null
         val sendable = text.isNotBlank() && PushedText.characters(text) <= PushedText.MAX_CHARACTERS
-        return if (sendable && now() - sentAt < ReceivedText.LIFETIME_MILLIS) ReceivedText(id, text, browserId, sentAt) else null
+        return if (sendable) ReceivedText(id, text, browserId, content.getLong("sentAt")) else null
     }
 }
 
 /**
  * Asks once for what browsers left and, while [inUse] says the phone may wait for more, keeps a request at the receiver
- * so the next text or dismissal arrives at once.
+ * so the next text, dismissal or mute arrives at once.
  *
  * Something on the list may have to wait for this phone's next sync, and a request held for long may have lost its
  * connection without the phone noticing. So a sync, which [synced] reports, ends the request when either applies and

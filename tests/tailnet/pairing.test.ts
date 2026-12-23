@@ -2767,7 +2767,7 @@ for (const nativeFixture of [
               image.getBoundingClientRect().width,
               image.alt,
             ]),
-          ).toEqual(['IMG', 48, 20, '']);
+          ).toEqual(['IMG', 48, 40, '']);
           expect(
             await page
               .locator('li')
@@ -2833,7 +2833,9 @@ for (const nativeFixture of [
           expect(
             records.find((record) => record.id === 'rich-message'),
           ).not.toHaveProperty('pushedText');
-          const pushed = page.locator('li').filter({ hasText: 'Pushed text' });
+          const pushed = page
+            .getByRole('list', { name: 'Pushed texts' })
+            .locator('li');
           expect(await pushed.count()).toBe(2);
           await pushed.getByText('Chosen for this browser').waitFor();
           // The phone never sent this browser the text meant for the second one.

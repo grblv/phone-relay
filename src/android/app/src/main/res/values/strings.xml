@@ -179,8 +179,8 @@
     <string name="mirroring_browsers_subtitle">Review or revoke browsers</string>
     <string name="mirroring_apps_all">All apps selected</string>
     <plurals name="mirroring_apps_excluded">
-        <item quantity="one">%d app left out</item>
-        <item quantity="other">%d apps left out</item>
+        <item quantity="one">%d app muted</item>
+        <item quantity="other">%d apps muted</item>
     </plurals>
     <string name="mirroring_sync_subtitle">Sends the current notifications again</string>
     <string name="mirroring_test_subtitle">Posts an alert that may make a sound</string>

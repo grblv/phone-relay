@@ -155,8 +155,8 @@ class NotificationPublication(
         val scopeContext = JSONObject(context.toString()).apply { remove("revision") }
         val scope = PairingProtocol.digest(scopeContext.toString() + recipients.toString())
         val fingerprints = records.associate { it.id to fingerprint(it) }
-        // Counts the text key, or the first sync after an update from a build without one is skipped as unchanged.
-        val details = if (textKey == null) "$omitted" else "$omitted+textKey"
+        // Counts what the details add, or the first sync after an update from a build without it is skipped as unchanged.
+        val details = if (textKey == null) "$omitted" else "$omitted+textKey+mutes"
         val desired = PairingProtocol.digest("$state:$details:" + fingerprints.entries.joinToString { it.key + ":" + it.value })
         val next = context.getLong("revision")
         committed?.let { last ->
@@ -227,7 +227,8 @@ class NotificationPublication(
                     manifest.put(
                         "details",
                         encrypt(recipients) { browserId ->
-                            textKey?.let { details.put("textKey", it(browserId)) }
+                            // This build can mute an app for a browser, which asks with that key.
+                            textKey?.let { details.put("textKey", it(browserId)).put("mutes", true) }
                             details.toString()
                         },
                     )

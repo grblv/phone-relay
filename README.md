@@ -98,6 +98,9 @@ isn't. Each notification can be copied or dismissed, and one with a one-time cod
 copy just the code. Dismissing removes it from the phone too. What the phone can't remove, such as music or navigation, offers only a
 copy.
 
+**Mute** on a notification stops its app's notifications from being sent to your browsers. Turn
+the app back on in **Select apps** on the phone, which still shows its notifications as before.
+
 **Desktop notifications** are on by default and need the dashboard open in a tab. Turn
 them off in **Settings**.
 

@@ -425,6 +425,50 @@ class NotificationPublicationTest {
         }
 
     @Test
+    fun theFirstSyncOfABuildThatCanMuteTellsTheBrowserSoEvenIfNothingElseChanged() =
+        runBlocking {
+            val phone = ECKeyGenerator(Curve.P_256).keyID("phone").generate()
+            val browser = ECKeyGenerator(Curve.P_256).keyID("browser").generate()
+            var saved: JSONObject? = null
+            val checkpoint =
+                object : NotificationPublicationStore {
+                    override fun read() = saved?.let { JSONObject(it.toString()) }
+
+                    override fun write(value: JSONObject) {
+                        saved = JSONObject(value.toString())
+                    }
+                }
+            val snapshots = mutableListOf<JSONObject>()
+            val source = MirroringSource("a", "App", "Title", "First", 1)
+
+            suspend fun publish() =
+                NotificationPublication(checkpoint, now = { 1_000 }).publish(
+                    JSONObject().put("protocol", PairingProtocol.VERSION).put("origin", "https://skylab.example.ts.net")
+                        .put("owner", "owner").put("installation", "phone").put("epoch", 1).put("revision", snapshots.size + 1),
+                    recipients(listOf(browser)),
+                    listOf(source),
+                    "synced",
+                    phone.toECPrivateKey(),
+                    textKey = { "key-for-$it" },
+                ) { path, body ->
+                    val jws = body.getString("jws")
+                    if (path.endsWith("/snapshots")) snapshots.add(JSONObject(JWSObject.parse(jws).payload.toString()))
+                    JSONObject().put("jws", jws).put("acceptedAt", 1234)
+                }
+            publish()
+            // What the build before the update left behind.
+            val before = PairingProtocol.digest("synced:0+textKey:a:" + NotificationPublication().fingerprint(source))
+            saved!!.getJSONObject("committed").put("desired", before)
+            publish()
+            assertEquals(2, snapshots.size)
+            val details = JWEObject.parse(snapshots[1].getJSONArray("details").getJSONObject(0).getString("jwe"))
+            details.decrypt(ECDHDecrypter(browser.toECPrivateKey()))
+            assertEquals(true, JSONObject(details.payload.toString()).opt("mutes"))
+            publish()
+            assertEquals(2, snapshots.size)
+        }
+
+    @Test
     fun actualNimbusPublicationEncryptsContextAndContentAndSignsTheCompleteManifest() =
         runBlocking {
             val phone = ECKeyGenerator(Curve.P_256).keyID("test-phone").generate()

@@ -43,6 +43,11 @@ class MirroringRuntime private constructor(private val context: Context) {
     /** Advances when a text arrives. */
     val receivedTextVersion: StateFlow<Long> = mutableReceivedTextVersion
 
+    private val mutableMuteVersion = MutableStateFlow(0L)
+
+    /** Advances when a browser mutes an app. */
+    val muteVersion: StateFlow<Long> = mutableMuteVersion
+
     init {
         MirroringRecoveryWorker.scheduleRenewal(context)
         scope.launch {
@@ -171,13 +176,20 @@ class MirroringRuntime private constructor(private val context: Context) {
                     synced = synced,
                     elapsed = SystemClock::elapsedRealtime,
                 ) { after ->
-                    platform.collectTexts(after, received = { mutableReceivedTextVersion.update { it + 1 } }, dismissed = ::dismissed)
+                    platform.collectTexts(after, changed = ::browserAsked, mute = ::mute) { mutableReceivedTextVersion.update { it + 1 } }
                 }
             }
     }
 
-    /** A browser's dismissal needs a sync. It just came through the receiver, so a wait between retries is pointless. */
-    private fun dismissed() {
+    /** Turns an app off for a browser: on the main thread, like the owner's own choices, so neither overwrites the other. */
+    internal suspend fun mute(packageName: String) =
+        withContext(Dispatchers.Main.immediate) {
+            mirror.setAppSelected(packageName, false)
+            mutableMuteVersion.value++
+        }
+
+    /** What a browser asked for needs a sync. It just came through the receiver, so a wait between retries is pointless. */
+    private fun browserAsked() {
         scope.launch {
             mirror.retryNow()
             changed()

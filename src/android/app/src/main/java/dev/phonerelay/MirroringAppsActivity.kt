@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Phone-only settings. The inventory, icons and exclusions never go to the receiver. */
+/** The inventory, icons and exclusions never go to the receiver. A browser can turn an app off, but not on. */
 class MirroringAppsActivity : ComponentActivity() {
     private lateinit var runtime: MirroringRuntime
     private lateinit var list: ListView
@@ -43,7 +43,7 @@ class MirroringAppsActivity : ComponentActivity() {
     /** Opened as the setup guide's step: only **Continue** counts as having reviewed the apps. */
     private var setup = false
 
-    /** Every installed app with its current selection, and the ones the search shows. */
+    /** Every installed app, and the ones the search shows. */
     private var apps: List<MirroringAppSelection>? = null
     private var shown = emptyList<MirroringAppSelection>()
     private var query = ""
@@ -76,7 +76,7 @@ class MirroringAppsActivity : ComponentActivity() {
             val app = shown[position]
             val selected = list.isItemChecked(position)
             runtime.setAppSelected(app.packageName, selected)
-            remember(setOf(app.packageName), selected)
+            showSelection()
         }
         setup = intent.getBooleanExtra(SETUP, false)
         findViewById<View>(R.id.setup_progress).apply {
@@ -100,6 +100,7 @@ class MirroringAppsActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                launch { runtime.muteVersion.collect { showSelection() } }
                 runtime.inventoryVersion.collectLatest {
                     apps = null
                     show()
@@ -120,18 +121,14 @@ class MirroringAppsActivity : ComponentActivity() {
 
     /** Selects or deselects every app the search shows, in one saved change. */
     private fun setShown(selected: Boolean) {
-        val packages = shown.map { it.packageName }.toSet()
-        runtime.setAppsSelected(packages, selected)
-        remember(packages, selected)
+        runtime.setAppsSelected(shown.map { it.packageName }, selected)
+        showSelection()
     }
 
-    private fun remember(
-        packages: Set<String>,
-        selected: Boolean,
-    ) {
-        apps = apps?.map { if (it.packageName in packages) it.copy(selected = selected) else it }
-        shown = shown.map { if (it.packageName in packages) it.copy(selected = selected) else it }
-        shown.forEachIndexed { index, app -> list.setItemChecked(index, app.selected) }
+    /** Sets each switch to what is stored, which a browser may have changed since the list was read. */
+    private fun showSelection() {
+        val excluded = runtime.platform.excludedPackages
+        shown.forEachIndexed { index, app -> list.setItemChecked(index, app.packageName !in excluded) }
     }
 
     private fun show() {
@@ -140,7 +137,7 @@ class MirroringAppsActivity : ComponentActivity() {
         shown = all?.let { matchingApps(it, query) }.orEmpty()
         list.adapter = AppSelectionAdapter(this, shown.map { AppRow(it.appName, it.packageName) }, icons)
         list.clearChoices()
-        shown.forEachIndexed { index, app -> list.setItemChecked(index, app.selected) }
+        showSelection()
         list.isEnabled = all != null
         // An empty list would show its panel as a bare outline.
         list.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE

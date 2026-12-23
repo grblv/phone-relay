@@ -34,6 +34,13 @@ class TextCollectorTest {
     private val dismissed = mutableListOf<Pair<String, Long>>()
     private var snapshotDropsIt = false
 
+    /** The receiver's waiting mutes: ID to their listing. */
+    private val mutes = linkedMapOf<String, JSONObject>()
+
+    /** What the phone was asked to mute, and whether it has synced since. */
+    private val muted = mutableListOf<Pair<String, String>>()
+    private var syncedWithoutIt = false
+
     private val ports =
         object : TextCollectionPorts {
             override fun installation() =
@@ -58,6 +65,14 @@ class TextCollectorTest {
                 return snapshotDropsIt
             }
 
+            override suspend fun mute(
+                id: String,
+                appId: String,
+            ): Boolean {
+                muted.add(id to appId)
+                return syncedWithoutIt
+            }
+
             override fun receive(text: ReceivedText) {
                 received.add(text)
             }
@@ -77,6 +92,7 @@ class TextCollectorTest {
                         for (index in 0 until ids.length()) {
                             waiting.remove(ids.getString(index))
                             dismissals.remove(ids.getString(index))
+                            mutes.remove(ids.getString(index))
                         }
                         JSONObject().put("collected", true)
                     }
@@ -86,7 +102,7 @@ class TextCollectorTest {
                         JSONObject().put("version", "v1").put(
                             "texts",
                             JSONArray(waiting.map { (id, text) -> JSONObject().put("id", id).put("browserId", text.first) }),
-                        ).put("dismissals", JSONArray(dismissals.values))
+                        ).put("dismissals", JSONArray(dismissals.values)).put("mutes", JSONArray(mutes.values))
                 }
             }
         }
@@ -129,6 +145,8 @@ class TextCollectorTest {
             JSONObject().put("id", "dismissal").put("browserId", sealed.getString("browserId")).put("record", "chat")
                 .put("revision", 4).put("jwe", sealed.getString("dismissal"))
         snapshotDropsIt = true
+        mutes["mute"] =
+            JSONObject().put("id", "mute").put("browserId", sealed.getString("browserId")).put("jwe", sealed.getString("mute"))
         val dashboard =
             object : TextCollectionPorts by ports {
                 override fun installation() =
@@ -142,6 +160,7 @@ class TextCollectorTest {
         runBlocking { TextCollector(dashboard).collect() }
         assertEquals(" Zażółć 😀\n\"https://example.com\"\u0001 ", received.single().text)
         assertEquals(listOf("chat" to 4L), dismissed)
+        assertEquals(listOf("mute" to "chat-app"), muted)
         File(System.getenv("TEXT_OPENED_FILE")!!).writeText(received.single().text)
     }
 
@@ -275,5 +294,61 @@ class TextCollectorTest {
         assertEquals(Collected("v1", awaitsSync = true), collect())
         assertEquals(emptyList<Pair<String, Long>>(), dismissed)
         assertEquals(setOf("d"), dismissals.keys)
+    }
+
+    private fun mute(
+        id: String,
+        browserId: String = "laptop",
+        key: ByteArray = keys.getValue("laptop"),
+        change: JSONObject.() -> Unit = {},
+    ) {
+        val content =
+            JSONObject().put("protocol", PairingProtocol.VERSION).put("type", "mute")
+                .put("origin", "https://receiver.example.ts.net").put("owner", "owner").put("installation", "phone")
+                .put("browserId", browserId).put("id", id).put("appId", "chat-app").put("sentAt", now - 1_000).apply(change)
+        val jwe =
+            JWEObject(JWEHeader.Builder(JWEAlgorithm.DIR, EncryptionMethod.A256GCM).keyID(browserId).build(), Payload(content.toString()))
+                .apply { encrypt(DirectEncrypter(key)) }.serialize()
+        mutes[id] = JSONObject().put("id", id).put("browserId", browserId).put("jwe", jwe)
+    }
+
+    @Test
+    fun aMuteIsCarriedOutAndAcknowledgedOnlyOnceThePhoneHasSyncedSince() {
+        mute("m")
+        assertEquals(Collected("v1", awaitsSync = true), collect("v0"))
+        assertEquals(listOf("m" to "chat-app"), muted)
+        assertEquals(setOf("m"), mutes.keys)
+        syncedWithoutIt = true
+        assertEquals(Collected("v1"), collect())
+        assertEquals(emptySet<String>(), mutes.keys)
+    }
+
+    @Test
+    fun aMuteThatIsNotAuthenticIsNeitherCarriedOutNorAcknowledged() {
+        syncedWithoutIt = true
+        mute("other-key", key = keys.getValue("desktop"))
+        mute("dismissal") { put("type", "dismissal") }
+        mute("no-app") { remove("appId") }
+        mute("other-browser") { put("browserId", "desktop") }
+        mute("other-id") { put("id", "x") }
+        mute("other-phone") { put("installation", "tablet") }
+        mute("other-owner") { put("owner", "x") }
+        mute("other-receiver") { put("origin", "https://x.example.ts.net") }
+        mute("a-day-old") { put("sentAt", now - 24 * 3_600_000L) }
+        mute("undated") { remove("sentAt") }
+        val sent = mutes.keys.toSet()
+        mute("good")
+        collect()
+        assertEquals(listOf("good" to "chat-app"), muted)
+        assertEquals(sent, mutes.keys)
+    }
+
+    @Test
+    fun aMuteFromABrowserThisPhoneHasNotListedYetWaits() {
+        syncedWithoutIt = true
+        mute("m", browserId = "tablet", key = ByteArray(32) { 3 })
+        assertEquals(Collected("v1", awaitsSync = true), collect())
+        assertEquals(emptyList<Pair<String, String>>(), muted)
+        assertEquals(setOf("m"), mutes.keys)
     }
 }

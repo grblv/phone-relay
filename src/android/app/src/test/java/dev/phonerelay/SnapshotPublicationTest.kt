@@ -5,6 +5,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ComponentName
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
@@ -21,7 +23,12 @@ import com.nimbusds.jose.crypto.ECDSAVerifier
 import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.ECKey
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -59,6 +66,7 @@ class SnapshotPublicationTest {
 
     @Before
     fun installPairedPhone() {
+        MirroringRuntime::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
         SoftwareKeyStore.install()
         SoftwareKeyStore.entries["phone-relay-pairing-storage"] = SecretKeySpec(ByteArray(32) { 3 }, "AES")
         SoftwareKeyStore.entries["phone-relay-notification-checkpoint"] = SecretKeySpec(ByteArray(32) { 5 }, "AES")
@@ -216,18 +224,45 @@ class SnapshotPublicationTest {
         record: String,
         revision: Long,
     ) {
-        val content =
-            JSONObject().put("protocol", PairingProtocol.VERSION).put("type", "dismissal").put("origin", "https://$RECEIVER_HOST")
-                .put("owner", "owner").put("installation", "phone").put("browserId", "first").put("id", "dismissal")
-                .put("record", record).put("revision", revision).put("sentAt", System.currentTimeMillis())
-        val key =
-            Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(ByteArray(32) { 7 }, "HmacSHA256")) }
-                .doFinal("text-key:first".toByteArray())
-        val jwe =
-            JWEObject(JWEHeader.Builder(JWEAlgorithm.DIR, EncryptionMethod.A256GCM).keyID("first").build(), Payload(content.toString()))
-                .apply { encrypt(DirectEncrypter(key)) }.serialize()
+        val jwe = sealed("dismissal", "dismissal") { put("record", record).put("revision", revision) }
         receiver.dismissals["dismissal"] =
             JSONObject().put("id", "dismissal").put("browserId", "first").put("record", record).put("revision", revision).put("jwe", jwe)
+    }
+
+    /** What the paired browser seals with the key this phone gave it. */
+    private fun sealed(
+        type: String,
+        id: String,
+        change: JSONObject.() -> Unit,
+    ): String {
+        val content =
+            JSONObject().put("protocol", PairingProtocol.VERSION).put("type", type).put("origin", "https://$RECEIVER_HOST")
+                .put("owner", "owner").put("installation", "phone").put("browserId", "first").put("id", id)
+                .put("sentAt", System.currentTimeMillis()).apply(change)
+        return JWEObject(JWEHeader.Builder(JWEAlgorithm.DIR, EncryptionMethod.A256GCM).keyID("first").build(), Payload(content.toString()))
+            .apply { encrypt(DirectEncrypter(phoneHmac("text-key:first"))) }.serialize()
+    }
+
+    private fun phoneHmac(source: String): ByteArray =
+        Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(ByteArray(32) { 7 }, "HmacSHA256")) }.doFinal(source.toByteArray())
+
+    /** As browsers know [packageName] from its records. */
+    private fun appId(packageName: String) = phoneHmac("app:$packageName").joinToString("") { "%02x".format(it) }
+
+    /** A mute the paired browser left at the receiver. */
+    private fun leaveMute(
+        packageName: String = context.packageName,
+        id: String = "mute",
+    ) {
+        receiver.mutes[id] =
+            JSONObject().put("id", id).put("browserId", "first").put("jwe", sealed("mute", id) { put("appId", appId(packageName)) })
+    }
+
+    /** Collects as the runtime does, and returns how often that asked for a sync. */
+    private fun collect(mirror: NotificationMirroring): Int {
+        var asked = 0
+        runBlocking { platform.collectTexts(null, changed = { asked++ }, mute = { mirror.setAppSelected(it, false) }) {} }
+        return asked
     }
 
     private fun titles() = platform.listener!!.activeNotifications.map { it.notification.extras.getString("android.title") }
@@ -305,11 +340,11 @@ class SnapshotPublicationTest {
         platform = AndroidMirroringPlatform(context)
         platform.listener = listener
         leaveDismissal(record, 8)
-        runBlocking { platform.collectTexts(null) {} }
+        runBlocking { platform.collectTexts(null, mute = {}) {} }
         assertEquals(emptyList<String>(), titles())
         assertEquals(setOf("dismissal"), receiver.dismissals.keys)
         sync(NotificationMirroring(platform))
-        runBlocking { platform.collectTexts(null) {} }
+        runBlocking { platform.collectTexts(null, mute = {}) {} }
         assertEquals(emptySet<String>(), receiver.dismissals.keys)
     }
 
@@ -342,14 +377,14 @@ class SnapshotPublicationTest {
         val mirror = NotificationMirroring(platform)
         val record = sync(mirror).single()
         leaveDismissal(record, 8)
-        runBlocking { platform.collectTexts(null) {} }
+        runBlocking { platform.collectTexts(null, mute = {}) {} }
         val lock = ShadowPowerManager.getLatestWakeLock()!!
         assertTrue(lock.isHeld)
         // Another listing handled before that sync doesn't end it.
-        runBlocking { platform.collectTexts(null) {} }
+        runBlocking { platform.collectTexts(null, mute = {}) {} }
         assertTrue(lock.isHeld)
         sync(mirror)
-        runBlocking { platform.collectTexts(null) {} }
+        runBlocking { platform.collectTexts(null, mute = {}) {} }
         assertEquals(emptySet<String>(), receiver.dismissals.keys)
         assertFalse(lock.isHeld)
     }
@@ -414,6 +449,195 @@ class SnapshotPublicationTest {
         assertEquals(emptyList<PushedText>(), runBlocking { platform.pushedTexts() })
     }
 
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun aMuteTurnsTheAppOffAndIsAcknowledgedOnceASyncLeavesAllOfItsRecordsOut() {
+        platform.enabled = true
+        post(1) { setContentTitle("Ana") }
+        post(2) { setContentTitle("Song").setOngoing(true) }
+        val mirror = NotificationMirroring(platform)
+        assertEquals(2, sync(mirror).size)
+        leaveMute()
+        assertEquals(1, collect(mirror))
+        assertEquals(setOf(context.packageName), platform.excludedPackages)
+        // Saved, not only in memory, before the receiver forgets the mute.
+        assertEquals(setOf(context.packageName), AndroidMirroringPlatform(context).excludedPackages)
+        assertEquals(setOf("mute"), receiver.mutes.keys)
+        val lock = ShadowPowerManager.getLatestWakeLock()!!
+        assertTrue(lock.isHeld)
+
+        receiver.onSnapshot = { throw IOException("Synthetic offline receiver") }
+        runBlocking { mirror.sourceChanged() }
+        assertEquals(0, collect(mirror))
+        assertEquals(setOf("mute"), receiver.mutes.keys)
+
+        receiver.onSnapshot = {}
+        mirror.syncNow()
+        assertEquals(emptyList<String>(), sync(mirror))
+        assertEquals(0, collect(mirror))
+        assertEquals(emptySet<String>(), receiver.mutes.keys)
+        assertFalse(lock.isHeld)
+        // The phone itself still shows them.
+        assertEquals(setOf("Ana", "Song"), titles().toSet())
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun anAppTurnedOnAgainStaysOnThoughItsMuteStillWaits() {
+        platform.enabled = true
+        post(1) { setContentTitle("Ana") }
+        val mirror = NotificationMirroring(platform)
+        val record = sync(mirror).single()
+        leaveMute()
+        collect(mirror)
+        mirror.setAppSelected(context.packageName, true)
+        assertEquals(0, collect(mirror))
+        assertEquals(emptySet<String>(), platform.excludedPackages)
+        assertEquals(setOf("mute"), receiver.mutes.keys)
+        assertEquals(listOf(record), sync(mirror))
+        collect(mirror)
+        assertEquals(emptySet<String>(), receiver.mutes.keys)
+
+        // The acknowledgement was lost, so the receiver lists it again.
+        leaveMute()
+        assertEquals(0, collect(mirror))
+        assertEquals(emptySet<String>(), platform.excludedPackages)
+        assertEquals(emptySet<String>(), receiver.mutes.keys)
+        // Muting it anew works.
+        leaveMute(id = "another")
+        collect(mirror)
+        assertEquals(setOf(context.packageName), platform.excludedPackages)
+    }
+
+    @Test
+    fun aMuteForAnAppThatIsNotInstalledChangesNothingAndIsAcknowledged() {
+        platform.enabled = true
+        val mirror = NotificationMirroring(platform)
+        sync(mirror)
+        leaveMute("com.example.gone")
+        // The receiver may still hold what the app showed before it was removed, so this waits for a sync too.
+        assertEquals(1, collect(mirror))
+        assertEquals(setOf("mute"), receiver.mutes.keys)
+        sync(mirror)
+        assertEquals(0, collect(mirror))
+        assertEquals(emptySet<String>(), platform.excludedPackages)
+        assertEquals(emptySet<String>(), receiver.mutes.keys)
+    }
+
+    @Test
+    fun mutesInOneListingTurnOffAppsThatHaveNoNotification() {
+        platform.enabled = true
+        val apps = setOf("com.example.camera", "com.example.maps")
+        apps.forEach { shadowOf(context.packageManager).installPackage(installed(it)) }
+        val mirror = NotificationMirroring(platform)
+        sync(mirror)
+        apps.forEach { leaveMute(it, id = it.substringAfterLast('.')) }
+        collect(mirror)
+        assertEquals(apps, platform.excludedPackages)
+        sync(mirror)
+        collect(mirror)
+        assertEquals(emptySet<String>(), receiver.mutes.keys)
+    }
+
+    private fun installed(name: String) =
+        PackageInfo().apply {
+            packageName = name
+            applicationInfo = ApplicationInfo().apply { packageName = name }
+        }
+
+    @Test
+    fun aMuteCutOffWhileItTurnsTheAppOffIsStillCarriedOutOnlyOnce() {
+        platform.enabled = true
+        val mirror = NotificationMirroring(platform)
+        sync(mirror)
+        var asked = 0
+        runBlocking {
+            lateinit var collecting: Job
+
+            suspend fun turnOff(packageName: String) =
+                withContext(Dispatchers.IO) {
+                    mirror.setAppSelected(packageName, false)
+                    // The screen turns off here, with Sync only while unlocked on.
+                    collecting.cancel()
+                }
+            collecting =
+                launch(start = CoroutineStart.LAZY) { platform.mute("mute", { context.packageName }, ::turnOff) { asked++ } }
+            collecting.join()
+        }
+        assertEquals(setOf(context.packageName), platform.excludedPackages)
+        assertEquals(1, asked)
+        mirror.setAppSelected(context.packageName, true)
+        leaveMute()
+        collect(mirror)
+        assertEquals(emptySet<String>(), platform.excludedPackages)
+    }
+
+    @Test
+    fun aMuteForAnAppThatIsAlreadyOffKeepsItOffAndIsAcknowledgedAfterTheNextSync() {
+        platform.enabled = true
+        val mirror = NotificationMirroring(platform)
+        mirror.setAppSelected(context.packageName, false)
+        sync(mirror)
+        leaveMute()
+        assertEquals(1, collect(mirror))
+        sync(mirror)
+        collect(mirror)
+        assertEquals(setOf(context.packageName), platform.excludedPackages)
+        assertEquals(emptySet<String>(), receiver.mutes.keys)
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun aSyncThatReadTheNotificationsBeforeAMuteDoesNotSettleIt() {
+        platform.enabled = true
+        post(1) { setContentTitle("Ana") }
+        val mirror = NotificationMirroring(platform)
+
+        fun mute() = runBlocking { platform.mute("mute", { context.packageName }, { mirror.setAppSelected(it, false) }) {} }
+        // The receiver takes this snapshot, which still has the app's record.
+        receiver.onSnapshot = { assertFalse(mute()) }
+        runBlocking { mirror.sourceChanged() }
+        assertEquals(1, verified(receiver.snapshots.single()).getJSONArray("records").length())
+        receiver.onSnapshot = {}
+        assertFalse(mute())
+        assertEquals(emptyList<String>(), sync(mirror))
+        assertTrue(mute())
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun aMuteReachesALockedPhoneAndKeepsTheOwnersChangeMadeAtTheSameTime() {
+        runCatching { WorkManager.initialize(context, Configuration.Builder().build()) }
+        shadowOf(context).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        saveIdentity { put(PairingProtocol.SIGNS_WHILE_LOCKED, true) }
+        val listener = platform.listener
+        val runtime = MirroringRuntime.get(context)
+        platform = runtime.platform
+        platform.listener = listener
+        platform.enabled = true
+        phone(interactive = false, locked = true)
+
+        fun passUntil(done: () -> Boolean) =
+            repeat(500) {
+                if (!done()) {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                    Thread.sleep(20)
+                }
+            }
+        post(1) { setContentTitle("Ana") }
+        leaveMute()
+        runtime.changed()
+        // The mute waits for the main thread, where the owner's change comes first.
+        passUntil { receiver.requests.contains("/api/mirroring/texts") }
+        runtime.setAppSelected("com.example.other", false)
+        passUntil { receiver.mutes.isEmpty() }
+        assertEquals(emptySet<String>(), receiver.mutes.keys)
+        assertEquals(setOf(context.packageName, "com.example.other"), platform.excludedPackages)
+        assertEquals(0, verified(receiver.snapshots.last()).getJSONArray("records").length())
+        assertEquals(1, context.getSystemService(NotificationManager::class.java).activeNotifications.size)
+        platform.enabled = false
+    }
+
     /** The phone's screen and lock, as Android reports them. */
     private fun phone(
         interactive: Boolean,
@@ -447,7 +671,7 @@ class SnapshotPublicationTest {
     fun aListingFromTheReceiverKeepsTheProcessorAwakeOnlyWhileItIsHandled() {
         platform.enabled = true
         assertEquals(null, ShadowPowerManager.getLatestWakeLock())
-        assertEquals(Collected("v1"), runBlocking { platform.collectTexts(null) {} })
+        assertEquals(Collected("v1"), runBlocking { platform.collectTexts(null, mute = {}) {} })
         val lock = ShadowPowerManager.getLatestWakeLock()!!
         assertEquals(1, shadowOf(lock).timesHeld)
         // Nothing to handle, as when a hold ends unchanged every 10 minutes.
@@ -485,6 +709,9 @@ private class PublicationReceiver(
 
     /** Waiting dismissals: ID to their listing. */
     val dismissals = linkedMapOf<String, JSONObject>()
+
+    /** Waiting mutes: ID to their listing. */
+    val mutes = linkedMapOf<String, JSONObject>()
     var onRecord: () -> Unit = {}
     var onApproval: () -> Unit = {}
     var onSnapshot: () -> Unit = {}
@@ -530,11 +757,14 @@ private class PublicationReceiver(
                 JSONObject().put("jws", jws).put("acceptedAt", 1_234L)
             }
             "/api/mirroring/texts" ->
-                JSONObject().put("texts", JSONArray()).put("dismissals", JSONArray(dismissals.values))
-                    .put("version", if (dismissals.isEmpty()) "v1" else "v2")
+                JSONObject().put("texts", JSONArray()).put("dismissals", JSONArray(dismissals.values)).put("mutes", JSONArray(mutes.values))
+                    .put("version", if (dismissals.isEmpty() && mutes.isEmpty()) "v1" else "v2")
             "/api/mirroring/texts/collected" -> {
                 val ids = JSONObject(JWSObject.parse(JSONObject(body).getString("jws")).payload.toString()).getJSONArray("ids")
-                (0 until ids.length()).forEach { dismissals.remove(ids.getString(it)) }
+                (0 until ids.length()).forEach {
+                    dismissals.remove(ids.getString(it))
+                    mutes.remove(ids.getString(it))
+                }
                 JSONObject().put("collected", true)
             }
             else -> error("Unexpected receiver route $path")

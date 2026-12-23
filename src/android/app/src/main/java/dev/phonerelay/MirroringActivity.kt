@@ -62,6 +62,7 @@ class MirroringActivity : ComponentActivity() {
         val progress = findViewById<TestProgressView>(R.id.mirroring_test_progress)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { runtime.muteVersion.collect { showApps() } }
                 combine(
                     runtime.mirror.status,
                     AndroidPhoneSecurityReset.get(applicationContext).status,
@@ -82,6 +83,11 @@ class MirroringActivity : ComponentActivity() {
         // Access and app selection change on other screens.
         findViewById<SettingItem>(R.id.mirroring_access)
             .setSubtitle(if (runtime.platform.hasAccess()) R.string.mirroring_access_on else R.string.mirroring_access_off)
+        showApps()
+        showUnlockedOnly()
+    }
+
+    private fun showApps() {
         val excluded = runtime.platform.excludedPackages.size
         findViewById<SettingItem>(R.id.mirroring_apps).setSubtitle(
             if (excluded == 0) {
@@ -92,7 +98,6 @@ class MirroringActivity : ComponentActivity() {
                 resources.getQuantityString(R.plurals.mirroring_apps_excluded, excluded, excluded)
             },
         )
-        showUnlockedOnly()
     }
 
     private fun run(action: HomeAction) {

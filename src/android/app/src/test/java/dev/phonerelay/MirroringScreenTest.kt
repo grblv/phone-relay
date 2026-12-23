@@ -12,6 +12,7 @@ import android.widget.Button
 import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
@@ -19,10 +20,12 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.materialswitch.MaterialSwitch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -184,6 +187,27 @@ class MirroringScreenTest {
         }
 
     @Test
+    fun theAppsRowCountsMutedAppsAlsoWhenABrowserMutesOneMeanwhile() =
+        withScreen(MirroringActivity::class.java) { activity ->
+            val runtime = MirroringRuntime.get(context)
+            val apps = listOf("com.example.a", "com.example.b", "com.example.c")
+
+            fun subtitle(): String {
+                idle()
+                return activity.findViewById<View>(R.id.mirroring_apps).findViewById<TextView>(R.id.setting_subtitle).text.toString()
+            }
+            try {
+                assertEquals("All apps selected", subtitle())
+                runBlocking { runtime.mute(apps[0]) }
+                assertEquals("1 app muted", subtitle())
+                runBlocking { apps.forEach { runtime.mute(it) } }
+                assertEquals("3 apps muted", subtitle())
+            } finally {
+                runtime.setAppsSelected(apps, true)
+            }
+        }
+
+    @Test
     fun appSelectionShowsOneLineOfGuidanceAndEachAppAsASwitch() =
         withScreen(MirroringAppsActivity::class.java) { activity ->
             val guidance = activity.findViewById<TextView>(R.id.mirroring_apps_summary)
@@ -268,6 +292,33 @@ class MirroringScreenTest {
                 idle()
                 assertEquals(emptySet<String>(), runtime.platform.excludedPackages)
                 assertTrue(checked("Calendar"))
+
+                // A browser mutes an app while the owner is searching.
+                activity.findViewById<EditText>(R.id.mirroring_apps_search).setText(" CA")
+                idle()
+                val adapter = list.adapter
+                runBlocking { runtime.mute("com.example.camera") }
+                idle()
+                assertFalse(checked("Camera"))
+                assertTrue(checked("Calendar"))
+                // The same rows, so the list keeps its place.
+                assertSame(adapter, list.adapter)
+                assertEquals(listOf("Calendar", "Camera"), shown())
+                runtime.setAppSelected("com.example.camera", true)
+                activity.findViewById<EditText>(R.id.mirroring_apps_search).setText("")
+                idle()
+
+                // And while the owner has scrolled down.
+                list.layoutParams = list.layoutParams.apply { height = 1 }.also { (it as? LinearLayout.LayoutParams)?.weight = 0f }
+                idle()
+                list.setSelection(2)
+                idle()
+                assertEquals(2, list.firstVisiblePosition)
+                runBlocking { runtime.mute("com.example.camera") }
+                idle()
+                assertFalse(checked("Camera"))
+                assertEquals(2, list.firstVisiblePosition)
+                runtime.setAppSelected("com.example.camera", true)
 
                 // A row shows its app's icon once it has loaded off the main thread, and none if the app has none.
                 fun icon(name: String) = list.adapter.getView(shown().indexOf(name), null, list).findViewById<ImageView>(R.id.app_icon)

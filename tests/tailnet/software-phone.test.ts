@@ -16,7 +16,11 @@ import {
 import type { PairedBrowser } from '../../src/web/mirroringPairing.js';
 import { MirroringLifetime } from '../../src/web/mirroringLifetime.js';
 import { ReceiverError } from '../../src/web/mirroringRequest.js';
-import { sealDismissal, sealText } from '../../src/web/textToPhone.js';
+import {
+  sealDismissal,
+  sealMute,
+  sealText,
+} from '../../src/web/textToPhone.js';
 import type { SentText, SentTextStore } from '../../src/web/sentTexts.js';
 import { softwarePhone, type SoftwarePhone } from './softwarePhone.js';
 
@@ -937,9 +941,24 @@ test.runIf(process.env.TEXT_INTEROP_FILE)(
       { record: 'chat', revision: 4 },
       Date.now(),
     );
+    const mute = await sealMute(
+      profile,
+      textKey,
+      'mute',
+      'chat-app',
+      Date.now(),
+    );
     await writeFile(
       process.env.TEXT_INTEROP_FILE!,
-      JSON.stringify({ origin, owner, browserId, textKey, jwe, dismissal }),
+      JSON.stringify({
+        origin,
+        owner,
+        browserId,
+        textKey,
+        jwe,
+        dismissal,
+        mute,
+      }),
     );
   },
 );
