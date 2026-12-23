@@ -85,12 +85,14 @@ const synced = (...records: NotificationContent[]): NotificationView => ({
 function dashboard(first: NotificationView) {
   let view: MirroringView;
   let dismissals: MirroringView['dismissals'] = [];
+  let mutes: MirroringView['mutes'] = [];
   const set = (notifications: NotificationView) => {
     view = {
       pairing: { status: 'paired', phoneEnrolled: true },
       notifications,
       texts: { canPush: false, items: [] },
       dismissals,
+      mutes,
     };
   };
   set(first);
@@ -104,6 +106,11 @@ function dashboard(first: NotificationView) {
     // The receiver lists the dismissal at once, as for the tab that sent it.
     dismiss: async ({ id, revision }: { id: string; revision: number }) => {
       dismissals = [...dismissals, { record: id, revision }];
+      set(view.notifications);
+      for (const listener of listeners) listener();
+    },
+    mute: async (appId: string) => {
+      mutes = [...mutes, appId];
       set(view.notifications);
       for (const listener of listeners) listener();
     },
@@ -168,6 +175,24 @@ test('a desktop notification goes when the phone’s does, and when the list is 
   expect([a!.open, b!.open]).toEqual([false, true]);
   show({ status: 'unpaired', records: [] });
   expect(b!.open).toBe(false);
+});
+
+test('muting an app closes its desktop notifications and shows no new ones', () => {
+  const show = dashboard(synced());
+  const records = [
+    item('a', { appId: 'chat' }),
+    item('b', { appId: 'chat' }),
+    item('c', { appId: 'mail', appName: 'Mail' }),
+  ];
+  show({ ...synced(...records), canMute: true });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Mute Chat' })[0]!);
+  fireEvent.click(screen.getByRole('button', { name: 'Mute' }));
+  expect(Desktop.shown.map(({ open }) => open)).toEqual([false, false, true]);
+  show({
+    ...synced(...records, item('d', { appId: 'chat' })),
+    canMute: true,
+  });
+  expect(Desktop.shown).toHaveLength(3);
 });
 
 test('dismissing an item closes its desktop notification', () => {

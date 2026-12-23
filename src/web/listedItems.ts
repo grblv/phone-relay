@@ -12,6 +12,8 @@ export type ListedItem = {
   readonly revision: number;
   /** The phone can dismiss it. */
   readonly dismissable: boolean;
+  /** The app the phone can mute, when it names one. */
+  readonly appId?: string;
   /** The app's name, or what stands in for it. */
   readonly name: string;
   /** Names the item in its buttons. */
@@ -34,8 +36,9 @@ export type ListedItem = {
 
 /** What the dashboard lists, newest first, and what it leaves out. */
 export function listedItems(
-  { status, records, omitted = 0 }: NotificationView,
+  { status, records, omitted = 0, canMute }: NotificationView,
   dismissals: readonly WaitingDismissal[] = [],
+  mutes: readonly string[] = [],
 ) {
   // A dismissed notification still covers its group's summary, as on the phone.
   const uncovered =
@@ -47,6 +50,7 @@ export function listedItems(
   // The phone gives changed content a new revision, and sometimes unchanged content too; either way the item returns.
   const listed = uncovered.filter(
     (record) =>
+      !(record.appId && mutes.includes(record.appId)) &&
       !dismissals.some(
         (dismissal) =>
           dismissal.record === record.id &&
@@ -60,7 +64,10 @@ export function listedItems(
           b.notificationTime - a.notificationTime ||
           (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
       )
-      .map(listedItem),
+      .map((record) => ({
+        ...listedItem(record),
+        appId: canMute && record.appId ? record.appId : undefined,
+      })),
     /** Older notifications the phone left out, and how many of the newest it had room for beside every pushed text. */
     omitted,
     newest:

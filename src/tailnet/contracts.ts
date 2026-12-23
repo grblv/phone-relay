@@ -106,6 +106,8 @@ export type PairingSession = {
   texts?: TextToPhone[];
   /** This browser's dismissals that the phone has not collected; absent from older receivers. */
   dismissals?: WaitingDismissal[];
+  /** This browser's mutes that the phone has not collected, to open again; absent from older receivers. */
+  mutes?: WaitingMute[];
   /** Change marker that `after=` waits on. */
   version: string;
 };
@@ -120,6 +122,7 @@ export type WaitingTexts = {
     browserId: string;
     jwe: string;
   })[];
+  mutes: (WaitingMute & { browserId: string })[];
   version: string;
 };
 /** A record the owner dismissed, at the revision they saw. */
@@ -129,6 +132,19 @@ export type DismissalContent = Omit<TextToPhoneContent, 'type' | 'text'> &
   WaitingDismissal & { type: 'dismissal' };
 export const dismissalLimits = {
   /** Dismissals one browser may have waiting: a snapshot holds no more records. */
+  waiting: 200,
+  /** Fits the content's identifiers with room to spare. */
+  jweCharacters: 2_000,
+} as const;
+/** A mute as the receiver knows it: which app it names is only inside `jwe`. */
+export type WaitingMute = { id: string; jwe: string };
+/** What a mute's JWE holds, sealed like a text with the browser's text key. `appId` is the one its records carry. */
+export type MuteContent = Omit<TextToPhoneContent, 'type' | 'text'> & {
+  type: 'mute';
+  appId: string;
+};
+export const muteLimits = {
+  /** Mutes one browser may have waiting. */
   waiting: 200,
   /** Fits the content's identifiers with room to spare. */
   jweCharacters: 2_000,
@@ -191,7 +207,7 @@ export const notificationLimits = {
   stagingLifetimeMs: 60 * 60_000,
   snapshotLifetimeMs: 24 * 60 * 60_000,
 } as const;
-/** The phone's `/texts?after=` wait, held whenever it may sync, locked too, so a text or a dismissal arrives at once. */
+/** The phone's `/texts?after=` wait, held whenever it may sync, locked too, so a text, a dismissal or a mute arrives at once. */
 export const phoneWait = {
   /** Longest time the receiver holds an unchanged listing; the phone's read timeout adds a margin. */
   holdMs: 10 * 60_000,
@@ -232,6 +248,8 @@ export type NotificationDetails = NotificationContext & {
   omitted: number;
   /** This browser's key for text to the phone, 32 bytes as base64url; absent from older phones. */
   textKey?: string;
+  /** True when the phone can mute an app for a browser; absent from older phones, which can't. */
+  mutes?: boolean;
 };
 export type NotificationCleanup = NotificationContext & {
   type: 'notification-cleanup';

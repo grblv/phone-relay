@@ -34,6 +34,8 @@ export type NotificationView = {
   readonly records: readonly Readonly<NotificationContent>[];
   readonly acceptedAt?: number;
   readonly omitted?: number;
+  /** The phone can mute an app for this browser. */
+  readonly canMute?: boolean;
   /** Only while `unavailable`. */
   readonly failure?: CheckFailure;
 };

@@ -2,6 +2,7 @@ import { base64url, compactDecrypt, CompactEncrypt } from 'jose';
 import {
   protocol,
   type DismissalContent,
+  type MuteContent,
   type TextToPhone,
   type TextToPhoneContent,
   type WaitingDismissal,
@@ -63,6 +64,27 @@ export function sealDismissal(
   } satisfies DismissalContent);
 }
 
+/** Sealed like a text, so the receiver can't tell which app `appId` is. */
+export function sealMute(
+  profile: PairedBrowser,
+  key: string,
+  id: string,
+  appId: string,
+  sentAt: number,
+) {
+  return seal(profile, key, {
+    protocol,
+    type: 'mute',
+    origin: profile.origin,
+    owner: profile.owner,
+    installation: profile.installation,
+    browserId: profile.browserId,
+    id,
+    appId,
+    sentAt,
+  } satisfies MuteContent);
+}
+
 function seal(profile: PairedBrowser, key: string, content: object) {
   return new CompactEncrypt(new TextEncoder().encode(JSON.stringify(content)))
     .setProtectedHeader({ alg: 'dir', enc: 'A256GCM', kid: profile.browserId })
@@ -71,13 +93,24 @@ function seal(profile: PairedBrowser, key: string, content: object) {
 
 /** Reads back a text this browser sealed. */
 export async function openText(key: string, id: string, jwe: string) {
+  return (await open<TextToPhoneContent>(key, id, jwe)).text;
+}
+
+/** Reads back which app a mute that this browser sealed names. */
+export async function openMute(key: string, id: string, jwe: string) {
+  return (await open<MuteContent>(key, id, jwe)).appId;
+}
+
+async function open<T extends { id: string }>(
+  key: string,
+  id: string,
+  jwe: string,
+) {
   const { plaintext } = await compactDecrypt(jwe, base64url.decode(key), {
     keyManagementAlgorithms: ['dir'],
     contentEncryptionAlgorithms: ['A256GCM'],
   });
-  const content = JSON.parse(
-    new TextDecoder().decode(plaintext),
-  ) as TextToPhoneContent;
+  const content = JSON.parse(new TextDecoder().decode(plaintext)) as T;
   if (content.id !== id) throw new Error('Another text was returned.');
-  return content.text;
+  return content;
 }

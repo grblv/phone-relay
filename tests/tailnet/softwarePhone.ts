@@ -157,6 +157,8 @@ export async function softwarePhone(
       overrides: Overrides = {},
       /** Each browser's key for text to the phone, sent in the snapshot's encrypted details. */
       textKeys?: Record<string, string>,
+      /** More for those details, such as what this phone supports. */
+      details: Overrides = {},
     ) {
       const context = {
         ...scope,
@@ -214,6 +216,7 @@ export async function softwarePhone(
                       type: 'notification-details',
                       omitted: 0,
                       textKey: textKeys[browserId],
+                      ...details,
                     }),
                   ),
                 )

@@ -35,7 +35,9 @@ import { SentTexts, type SentTextStore } from './sentTexts.js';
 import { SnapshotReader } from './snapshotReader.js';
 import {
   openText,
+  openMute,
   sealDismissal,
+  sealMute,
   sealText,
   type TextItem,
   type TextsView,
@@ -44,7 +46,7 @@ import { waitForChanges, type WaitEvent } from './versionWait.js';
 
 type Vault = Pick<BrowserPairingVault, 'load' | 'save' | 'forget' | 'onChange'>;
 /**
- * A session and when this tab began reading it: `startedAt` is counted together with its accepted dismissals, and
+ * A session and when this tab began reading it: `startedAt` is counted together with its accepted requests, and
  * `accepted` holds the texts the receiver had taken by then.
  */
 type ReadSession = PairingSession & {
@@ -64,6 +66,8 @@ export type MirroringView = Readonly<{
   texts: TextsView;
   /** Records this browser asked the phone to dismiss, which it hasn't yet. */
   dismissals: readonly WaitingDismissal[];
+  /** Apps this browser asked the phone to mute, which it hasn't yet, by `appId`. */
+  mutes: readonly string[];
   /** The dashboard the receiver serves now: null when it names none, undefined before the first answer. */
   dashboard?: string | null;
   /** The receiver's own build, when it names one. */
@@ -108,6 +112,7 @@ const empty: MirroringView = {
   notifications: { status: 'unpaired', records: [] },
   texts: { canPush: false, items: [] },
   dismissals: [],
+  mutes: [],
 };
 /** How long session requests must keep failing before the view says so, so that a short drop shows nothing. */
 const failureGraceMs = 10_000;
@@ -141,6 +146,7 @@ export class MirroringLifetime {
     notifications: { status: 'loading', records: [] },
     texts: empty.texts,
     dismissals: empty.dismissals,
+    mutes: empty.mutes,
   });
   private vault?: Vault;
   private stopChange?: () => void;
@@ -167,12 +173,20 @@ export class MirroringLifetime {
     string,
     { dismissal: WaitingDismissal; takenAt?: number }
   >();
+  /** The dismissals the last session listed. */
+  private listedDismissals: readonly WaitingDismissal[] = [];
+  /** Mutes sent from this tab that no session has listed yet, by `appId`, and when the receiver took them. */
+  private readonly sentMutes = new Map<string, { takenAt?: number }>();
+  /** The apps whose mutes the last session listed, by `appId`. */
+  private listedMutes: readonly string[] = [];
+  /** The apps named by the listed mutes this tab has opened, by the mute's ID. */
+  private readonly knownMutes = new Map<string, string>();
   private readonly sentTexts: SentTexts;
   /** Texts this tab is pushing, until the receiver has answered or the owner withdraws them. */
   private readonly pushing = new Set<string>();
   /** Texts the receiver took from this tab, until a session read since then has been listed. */
   private readonly unsettledTexts = new Set<string>();
-  /** Orders session reads and accepted dismissals. */
+  /** Orders session reads and accepted dismissals and mutes. */
   private order = 0;
   /** The receiver's last browser-scoped session version, and the browser ID it belongs to. */
   private version?: { browserId: string; value: string };
@@ -247,6 +261,10 @@ export class MirroringLifetime {
     this.pushing.clear();
     this.unsettledTexts.clear();
     this.sentDismissals.clear();
+    this.listedDismissals = [];
+    this.sentMutes.clear();
+    this.listedMutes = [];
+    this.knownMutes.clear();
     this.checkChain = { failed: false };
     this.loopChain = { failed: false };
     this.snapshots.clear('unpaired');
@@ -254,6 +272,7 @@ export class MirroringLifetime {
       pairing: empty.pairing,
       texts: empty.texts,
       dismissals: empty.dismissals,
+      mutes: empty.mutes,
       ...(this.debugConnection ? { connectionDebug: undefined } : {}),
     });
   }
@@ -697,8 +716,15 @@ export class MirroringLifetime {
             }
             this.assert(epoch);
           },
+          // Hidden first, or a reload would flash their cards. The rest return once the new records are shown.
+          beforeShow: async (key) => {
+            const waiting = await this.waitingMutes(epoch, session, key);
+            this.assert(epoch);
+            this.showMutes([...this.view.mutes, ...waiting]);
+          },
         },
       });
+      await this.settleMutes(epoch, session);
       await this.showTexts(epoch, profile, session);
       this.showDismissals(session);
       if (result === 'read' && this.current(epoch))
@@ -823,12 +849,49 @@ export class MirroringLifetime {
     for (const [sent, { takenAt = startedAt }] of this.sentDismissals)
       if (marks.has(sent) || !current.has(sent) || takenAt < startedAt)
         this.sentDismissals.delete(sent);
+    this.listedDismissals = listed;
+    this.showWaitingDismissals();
+  }
+  private showWaitingDismissals() {
     const dismissals = [
-      ...listed,
+      ...this.listedDismissals,
       ...[...this.sentDismissals.values()].map(({ dismissal }) => dismissal),
     ];
     if (JSON.stringify(dismissals) !== JSON.stringify(this.view.dismissals))
       this.show({ dismissals });
+  }
+  /** The apps named by the mutes the receiver holds for the phone. One that can't be opened hides nothing. */
+  private async waitingMutes(
+    epoch: number,
+    { mutes = [] }: ReadSession,
+    key = this.snapshots.textKey,
+  ) {
+    await Promise.all(
+      mutes.map(async ({ id, jwe }) => {
+        if (this.knownMutes.has(id) || !key) return;
+        try {
+          const appId = await openMute(key, id, jwe);
+          if (this.current(epoch)) this.knownMutes.set(id, appId);
+        } catch {}
+      }),
+    );
+    return mutes.flatMap(({ id }) => this.knownMutes.get(id) ?? []);
+  }
+  /** Hides the apps whose mutes still wait, by the same ordering as dismissals; the others are listed again. */
+  private async settleMutes(epoch: number, session: ReadSession) {
+    const waiting = await this.waitingMutes(epoch, session);
+    if (!this.current(epoch)) return;
+    const { startedAt } = session;
+    for (const [appId, { takenAt = startedAt }] of this.sentMutes)
+      if (waiting.includes(appId) || takenAt < startedAt)
+        this.sentMutes.delete(appId);
+    this.listedMutes = waiting;
+    this.showMutes([...waiting, ...this.sentMutes.keys()]);
+  }
+  private showMutes(appIds: readonly string[]) {
+    const mutes = [...new Set(appIds)];
+    if (JSON.stringify(mutes) !== JSON.stringify(this.view.mutes))
+      this.show({ mutes });
   }
   /** What sealing for the phone needs. After a sleep, that includes reading the receiver's time again. */
   private async sealing(epoch: number) {
@@ -881,11 +944,40 @@ export class MirroringLifetime {
       });
       sent.takenAt = ++this.order;
     } catch (error) {
-      this.sentDismissals.delete(mark);
-      if (this.current(epoch))
-        this.show({
-          dismissals: this.view.dismissals.filter((item) => item !== dismissal),
-        });
+      if (this.current(epoch)) {
+        // Only the answer was lost: the receiver has it.
+        if (
+          this.listedDismissals.some(
+            (item) => item.record === record && item.revision === revision,
+          )
+        )
+          return;
+        this.sentDismissals.delete(mark);
+        this.showWaitingDismissals();
+      }
+      throw error;
+    }
+  };
+  /** Asks the phone to mute the app. All of its cards go at once. */
+  mute = async (appId: string) => {
+    const epoch = this.epoch;
+    const sent: { takenAt?: number } = {};
+    this.sentMutes.set(appId, sent);
+    this.showMutes([...this.view.mutes, appId]);
+    try {
+      const { profile, key, now } = await this.sealing(epoch);
+      const id = crypto.randomUUID();
+      const jwe = await sealMute(profile, key, id, appId, now);
+      const { browserId } = profile;
+      await this.send(epoch, '/mutes', { browserId, id, jwe });
+      sent.takenAt = ++this.order;
+    } catch (error) {
+      if (this.current(epoch)) {
+        // Only the answer was lost: the receiver has it.
+        if (this.listedMutes.includes(appId)) return;
+        this.sentMutes.delete(appId);
+        this.showMutes([...this.listedMutes, ...this.sentMutes.keys()]);
+      }
       throw error;
     }
   };
@@ -1075,10 +1167,10 @@ export class MirroringLifetime {
     const epoch = this.epoch;
     if (!this.current(epoch)) return;
     const browserId = (await this.load(epoch)).profile?.browserId ?? '';
-    // The phone may have dealt with a text or a dismissal already, which leaves no change to wait for.
+    // The phone may have dealt with a text, a dismissal or a mute already, which leaves no change to wait for.
     const unsettled =
       this.unsettledTexts.size > 0 ||
-      [...this.sentDismissals.values()].some(
+      [...this.sentDismissals.values(), ...this.sentMutes.values()].some(
         ({ takenAt }) => takenAt !== undefined,
       );
     const known =

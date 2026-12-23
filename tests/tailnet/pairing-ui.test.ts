@@ -136,6 +136,7 @@ async function createFixture() {
   const recordJws = new Map<string, string>();
   /** What this browser left for the phone. */
   const texts = new Map<string, { sentAt: number; jwe: string }>();
+  const mutes: { id: string; jwe: string }[] = [];
   browser = await (process.env.PAIRING_BROWSER === 'firefox'
     ? firefox
     : chromium
@@ -176,9 +177,13 @@ async function createFixture() {
           sentAt,
           expired: false,
         })),
+        mutes,
       };
     else if (path.endsWith('/texts')) {
       texts.set(body.id, { sentAt: Date.now(), jwe: body.jwe });
+      response = {};
+    } else if (path.endsWith('/mutes')) {
+      mutes.push({ id: body.id, jwe: body.jwe });
       response = {};
     } else if (path.includes('/texts/')) {
       const id = path.split('/texts/')[1]!.split('/')[0]!;
@@ -267,10 +272,14 @@ async function createFixture() {
     },
     /** The phone collects every waiting text. */
     collectTexts: () => texts.clear(),
+    waitingMutes: () => mutes.length,
+    /** The phone acknowledges every waiting mute. */
+    collectMutes: () => mutes.splice(0),
     async publishAll(
       notifications: Notification[],
       textKey?: string,
       state = 'synced',
+      details?: Record<string, unknown>,
     ) {
       if (!result || !active) throw new Error('Pair the fixture first');
       const publication = await phone.publish(
@@ -282,6 +291,7 @@ async function createFixture() {
           state,
         },
         textKey ? { [result.browserId]: textKey } : undefined,
+        details,
       );
       recordJws.clear();
       for (const [index, { id }] of notifications.entries())
@@ -936,6 +946,68 @@ test('a delivered text survives a reload, sealed in its own database, until mirr
   await forgetBrowser(page);
   await waitUnpaired(page);
   await expect.poll(sentTexts).toEqual([]);
+  expect(errors).toEqual([]);
+}, 60_000);
+
+test('a muted app’s notifications stay hidden over a reload, never flash, and leave nothing in browser storage', async () => {
+  const fixture = await createFixture();
+  const { page, errors } = fixture;
+  await pairRendered(fixture);
+  await goHome(page);
+  const textKey = 'A'.repeat(43);
+  const notification = (id: string, appName: string) => ({
+    id,
+    appName,
+    appId: `id-of-${appName}`,
+    title: `${appName} title`,
+    body: `${appName} body`,
+    notificationTime: 1,
+    truncated: false,
+  });
+  await fixture.publishAll(
+    [
+      notification('a', 'Noisy'),
+      notification('b', 'Noisy'),
+      notification('c', 'Mail'),
+    ],
+    textKey,
+    'synced',
+    { mutes: true },
+  );
+  await checkPairing(page);
+  await page.getByText('Mail title').waitFor();
+  const before = await stored(page);
+  await page.getByRole('button', { name: 'Mute Noisy' }).first().click();
+  await page.getByRole('dialog', { name: 'Mute Noisy?' }).waitFor();
+  await page.getByRole('button', { name: 'Mute', exact: true }).click();
+  await expect.poll(() => page.getByText('Noisy title').count()).toBe(0);
+  await expect.poll(fixture.waitingMutes).toBe(1);
+
+  // Sees every change of the page, also one that is gone before the next frame.
+  await page.addInitScript(() => {
+    const seen = { muted: false, other: false };
+    Object.assign(window, { seen });
+    new MutationObserver(() => {
+      const text = document.body?.textContent ?? '';
+      seen.muted ||= text.includes('Noisy title');
+      seen.other ||= text.includes('Mail title');
+    }).observe(document, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  });
+  const seen = () =>
+    page.evaluate(() => (window as unknown as { seen: object }).seen);
+  await page.reload();
+  await page.getByText('Mail title').waitFor();
+  await checkPairing(page);
+  expect(await seen()).toEqual({ muted: false, other: true });
+  expect(await stored(page)).toEqual(before);
+
+  fixture.collectMutes();
+  await checkPairing(page);
+  await page.getByText('Noisy title').first().waitFor();
   expect(errors).toEqual([]);
 }, 60_000);
 

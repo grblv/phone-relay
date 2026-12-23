@@ -9,6 +9,7 @@ import {
   notificationLimits,
   textToPhoneLimits,
   dismissalLimits,
+  muteLimits,
   type Approval,
   type Enrollment,
   type EnrollmentCode,
@@ -24,6 +25,7 @@ import {
   type TextCollection,
   type TextToPhone,
   type WaitingDismissal,
+  type WaitingMute,
   type WaitingTexts,
 } from './contracts.js';
 import { digest, keyIdentity, requireValue } from './validation.js';
@@ -128,6 +130,9 @@ export class PairingStore {
       CREATE TABLE IF NOT EXISTS phone_dismissals (
         id TEXT PRIMARY KEY, browser_id TEXT NOT NULL, record TEXT NOT NULL,
         revision INTEGER NOT NULL, sent_at INTEGER NOT NULL, jwe TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS phone_mutes (
+        id TEXT PRIMARY KEY, browser_id TEXT NOT NULL, sent_at INTEGER NOT NULL, jwe TEXT NOT NULL
       );
       DROP TABLE IF EXISTS battery_registration;
       DROP TABLE IF EXISTS battery_requests;
@@ -243,7 +248,7 @@ export class PairingStore {
             .prepare('UPDATE phones SET active=0, last_jws=NULL WHERE id=?')
             .run(command.installation);
           this.db.exec(
-            'DELETE FROM recipients; DELETE FROM pairings; DELETE FROM revocations; DELETE FROM notification_records; DELETE FROM notification_snapshot; DELETE FROM notification_publication; DELETE FROM phone_texts; DELETE FROM phone_dismissals;',
+            'DELETE FROM recipients; DELETE FROM pairings; DELETE FROM revocations; DELETE FROM notification_records; DELETE FROM notification_snapshot; DELETE FROM notification_publication; DELETE FROM phone_texts; DELETE FROM phone_dismissals; DELETE FROM phone_mutes;',
           );
           this.db
             .prepare('DELETE FROM enrollment WHERE expected=?')
@@ -316,7 +321,7 @@ export class PairingStore {
         'Installation identity already used',
       );
       this.db.exec(
-        'UPDATE phones SET active=0, last_jws=NULL; DELETE FROM recipients; DELETE FROM pairings; DELETE FROM revocations; DELETE FROM notification_records; DELETE FROM notification_snapshot; DELETE FROM notification_publication; DELETE FROM phone_texts; DELETE FROM phone_dismissals;',
+        'UPDATE phones SET active=0, last_jws=NULL; DELETE FROM recipients; DELETE FROM pairings; DELETE FROM revocations; DELETE FROM notification_records; DELETE FROM notification_snapshot; DELETE FROM notification_publication; DELETE FROM phone_texts; DELETE FROM phone_dismissals; DELETE FROM phone_mutes;',
       );
       this.db
         .prepare('INSERT INTO phones(id, key, active) VALUES(?, ?, 1)')
@@ -590,6 +595,9 @@ export class PairingStore {
       this.db
         .prepare('DELETE FROM phone_dismissals WHERE browser_id=?')
         .run(command.browserId);
+      this.db
+        .prepare('DELETE FROM phone_mutes WHERE browser_id=?')
+        .run(command.browserId);
       // An unconfirmed proof reserves an older generation; it cannot activate after this cutover.
       this.db
         .prepare(
@@ -675,10 +683,17 @@ export class PairingStore {
     pairing: { requestId: string; status: string } | null;
     texts: TextToPhone[];
     dismissals: WaitingDismissal[];
+    mutes: WaitingMute[];
   } {
     const phone = this.phoneRow();
     if (!browserId || !phone)
-      return { recipients: [], pairing: null, texts: [], dismissals: [] };
+      return {
+        recipients: [],
+        pairing: null,
+        texts: [],
+        dismissals: [],
+        mutes: [],
+      };
     const recipient = this.db
       .prepare(
         'SELECT key FROM recipients WHERE installation=? AND browser_id=?',
@@ -715,6 +730,9 @@ export class PairingStore {
           record: String(row.record),
           revision: Number(row.revision),
         })),
+      mutes: this.waitingMutes()
+        .filter((mute) => mute.browserId === browserId)
+        .map(({ id, jwe }) => ({ id, jwe })),
     };
   }
 
@@ -734,6 +752,9 @@ export class PairingStore {
       .run(this.now() - textToPhoneLimits.markerMs);
     this.db
       .prepare('DELETE FROM phone_dismissals WHERE sent_at<=?')
+      .run(this.textsExpiredBefore());
+    this.db
+      .prepare('DELETE FROM phone_mutes WHERE sent_at<=?')
       .run(this.textsExpiredBefore());
   }
 
@@ -774,28 +795,7 @@ export class PairingStore {
     revision: number;
     jwe: string;
   }) {
-    return this.transaction(() => {
-      this.requireRecipient(dismissal.browserId);
-      this.expireTexts();
-      const known = this.db
-        .prepare('SELECT browser_id FROM phone_dismissals WHERE id=?')
-        .get(dismissal.id);
-      requireValue(
-        !known || known.browser_id === dismissal.browserId,
-        409,
-        'Dismissal identity already used',
-      );
-      if (known) return { waiting: true };
-      const { count } = this.db
-        .prepare(
-          'SELECT count(*) AS count FROM phone_dismissals WHERE browser_id=?',
-        )
-        .get(dismissal.browserId)!;
-      requireValue(
-        Number(count) < dismissalLimits.waiting,
-        409,
-        `${dismissalLimits.waiting} dismissals already wait for the phone.`,
-      );
+    return this.leave('dismissals', dismissalLimits.waiting, dismissal, () =>
       this.db
         .prepare('INSERT INTO phone_dismissals VALUES(?, ?, ?, ?, ?, ?)')
         .run(
@@ -805,7 +805,48 @@ export class PairingStore {
           dismissal.revision,
           this.now(),
           dismissal.jwe,
-        );
+        ),
+    );
+  }
+
+  leaveMute(mute: WaitingMute & { browserId: string }) {
+    return this.leave('mutes', muteLimits.waiting, mute, () =>
+      this.db
+        .prepare('INSERT INTO phone_mutes VALUES(?, ?, ?, ?)')
+        .run(mute.id, mute.browserId, this.now(), mute.jwe),
+    );
+  }
+
+  /** Inserts what a paired browser leaves for the phone, once per ID and at most `limit` at a time. */
+  private leave(
+    kind: 'dismissals' | 'mutes',
+    limit: number,
+    { id, browserId }: { id: string; browserId: string },
+    insert: () => void,
+  ) {
+    return this.transaction(() => {
+      this.requireRecipient(browserId);
+      this.expireTexts();
+      const known = this.db
+        .prepare(`SELECT browser_id FROM phone_${kind} WHERE id=?`)
+        .get(id);
+      requireValue(
+        !known || known.browser_id === browserId,
+        409,
+        'Identity already used',
+      );
+      if (known) return { waiting: true };
+      const { count } = this.db
+        .prepare(
+          `SELECT count(*) AS count FROM phone_${kind} WHERE browser_id=?`,
+        )
+        .get(browserId)!;
+      requireValue(
+        Number(count) < limit,
+        409,
+        `${limit} ${kind} already wait for the phone.`,
+      );
+      insert();
       return { waiting: true };
     });
   }
@@ -818,7 +859,7 @@ export class PairingStore {
     return { removed: true };
   }
 
-  /** Every browser's waiting texts and dismissals, oldest first. */
+  /** Every browser's waiting texts, dismissals and mutes, oldest first. */
   waitingForPhone(): Omit<WaitingTexts, 'version'> {
     return {
       texts: this.waitingTexts(),
@@ -834,7 +875,21 @@ export class PairingStore {
           revision: Number(row.revision),
           jwe: String(row.jwe),
         })),
+      mutes: this.waitingMutes(),
     };
+  }
+
+  private waitingMutes(): WaitingTexts['mutes'] {
+    return this.db
+      .prepare(
+        'SELECT id, browser_id, jwe FROM phone_mutes WHERE sent_at>? ORDER BY sent_at, rowid',
+      )
+      .all(this.textsExpiredBefore())
+      .map((row) => ({
+        id: String(row.id),
+        browserId: String(row.browser_id),
+        jwe: String(row.jwe),
+      }));
   }
 
   private waitingTexts(): { id: string; browserId: string }[] {
@@ -864,10 +919,11 @@ export class PairingStore {
         409,
         'Wrong phone installation',
       );
-      // Texts and dismissals share one acknowledgement; their IDs are random UUIDs.
+      // Texts, dismissals and mutes share one acknowledgement; their IDs are random UUIDs.
       const collect = [
         this.db.prepare('DELETE FROM phone_texts WHERE id=?'),
         this.db.prepare('DELETE FROM phone_dismissals WHERE id=?'),
+        this.db.prepare('DELETE FROM phone_mutes WHERE id=?'),
       ];
       for (const id of command.ids) for (const table of collect) table.run(id);
       return { collected: true };

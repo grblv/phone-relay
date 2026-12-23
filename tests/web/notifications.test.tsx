@@ -307,7 +307,7 @@ test('expanded, sender and message content remains readable without inventing un
   expect(container.querySelector('audio, img')).toBeNull();
 });
 
-test('app selection is phone-only and offline rendering does not claim an excluded app has been removed', async () => {
+test('a browser can mute an app but not turn one on, and offline rendering does not claim an excluded app has been removed', async () => {
   const user = userEvent.setup();
   const background = {
     ...synthetic,

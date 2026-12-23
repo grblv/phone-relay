@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
@@ -1069,6 +1069,110 @@ test('revoking a browser deletes its dismissals, and resetting the phone deletes
   expect(await waitingDismissals()).toEqual([]);
 });
 
+const waitingMutes = async () => (await call('/texts')).body.mutes as unknown[];
+const listedMutes = async (browserId: string) =>
+  (await call(`/session?browserId=${browserId}`)).body.mutes;
+
+test('a mute waits for the phone until the phone acknowledges it', async () => {
+  const phone = await enrolledPhone();
+  const { browserId } = await pairBrowser(phone);
+  const other = await pairBrowser(phone);
+  const sent = await sealed(browserId);
+  expect((await call('/mutes', sent)).status).toBe(200);
+  // A lost answer makes the browser send again.
+  expect((await call('/mutes', sent)).status).toBe(200);
+
+  expect(await waitingMutes()).toEqual([sent]);
+  // The browser reads back which app it muted from the sealed part.
+  expect(await listedMutes(browserId)).toEqual([
+    { id: sent.id, jwe: sent.jwe },
+  ]);
+  expect(await listedMutes(other.browserId)).toEqual([]);
+
+  const stranger = await softwarePhone({ origin, owner });
+  expect(
+    (await call('/texts/collected', await stranger.collected([sent.id])))
+      .status,
+  ).toBeGreaterThanOrEqual(400);
+  expect(await waitingMutes()).toEqual([sent]);
+  await call('/texts/collected', await phone.collected([sent.id]));
+  expect(await waitingMutes()).toEqual([]);
+  expect(await listedMutes(browserId)).toEqual([]);
+});
+
+test('only a paired browser leaves a well-formed mute, at most 200 at once', async () => {
+  const phone = await enrolledPhone();
+  const { browserId } = await pairBrowser(phone);
+  const other = await pairBrowser(phone);
+  expect((await call('/mutes', await sealed('stranger'))).status).toBe(403);
+  const sent = await sealed(browserId);
+  expect((await call('/mutes', sent, false)).status).toBe(401);
+  for (const changes of [
+    { jwe: 'a.b.c' },
+    { jwe: sent.jwe.repeat(10) },
+    { id: '../x' },
+  ])
+    expect((await call('/mutes', { ...sent, ...changes })).status).toBe(400);
+  for (let index = 0; index < 200; index++)
+    expect((await call('/mutes', await sealed(browserId))).status).toBe(200);
+  const refused = await call('/mutes', sent);
+  expect(refused.status).toBe(409);
+  expect(refused.body.error).toBe('200 mutes already wait for the phone.');
+  expect((await call('/mutes', await sealed(other.browserId))).status).toBe(
+    200,
+  );
+});
+
+test('a mute the phone never collected goes after a day', async () => {
+  const phone = await enrolledPhone();
+  const { browserId } = await pairBrowser(phone);
+  await call('/mutes', await sealed(browserId));
+  ahead = 24 * hour;
+  expect(await waitingMutes()).toEqual([]);
+  expect(await listedMutes(browserId)).toEqual([]);
+});
+
+test('a held phone request answers when a mute arrives, and a held browser when it is collected', async () => {
+  const phone = await enrolledPhone();
+  const { browserId } = await pairBrowser(phone);
+  const { version } = (await call('/texts')).body;
+  const held = call(`/texts?after=${version}`);
+  const sent = await sealed(browserId);
+  await call('/mutes', sent);
+  expect((await held).body.mutes).toEqual([sent]);
+
+  const session = (await call(`/session?browserId=${browserId}`)).body;
+  const waiting = call(
+    `/session?browserId=${browserId}&after=${session.version}`,
+  );
+  await call('/texts/collected', await phone.collected([sent.id]));
+  expect((await waiting).body.mutes).toEqual([]);
+});
+
+test('revoking a browser deletes its mutes, and resetting or replacing the phone deletes all', async () => {
+  const phone = await enrolledPhone();
+  const revoked = await pairBrowser(phone);
+  const kept = await pairBrowser(phone);
+  await call('/mutes', await sealed(revoked.browserId));
+  const sent = await sealed(kept.browserId);
+  await call('/mutes', sent);
+  await call('/revocations', await phone.revoke(revoked.browserId));
+  expect(await waitingMutes()).toEqual([sent]);
+  await call('/reset', await phone.reset(), false);
+  expect(await waitingMutes()).toEqual([]);
+
+  const next = await enrolledPhone();
+  await call('/mutes', await sealed((await pairBrowser(next)).browserId));
+  expect(await waitingMutes()).toHaveLength(1);
+  const replacement = await softwarePhone(
+    { origin, owner },
+    () => receiver.store,
+  );
+  const code = receiver.store.issueEnrollment(next.installation);
+  await call('/enroll', await replacement.enroll(code));
+  expect(await waitingMutes()).toEqual([]);
+});
+
 const chat = {
   id: 'chat',
   appName: 'Chat',
@@ -1176,6 +1280,24 @@ test('a dismissal the phone acknowledged without dropping the record shows its r
   tab.close();
 });
 
+test('a dismissal whose answer was lost keeps the row hidden once the session lists it', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await syncs(phone, browser, [chat]);
+  const tab: MirroringLifetime = dashboard(browser, async (path, send) => {
+    const answer = await send();
+    if (path !== '/dismissals') return answer;
+    await tab.check();
+    throw new Error('The answer was lost');
+  });
+  await tab.check();
+  const { id, revision } = tab.getSnapshot().notifications.records[0]!;
+  await tab.dismiss({ id, revision });
+  expect(tab.getSnapshot().dismissals).toEqual([{ record: id, revision }]);
+  expect(await waitingDismissals()).toHaveLength(1);
+  tab.close();
+});
+
 test('a refused dismissal brings the row back and gives the receiver’s reason', async () => {
   const phone = await enrolledPhone();
   const browser = await pairBrowser(phone);
@@ -1200,5 +1322,211 @@ test('a refused dismissal brings the row back and gives the receiver’s reason'
   expect(
     tab.getSnapshot().dismissals.some((waiting) => waiting.record === 'chat'),
   ).toBe(false);
+  tab.close();
+});
+
+const mail = { ...chat, id: 'mail', appName: 'Mail', appId: 'mail-app' };
+const noisy = [
+  { ...chat, appId: 'chat-app' },
+  { ...chat, id: 'ongoing', appId: 'chat-app', dismissable: false },
+];
+
+/** The phone syncs these notifications, and says that it can mute. */
+async function syncs(
+  phone: SoftwarePhone,
+  browser: PairedBrowser,
+  notifications: Parameters<SoftwarePhone['publish']>[0],
+  details: Record<string, unknown> = { mutes: true },
+) {
+  const { records, snapshot } = await phone.publish(
+    notifications,
+    [browser],
+    {},
+    { [browser.browserId]: textKey },
+    details,
+  );
+  for (const record of records) await call('/records', record);
+  expect((await call('/snapshots', snapshot)).status).toBe(200);
+}
+
+/** Every set of records the tab lists from now on, without those of a muted app. */
+function shownBy(tab: MirroringLifetime) {
+  const shown: string[][] = [];
+  tab.subscribe(() => {
+    const { notifications, mutes } = tab.getSnapshot();
+    shown.push(
+      notifications.records
+        .filter(({ appId }) => !mutes.includes(appId!))
+        .map(({ id }) => id),
+    );
+  });
+  return shown;
+}
+
+test('a phone that can mute says so in what only the browser can read', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  const tab = dashboard(browser);
+  for (const [details, canMute] of [
+    [{}, false],
+    [{ mutes: true }, true],
+  ] as const) {
+    await syncs(phone, browser, noisy, details);
+    await tab.check();
+    expect(tab.getSnapshot().notifications.canMute ?? false).toBe(canMute);
+  }
+  await syncs(phone, browser, noisy, { mutes: 'yes' });
+  await tab.check();
+  expect(tab.getSnapshot().notifications.status).toBe('unavailable');
+  tab.close();
+});
+
+test('the dashboard seals a mute for the phone and hides the app, also over a reload, until the phone drops it', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await syncs(phone, browser, [...noisy, mail]);
+  const requests: string[] = [];
+  const tab = dashboard(browser, (path, send) => {
+    requests.push(path);
+    return send();
+  });
+  await tab.check();
+  expect(tab.getSnapshot().mutes).toEqual([]);
+
+  const muting = tab.mute('chat-app');
+  // The cards go at once, before the receiver answers.
+  expect(tab.getSnapshot().mutes).toEqual(['chat-app']);
+  await muting;
+  const [waiting] = (await call('/texts')).body.mutes;
+  const opened = await compactDecrypt(
+    waiting.jwe,
+    Buffer.from(textKey, 'base64url'),
+  );
+  expect(JSON.parse(new TextDecoder().decode(opened.plaintext))).toEqual({
+    protocol: 'phone-relay-pairing/1',
+    type: 'mute',
+    origin,
+    owner,
+    installation: phone.installation,
+    browserId: browser.browserId,
+    id: waiting.id,
+    appId: 'chat-app',
+    sentAt: expect.any(Number),
+  });
+  // Neither what waits at the receiver, a request to it nor its database names the app.
+  const files = await Promise.all(
+    (await readdir(directory)).map((file) =>
+      readFile(join(directory, file), 'latin1'),
+    ),
+  );
+  expect(files.join('')).toContain(waiting.id);
+  const listed = await listedMutes(browser.browserId);
+  expect(listed).toHaveLength(1);
+  expect(JSON.stringify([waiting, listed, requests, files])).not.toContain(
+    'chat-app',
+  );
+  await tab.check();
+  expect(tab.getSnapshot().mutes).toEqual(['chat-app']);
+
+  // Another of its notifications arrives before the phone has the mute.
+  await syncs(phone, browser, [
+    ...noisy,
+    { ...chat, id: 'later', appId: 'chat-app' },
+    mail,
+  ]);
+  const reloaded = dashboard(browser);
+  const shown = shownBy(reloaded);
+  await reloaded.check();
+  expect(reloaded.getSnapshot().notifications.records).toHaveLength(4);
+  expect(new Set(shown.flat())).toEqual(new Set(['mail']));
+
+  await syncs(phone, browser, [mail]);
+  await call('/texts/collected', await phone.collected([waiting.id]));
+  await reloaded.check();
+  expect(reloaded.getSnapshot().mutes).toEqual([]);
+  expect(new Set(shown.flat())).toEqual(new Set(['mail']));
+  tab.close();
+  reloaded.close();
+});
+
+test('an app the phone still mirrors after acknowledging its mute is listed again', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await syncs(phone, browser, noisy);
+  let release = () => {};
+  let hold: Promise<void> | undefined;
+  const tab = dashboard(browser, async (path, send) => {
+    const answer = await send();
+    if (path.startsWith('/session')) await hold;
+    return answer;
+  });
+  await tab.check();
+
+  // This session was read before the mute, so it can't tell that the phone has it.
+  hold = new Promise((resolve) => {
+    release = resolve;
+  });
+  const early = tab.check();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await tab.mute('chat-app');
+  const [waiting] = (await call('/texts')).body.mutes;
+  await call('/texts/collected', await phone.collected([waiting.id]));
+  release();
+  await early;
+  expect(tab.getSnapshot().mutes).toEqual(['chat-app']);
+
+  hold = undefined;
+  await tab.check();
+  expect(tab.getSnapshot().mutes).toEqual([]);
+  tab.close();
+});
+
+test('a mute the phone never got lets the app back after a day', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await syncs(phone, browser, noisy);
+  const tab = dashboard(browser);
+  await tab.check();
+  await tab.mute('chat-app');
+  await tab.check();
+  expect(tab.getSnapshot().mutes).toEqual(['chat-app']);
+  ahead = 24 * hour;
+  await syncs(phone, browser, noisy);
+  await tab.check();
+  expect(tab.getSnapshot().mutes).toEqual([]);
+  tab.close();
+});
+
+test('a mute whose answer was lost stays hidden once the session lists it', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await syncs(phone, browser, noisy);
+  const tab: MirroringLifetime = dashboard(browser, async (path, send) => {
+    const answer = await send();
+    if (path !== '/mutes') return answer;
+    await tab.check();
+    throw new Error('The answer was lost');
+  });
+  await tab.check();
+  await tab.mute('chat-app');
+  expect(tab.getSnapshot().mutes).toEqual(['chat-app']);
+  expect(await waitingMutes()).toHaveLength(1);
+  tab.close();
+});
+
+test('a refused mute brings the app back and gives the receiver’s reason', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await syncs(phone, browser, noisy);
+  for (let index = 0; index < 200; index++)
+    await call('/mutes', await sealed(browser.browserId));
+  const tab = dashboard(browser);
+  await tab.check();
+  // None of those can be opened, so they hide nothing.
+  expect(tab.getSnapshot().mutes).toEqual([]);
+  await expect(tab.mute('chat-app')).rejects.toThrow(
+    '200 mutes already wait for the phone.',
+  );
+  expect(tab.getSnapshot().mutes).toEqual([]);
   tab.close();
 });

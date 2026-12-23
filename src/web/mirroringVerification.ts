@@ -175,6 +175,7 @@ export async function verifySnapshot(
       : undefined;
   let omitted = 0;
   let textKey: string | undefined;
+  let canMute = false;
   if (manifest.details !== undefined) {
     const details = (await decrypt(manifest.details)) as NotificationDetails;
     context(details, manifest);
@@ -184,10 +185,12 @@ export async function verifySnapshot(
         details.omitted >= 0 &&
         (details.textKey === undefined ||
           (typeof details.textKey === 'string' &&
-            /^[\w-]{43}$/.test(details.textKey))),
+            /^[\w-]{43}$/.test(details.textKey))) &&
+        (details.mutes === undefined || typeof details.mutes === 'boolean'),
     );
     omitted = details.omitted;
     textKey = details.textKey;
+    canMute = details.mutes ?? false;
   }
   // Every reference is validated before any record is fetched.
   const identities = new Set<string>();
@@ -345,6 +348,7 @@ export async function verifySnapshot(
       records,
       acceptedAt: manifest.state === 'synced' ? acceptedAt : undefined,
       omitted,
+      canMute,
     },
   };
 }

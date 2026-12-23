@@ -45,6 +45,7 @@ function reading(receiver: Receiver) {
   const ports: SnapshotReadPorts = {
     fence: async () => {},
     request: (path) => receiver.answer(path),
+    beforeShow: async () => {},
     commitReplay: async (replay) => {
       const { browser } = receiver;
       if (replay)

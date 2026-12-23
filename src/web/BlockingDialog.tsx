@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import styled from '@emotion/styled';
-import { Button } from './ui';
+import { Button } from './ui.js';
 
 /** Covers the blurred dashboard with its one way on: `action`. */
 export function BlockingDialog({
@@ -53,4 +53,5 @@ export const DialogTitle = styled(Dialog.Title)({
   fontWeight: 600,
   lineHeight: 1.3,
   textAlign: 'center',
+  overflowWrap: 'anywhere',
 });

@@ -19,6 +19,8 @@ export type SnapshotReadPorts = {
   request<T>(path: string): Promise<T>;
   /** Saves the replay record if there is one, then confirms the stored one still matches (none if none). */
   commitReplay(replay?: NotificationReplay): Promise<void>;
+  /** Last chance to settle what the new records depend on, with the key they came with. */
+  beforeShow(textKey?: string): Promise<void>;
 };
 
 /** Identity of a committed snapshot as this browser sees it; none without a revision or phone. */
@@ -74,7 +76,7 @@ export class SnapshotReader {
     profile,
     session,
     poll,
-    ports: { fence, request, commitReplay },
+    ports: { fence, request, commitReplay, beforeShow },
   }: {
     profile: PairedBrowser;
     session: PairingSession;
@@ -115,6 +117,7 @@ export class SnapshotReader {
       this.verifiedRecords,
     );
     await commitReplay(verified.replay);
+    await beforeShow(verified.textKey ?? this.key);
     // A suspended monotonic clock cannot establish elapsed freshness; fail closed until a fresh request.
     if (this.sleptSince(startedAt, wallAt))
       throw new Error('Elapsed freshness unavailable.');

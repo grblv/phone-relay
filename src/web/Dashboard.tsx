@@ -39,6 +39,7 @@ export function Dashboard({
   const view = useMirroringView(owner, (view) => view.notifications);
   const sent = useMirroringView(owner, (view) => view.texts);
   const dismissals = useMirroringView(owner, (view) => view.dismissals);
+  const mutes = useMirroringView(owner, (view) => view.mutes);
   // Primitives only: a re-shown pairing slice with equal content must not re-render the list.
   const pairingStatus = useMirroringView(owner, (view) => view.pairing.status);
   const phoneEnrolled = useMirroringView(
@@ -50,8 +51,8 @@ export function Dashboard({
   useEffect(() => onUnsent?.(unsent), [onUnsent, unsent]);
 
   const { items, omitted, newest } = useMemo(
-    () => listedItems(view, dismissals),
-    [view, dismissals],
+    () => listedItems(view, dismissals, mutes),
+    [view, dismissals, mutes],
   );
   useDesktopNotifications(view, items, dormant);
   // shortcut: deletes what dismissing in one browser saved before dismissals reached the phone; drop once every browser has loaded this.
@@ -134,13 +135,13 @@ export function Dashboard({
         onDismiss={owner.dismiss}
         onUnsent={setUnsent}
       />
-      <Notifications
-        ref={notes}
-        aria-label="Notifications"
-        hidden={!synced && cards.length === 0}
-      >
+      <Notifications ref={notes} aria-label="Notifications">
         {layout === 'split' && <h2>Notifications</h2>}
-        <NotificationCards items={cards} onDismiss={owner.dismiss} />
+        <NotificationCards
+          items={cards}
+          onDismiss={owner.dismiss}
+          onMute={owner.mute}
+        />
         {synced && cards.length === 0 && (
           <Empty>
             <Icon
@@ -268,6 +269,7 @@ const Notifications = styled.section({
   display: 'grid',
   alignContent: 'start',
   gap: 12,
+  '&:empty': { display: 'none' },
   '& > h2': {
     margin: '0 0 4px',
     fontSize: 24,

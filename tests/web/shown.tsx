@@ -13,6 +13,7 @@ import type { TextsView } from '../../src/web/textToPhone';
 const paired: PairingView = { status: 'paired', phoneEnrolled: true };
 const noTexts: TextsView = { canPush: false, items: [] };
 const noDismissals: readonly WaitingDismissal[] = [];
+const noMutes: readonly string[] = [];
 
 /** The dashboard as it shows one view, without a receiver. */
 export function Shown({
@@ -20,7 +21,9 @@ export function Shown({
   pairing = paired,
   texts = noTexts,
   dismissals = noDismissals,
+  mutes = noMutes,
   onDismiss = async () => {},
+  onMute = async () => {},
   pushText = async () => {},
   removeText = async () => {},
   onUnsent,
@@ -29,7 +32,9 @@ export function Shown({
   pairing?: PairingView;
   texts?: TextsView;
   dismissals?: readonly WaitingDismissal[];
+  mutes?: readonly string[];
   onDismiss?: MirroringLifetime['dismiss'];
+  onMute?: MirroringLifetime['mute'];
   pushText?: MirroringLifetime['pushText'];
   removeText?: MirroringLifetime['removeText'];
   onUnsent?: (unsent: boolean) => void;
@@ -39,11 +44,13 @@ export function Shown({
     notifications: view,
     texts,
     dismissals,
+    mutes,
   };
   const owner = {
     subscribe: () => () => {},
     getSnapshot: () => shown,
     dismiss: onDismiss,
+    mute: onMute,
     pushText,
     removeText,
   } as unknown as MirroringLifetime;

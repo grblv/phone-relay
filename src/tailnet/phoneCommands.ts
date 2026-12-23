@@ -3,6 +3,7 @@ import {
   protocol,
   notificationLimits,
   dismissalLimits,
+  muteLimits,
   textToPhoneLimits,
   type Approval,
   type Enrollment,
@@ -259,6 +260,17 @@ export function validateDismissal(data: Record<string, unknown>) {
     record: identifier(data.record),
     revision: revision as number,
   };
+}
+
+/** A mute is sealed like a text, and says nothing in the clear about the app it names. */
+export function validateMute(data: Record<string, unknown>) {
+  const mute = validateText(data);
+  requireValue(
+    mute.jwe.length <= muteLimits.jweCharacters,
+    400,
+    'Bounded mute required',
+  );
+  return mute;
 }
 
 export async function validateReset(

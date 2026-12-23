@@ -27,6 +27,7 @@ import {
   validateCollection,
   validateReset,
   validateDismissal,
+  validateMute,
   validateText,
 } from './phoneCommands.js';
 import {
@@ -320,6 +321,8 @@ export function createPairingReceiver(
           return json(store.leaveText(validateText(data)));
         if (route === '/dismissals')
           return json(store.leaveDismissal(validateDismissal(data)));
+        if (route === '/mutes')
+          return json(store.leaveMute(validateMute(data)));
         if (/^\/texts\/[\w-]{1,100}\/remove$/.test(route))
           return json(
             store.removeText(identifier(data.browserId), route.split('/')[2]!),
