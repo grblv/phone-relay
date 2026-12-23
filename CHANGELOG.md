@@ -28,6 +28,8 @@
 - Links leave out a closing curly quote or an ellipsis, and two addresses joined by a comma
   are two links. A text full of brackets no longer freezes the dashboard.
 - The Push text field takes no typing while a push is in flight.
+- An open dashboard no longer says **Paired & synced** while the receiver is down. It gives the
+  reason after ten seconds of failed requests, and recovers by itself.
 - The Push text heading no longer leaves a gap above the field.
 
 ### Changes

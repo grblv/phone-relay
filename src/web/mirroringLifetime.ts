@@ -101,6 +101,8 @@ const empty: MirroringView = {
   texts: { canPush: false, items: [] },
   dismissals: [],
 };
+/** How long session requests must keep failing before the view says so, so that a short drop shows nothing. */
+const failureGraceMs = 10_000;
 /** Browser-scoped session path; an empty ID means this browser has no identity yet. */
 const sessionPath = (browserId: string, after?: string) =>
   `/session?browserId=${encodeURIComponent(browserId)}${
@@ -165,6 +167,8 @@ export class MirroringLifetime {
   /** Failure state per session-request chain, so concurrent reads never relabel each other. */
   private checkChain = { failed: false };
   private loopChain = { failed: false };
+  /** When the waiting loop's requests began to fail, until the receiver answers any session read. */
+  private failingSince?: number;
 
   constructor(
     private readonly owner: string,
@@ -273,15 +277,16 @@ export class MirroringLifetime {
     chain = this.checkChain,
   ): Promise<ReadSession> {
     const startedAt = ++this.order;
-    const read = async () => ({
-      ...(await this.send<PairingSession>(
+    const read = async () => {
+      const session = await this.send<PairingSession>(
         epoch,
         sessionPath(browserId, after),
         undefined,
         options,
-      )),
-      startedAt,
-    });
+      );
+      this.failingSince = undefined;
+      return { ...session, startedAt };
+    };
     if (!this.debugConnection) return read();
     const started = performance.now();
     if (this.current(epoch))
@@ -518,7 +523,7 @@ export class MirroringLifetime {
   private async run(
     start: boolean,
     poll: boolean,
-    seed?: { browserId: string; session: ReadSession },
+    seed?: { browserId: string; read: () => Promise<ReadSession> },
   ) {
     if (!this.authorized()) {
       this.close();
@@ -526,13 +531,15 @@ export class MirroringLifetime {
     }
     if (this.closed || this.blocked) return;
     // Both checks start in the same epoch and share one receiver session read per browser
-    // ID; a long-poll response seeds it so a woken check makes no second read.
+    // ID; a long-poll's response or failure seeds it so the check makes no second read.
     const reads = new Map<string, Promise<ReadSession>>();
-    if (seed) reads.set(seed.browserId, Promise.resolve(seed.session));
     const read: SessionReader = (epoch, browserId) => {
       let pending = reads.get(browserId);
       if (!pending) {
-        pending = this.readSession(epoch, browserId);
+        pending =
+          seed?.browserId === browserId
+            ? seed.read()
+            : this.readSession(epoch, browserId);
         reads.set(browserId, pending);
       }
       return pending;
@@ -942,37 +949,48 @@ export class MirroringLifetime {
         !desktopNotificationsOn())
     );
   }
-  /** Holds one session request; only a changed session runs a check. */
+  /** Holds one session request; only a changed session, or one that keeps failing, runs a check. */
   private async wait(signal: AbortSignal) {
     const epoch = this.epoch;
     if (!this.current(epoch)) return;
+    const browserId = (await this.load(epoch)).profile?.browserId ?? '';
+    // The phone may have dealt with a dismissal already, which leaves no change to wait for.
+    const unsettled = [...this.sentDismissals.values()].some(
+      ({ takenAt }) => takenAt !== undefined,
+    );
+    const known =
+      !unsettled && this.version?.browserId === browserId
+        ? this.version.value
+        : undefined;
     try {
-      const browserId = (await this.load(epoch)).profile?.browserId ?? '';
-      // The phone may have dealt with a dismissal already, which leaves no change to wait for.
-      const unsettled = [...this.sentDismissals.values()].some(
-        ({ takenAt }) => takenAt !== undefined,
-      );
-      const known =
-        !unsettled && this.version?.browserId === browserId
-          ? this.version.value
-          : undefined;
       const session = await this.readSession(
         epoch,
         browserId,
         known,
-        { timeoutMs: sessionWait.requestTimeoutMs, signal },
+        // Without a known version the receiver answers at once, so the usual timeout applies.
+        known === undefined
+          ? { signal }
+          : { timeoutMs: sessionWait.requestTimeoutMs, signal },
         this.loopChain,
       );
       if (signal.aborted) return;
       if (known === undefined || session.version !== known)
-        await this.run(false, true, { browserId, session });
+        await this.run(false, true, { browserId, read: async () => session });
     } catch (error) {
-      if (
-        !signal.aborted &&
-        error instanceof MirroringAuthorizationError &&
-        this.current(epoch)
-      )
-        this.rejectAuthorization();
+      if (!signal.aborted && this.current(epoch)) {
+        if (error instanceof MirroringAuthorizationError)
+          this.rejectAuthorization();
+        else {
+          // The retry is answered at once instead of held, so a recovery shows at once too.
+          this.version = undefined;
+          this.failingSince ??= performance.now();
+          if (performance.now() - this.failingSince >= failureGraceMs)
+            await this.run(false, true, {
+              browserId,
+              read: () => Promise.reject(error),
+            });
+        }
+      }
       throw error;
     }
   }

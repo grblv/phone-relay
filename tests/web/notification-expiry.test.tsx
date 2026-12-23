@@ -48,6 +48,8 @@ async function fixture(
   const receiver = await snapshotReceiver(age, state, empty);
   const { browser, phone, context } = receiver;
   let offline = false;
+  /** The host is gone: requests, held ones too, run into their timeout. */
+  let silent = false;
   let refusal: Error | undefined;
   let authorized = true;
   const reads = { session: 0, held: 0 };
@@ -99,8 +101,16 @@ async function fixture(
         path: string,
         _body?: unknown,
         _current?: unknown,
-        options?: { signal?: AbortSignal },
+        options?: { signal?: AbortSignal; timeoutMs?: number },
       ): Promise<T> => {
+        const timeout = async () => {
+          await new Promise((resolve) => {
+            setTimeout(resolve, options?.timeoutMs ?? 15_000);
+            options?.signal?.addEventListener('abort', resolve);
+          });
+          throw new ReceiverError('Can’t reach the receiver.', false);
+        };
+        if (silent) await timeout();
         if (offline)
           throw new ReceiverError('Can’t reach the receiver.', false);
         if (refusal) throw refusal;
@@ -129,6 +139,9 @@ async function fixture(
               reject(new DOMException('Aborted', 'AbortError'));
             });
           });
+          if (silent) await timeout();
+          if (offline)
+            throw new ReceiverError('Can’t reach the receiver.', false);
         }
         const { revision } = receiver.response();
         return {
@@ -188,6 +201,9 @@ async function fixture(
     },
     online: () => {
       offline = false;
+    },
+    silence: () => {
+      silent = true;
     },
     refuse: (error: Error) => {
       refusal = error;
@@ -387,6 +403,106 @@ test('early unchanged answers and failures never long-poll faster than every 3 s
   expect(f.owner.getSnapshot().notifications.status).toBe('synced');
 });
 
+test('a held request that keeps failing gives the reason and keeps the last list', async () => {
+  const f = await fixture(60_000, 'synced', false, false, true);
+  await act(async () => f.owner.setActive(true));
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  f.offline();
+  await act(async () => f.wake());
+  await act(() => vi.advanceTimersByTimeAsync(9_000));
+  expect(screen.getByRole('status')).toHaveTextContent('Paired & synced');
+  await act(() => vi.advanceTimersByTimeAsync(4_000));
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Can’t reach the receiver',
+  );
+  expect(screen.getByText(/^Last verified sync · /)).toBeInTheDocument();
+  expect(screen.getByText('Release this content')).toBeInTheDocument();
+  // The reason follows the failure: the host is back, its receiver isn't.
+  f.online();
+  f.refuse(new ReceiverError('Receiver unavailable (HTTP 502).', true));
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'The receiver reported an error',
+  );
+});
+
+test('short drops that the next retry makes good show no error, however close together', async () => {
+  const f = await fixture(60_000, 'synced', false, false, true);
+  await act(async () => f.owner.setActive(true));
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  const statuses = new Set<string>();
+  f.owner.subscribe(() => {
+    statuses.add(f.owner.getSnapshot().notifications.status);
+  });
+  for (let drop = 0; drop < 2; drop++) {
+    f.offline();
+    await act(async () => f.wake());
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    f.online();
+    // Long enough for the retry, but shorter than the receiver holds a request.
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+  }
+  expect(statuses).not.toContain('unavailable');
+  expect(f.owner.getSnapshot().notifications.status).toBe('synced');
+});
+
+test('a receiver that stops answering shows within a minute', async () => {
+  const f = await fixture(60_000, 'synced', false, false, true);
+  await act(async () => f.owner.setActive(true));
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  f.silence();
+  await act(async () => f.wake());
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Can’t reach the receiver',
+  );
+});
+
+test('an unchanged session returns the status to synced at the next retry', async () => {
+  const f = await fixture(60_000, 'synced', false, false, true);
+  await act(async () => f.owner.setActive(true));
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  f.offline();
+  await act(async () => f.wake());
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(f.owner.getSnapshot()).toMatchObject({
+    pairing: { status: 'unavailable' },
+    notifications: { status: 'unavailable' },
+  });
+  f.online();
+  await act(() => vi.advanceTimersByTimeAsync(sessionWait.minIntervalMs));
+  await vi.waitFor(() =>
+    expect(f.owner.getSnapshot()).toMatchObject({
+      pairing: { status: 'paired' },
+      notifications: { status: 'synced' },
+    }),
+  );
+  // The retries stop, and one request is held again.
+  const { held } = f.reads();
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(f.reads().held).toBe(held + 1);
+});
+
+test('hiding the tab during a retry, which cancels it, is not a failure', async () => {
+  const f = await fixture(60_000, 'synced', false, false, true);
+  await act(async () => f.owner.setActive(true));
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  f.offline();
+  await act(async () => f.wake());
+  f.silence();
+  // The retry is still waiting for its answer 12 s after the first failure.
+  await act(() => vi.advanceTimersByTimeAsync(12_000));
+  Object.defineProperty(document, 'hidden', {
+    configurable: true,
+    value: true,
+  });
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(f.owner.getSnapshot().notifications.status).toBe('synced');
+});
+
 test('connection diagnostics are absent by default, including after a failed check', async () => {
   const f = await fixture(60_000);
   render(<ConnectionDebug owner={f.owner} />);
@@ -439,8 +555,8 @@ test('connection diagnostics record failed attempts and recovery without exposin
     expect.objectContaining({ message: 'Session request failed' }),
   );
   f.online();
-  await act(() => vi.advanceTimersByTimeAsync(3000));
-  // A newly started wait is not recovery evidence until its response arrives.
+  await act(() => vi.advanceTimersByTimeAsync(2_999));
+  // The network being back is not recovery evidence until a retry is answered.
   expect(
     f.owner
       .getSnapshot()
