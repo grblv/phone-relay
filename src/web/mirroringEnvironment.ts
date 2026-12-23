@@ -1,10 +1,13 @@
-import { BrowserPairingVault } from './mirroringPairingVault';
+import { BrowserPairingVault } from './mirroringPairingVault.js';
+import { BrowserSentTexts } from './sentTexts.js';
 
 let vault: BrowserPairingVault | undefined;
 export function pairingVault() {
   vault ??= new BrowserPairingVault();
   return vault;
 }
+
+export const sentTextStore = new BrowserSentTexts();
 
 export function pairingOnPrivateOrigin() {
   return (

@@ -134,6 +134,8 @@ async function createFixture() {
     serverNow: Date.now(),
   };
   const recordJws = new Map<string, string>();
+  /** What this browser left for the phone. */
+  const texts = new Map<string, { sentAt: number; jwe: string }>();
   browser = await (process.env.PAIRING_BROWSER === 'firefox'
     ? firefox
     : chromium
@@ -169,9 +171,20 @@ async function createFixture() {
         },
         recipients,
         captureAvailable: true,
-        texts: [],
+        texts: [...texts].map(([id, { sentAt }]) => ({
+          id,
+          sentAt,
+          expired: false,
+        })),
       };
-    else if (path.endsWith('/snapshots')) response = snapshot;
+    else if (path.endsWith('/texts')) {
+      texts.set(body.id, { sentAt: Date.now(), jwe: body.jwe });
+      response = {};
+    } else if (path.includes('/texts/')) {
+      const id = path.split('/texts/')[1]!.split('/')[0]!;
+      if (path.endsWith('/remove')) texts.delete(id);
+      response = { jwe: texts.get(id)?.jwe };
+    } else if (path.endsWith('/snapshots')) response = snapshot;
     else if (path.includes('/records/'))
       response = { jws: recordJws.get(path.split('/').at(-1)!) };
     else if (path.endsWith('/pairings')) {
@@ -252,7 +265,13 @@ async function createFixture() {
         },
       ]);
     },
-    async publishAll(notifications: Notification[], textKey?: string) {
+    /** The phone collects every waiting text. */
+    collectTexts: () => texts.clear(),
+    async publishAll(
+      notifications: Notification[],
+      textKey?: string,
+      state = 'synced',
+    ) {
       if (!result || !active) throw new Error('Pair the fixture first');
       const publication = await phone.publish(
         notifications,
@@ -260,6 +279,7 @@ async function createFixture() {
         {
           epoch: 1,
           revision: ++revision,
+          state,
         },
         textKey ? { [result.browserId]: textKey } : undefined,
       );
@@ -354,21 +374,18 @@ async function approveFixture(
   result.status = 'approved';
 }
 
-/** Settings opens as a view inside the panel; Back returns to the notifications. */
+/** Theme, the paired-browser row and diagnostics live in the settings dialog. */
+const settings = (page: Page) =>
+  page.getByRole('dialog', { name: 'Settings', exact: true });
 async function goHome(page: Page) {
-  const back = page.getByRole('button', {
-    name: 'Back to notifications',
-    exact: true,
-  });
-  if (await back.isVisible()) await back.click();
+  if (!(await settings(page).isVisible())) return;
+  await page.keyboard.press('Escape');
+  await settings(page).waitFor({ state: 'hidden' });
 }
-/** Theme, the paired-browser row and diagnostics live in the settings view. */
 async function openSettings(page: Page) {
-  const view = page.getByRole('region', { name: 'Settings', exact: true });
-  if (await view.isVisible()) return;
-  await goHome(page);
+  if (await settings(page).isVisible()) return;
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await view.waitFor();
+  await settings(page).waitFor();
 }
 async function waitPaired(page: Page) {
   await openSettings(page);
@@ -389,7 +406,7 @@ async function checkPairing(page: Page) {
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await goHome(page);
 }
-/** Forgets from the settings view when paired and from the pairing card otherwise, then returns home. */
+/** Forgets from the settings dialog when paired and from the pairing card otherwise, then returns home. */
 async function forgetBrowser(page: Page) {
   await openSettings(page);
   const button = page.getByRole('button', {
@@ -684,10 +701,10 @@ test('dashboard typography and themes remain accessible at mobile and desktop si
       }));
     const dark = theme === 'dark' || (theme === 'system' && system === 'dark');
     expect(colors.heading).toBe(
-      dark ? 'rgb(237, 237, 237)' : 'rgb(24, 24, 27)',
+      dark ? 'rgb(232, 234, 237)' : 'rgb(27, 29, 33)',
     );
     expect(colors.background).toBe(
-      dark ? 'rgb(11, 11, 12)' : 'rgb(244, 244, 245)',
+      dark ? 'rgb(17, 19, 22)' : 'rgb(242, 244, 247)',
     );
     expect(
       colors.heading,
@@ -702,7 +719,7 @@ test('dashboard typography and themes remain accessible at mobile and desktop si
       contrast,
       `Pairing heading contrast in ${theme}: ${JSON.stringify(colors)}`,
     ).toBeGreaterThanOrEqual(4.5);
-    await page.locator('.mirroring-pairing').screenshot({
+    await page.getByRole('region', { name: 'Pair this browser' }).screenshot({
       path: `/tmp/opencode/pairing-heading-${theme}-${system}.png`,
     });
     await checkResponsiveLayout(page, `${theme}-${system}`);
@@ -729,12 +746,15 @@ test('dashboard typography and themes remain accessible at mobile and desktop si
   expect(
     await page.evaluate(() => localStorage.getItem('phone-relay-theme')),
   ).toBe('dark');
-  expect(
-    await themeControl.evaluate((element) => ({
-      focused: document.activeElement === element,
-      outline: getComputedStyle(element).outlineWidth,
-    })),
-  ).toEqual({ focused: true, outline: '2px' });
+  // The list hands the focus back just after it closes.
+  await expect
+    .poll(() =>
+      themeControl.evaluate((element) => ({
+        focused: document.activeElement === element,
+        outline: getComputedStyle(element).outlineWidth,
+      })),
+    )
+    .toEqual({ focused: true, outline: '3px' });
   await page.reload();
   await page
     .getByRole('button', { name: 'Pair this browser', exact: true })
@@ -823,8 +843,7 @@ test('rendered private setup shows real QR, verifies/acknowledges approval, relo
   });
   await page.reload();
   await page
-    .getByRole('alert')
-    .filter({ hasText: /browser storage/i })
+    .getByRole('heading', { name: 'Browser storage unavailable' })
     .waitFor();
   expect(
     await page
@@ -835,6 +854,155 @@ test('rendered private setup shows real QR, verifies/acknowledges approval, relo
   expect(errors).toEqual([]);
 });
 
+/** Everything this browser stores for the dashboard. */
+const stored = (page: Page) =>
+  page.evaluate(async () => {
+    const databases = await indexedDB.databases();
+    const contents = await Promise.all(
+      databases.map(async ({ name, version }) => {
+        const database = await new Promise<IDBDatabase>((done, fail) => {
+          const request = indexedDB.open(name!);
+          request.onsuccess = () => done(request.result);
+          request.onerror = () => fail(request.error);
+        });
+        const rows = await Promise.all(
+          [...database.objectStoreNames].map(
+            (store) =>
+              new Promise<unknown[]>((done) => {
+                const request = database
+                  .transaction(store)
+                  .objectStore(store)
+                  .getAll();
+                request.onsuccess = () => done(request.result);
+              }),
+          ),
+        );
+        database.close();
+        return [name, { version, rows: rows.flat() }] as const;
+      }),
+    );
+    return {
+      databases: Object.fromEntries(contents),
+      local: { ...localStorage },
+      session: { ...sessionStorage },
+    };
+  });
+
+test('a delivered text survives a reload, sealed in its own database, until mirroring goes off or the browser is forgotten', async () => {
+  const fixture = await createFixture();
+  const { page, errors } = fixture;
+  await pairRendered(fixture);
+  await goHome(page);
+  const textKey = 'A'.repeat(43);
+  const sync = async (state?: string) => {
+    await fixture.publishAll([], state ? undefined : textKey, state);
+    await checkPairing(page);
+  };
+  const push = async (text: string) => {
+    const box = page.getByRole('textbox', { name: 'Text or link' });
+    await box.fill(text);
+    await box.press('Enter');
+    await page.getByText('Waiting for phone').waitFor();
+    fixture.collectTexts();
+    await checkPairing(page);
+    await page.getByText('Delivered').waitFor();
+  };
+  const sentTexts = async () =>
+    (await stored(page)).databases['phone-relay-sent-texts']!.rows;
+  await sync();
+  await push('Synthetic secret');
+
+  const storage = await stored(page);
+  expect(storage.databases['phone-relay-sent-texts']!.rows).toHaveLength(1);
+  // An upgrade of the pairing's database would wait for every tab left open.
+  expect(storage.databases['phone-relay-pairing']!.version).toBe(2);
+  expect(JSON.stringify(storage)).not.toContain('Synthetic secret');
+  expect(JSON.stringify(storage)).not.toContain(textKey);
+
+  await page.reload();
+  await page.getByText('Synthetic secret').waitFor();
+  await page.getByText('Delivered').waitFor();
+
+  await sync('stopped');
+  await page
+    .getByRole('heading', { name: 'Mirroring off on the phone' })
+    .waitFor();
+  await expect.poll(sentTexts).toEqual([]);
+  await sync();
+  await page.getByText('No notifications').waitFor();
+  expect(await page.getByText('Synthetic secret').count()).toBe(0);
+
+  await push('Another secret');
+  await forgetBrowser(page);
+  await waitUnpaired(page);
+  await expect.poll(sentTexts).toEqual([]);
+  expect(errors).toEqual([]);
+}, 60_000);
+
+test('the push box stays in view above many notifications, and the chat opens at its newest text', async () => {
+  const fixture = await createFixture();
+  const { page, errors } = fixture;
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await pairRendered(fixture);
+  await goHome(page);
+  const publish = async (...texts: string[]) => {
+    await fixture.publishAll(
+      [
+        ...Array.from({ length: 30 }, (_, index) => ({
+          id: `n${index}`,
+          appName: 'Synthetic',
+          title: `Notification ${index}`,
+          body: 'Body',
+          notificationTime: 1_000 - index,
+          truncated: false,
+        })),
+        ...texts.map((body, index) => ({
+          id: `t${index}`,
+          appName: '',
+          title: '',
+          body,
+          notificationTime: 2_000 + index,
+          truncated: false,
+          pushedText: true,
+        })),
+      ],
+      'A'.repeat(43),
+    );
+    await checkPairing(page);
+  };
+  const box = page.getByRole('textbox', { name: 'Text or link' });
+  /** Whether a click in the middle of the box would reach it. */
+  const reachable = () =>
+    box.evaluate((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return (
+        document.elementFromPoint(x + width / 2, y + height / 2) === element
+      );
+    });
+  await publish();
+  await page.getByText('Notification 29').waitFor({ state: 'attached' });
+  expect(await reachable()).toBe(true);
+  await box.fill('line\n'.repeat(40));
+  expect(await reachable()).toBe(true);
+  await box.fill('');
+
+  const long = 'A line of the text\n'.repeat(20);
+  await publish(long, long, long);
+  await page.getByRole('button', { name: 'Show more' }).nth(2).waitFor();
+  // The notifications pass over it while the chat opens.
+  await expect.poll(reachable).toBe(true);
+  await expect
+    .poll(() =>
+      page
+        .getByRole('list', { name: 'Pushed texts' })
+        .evaluate((list) =>
+          Math.round(list.scrollHeight - list.clientHeight - list.scrollTop),
+        ),
+    )
+    .toBeLessThanOrEqual(1);
+  expect(errors).toEqual([]);
+}, 60_000);
+
 // Writes the README's dashboard screenshots to the folder DASHBOARD_SCREENSHOTS names.
 test.runIf(process.env.DASHBOARD_SCREENSHOTS)(
   'captures the dashboard with made-up notifications',
@@ -844,6 +1012,13 @@ test.runIf(process.env.DASHBOARD_SCREENSHOTS)(
     await pairRendered(fixture);
     const minute = 60_000;
     const samples = [
+      [
+        'Bank',
+        '#0b7a75',
+        'Confirm your sign-in',
+        'Your one-time code is 482913.',
+        1,
+      ],
       [
         'Messages',
         '#1a73e8',
@@ -912,8 +1087,15 @@ test.runIf(process.env.DASHBOARD_SCREENSHOTS)(
     );
     await checkPairing(page);
     await page.getByText('Rain this afternoon').waitFor();
-    await page.getByRole('button', { name: 'Push text' }).waitFor();
-    await page.setViewportSize({ width: 680, height: 660 });
+    const box = page.getByRole('textbox', { name: 'Text or link' });
+    await box.fill('Packing list: tent, stove, matches, a torch each');
+    await box.press('Enter');
+    await page.getByText('Waiting for phone').waitFor();
+    fixture.collectTexts();
+    await checkPairing(page);
+    await page.getByText('Delivered').waitFor();
+    await box.blur();
+    await page.setViewportSize({ width: 1280, height: 720 });
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
       await page.mouse.move(0, 0);

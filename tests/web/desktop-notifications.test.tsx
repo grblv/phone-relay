@@ -8,7 +8,7 @@ import {
 } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { DesktopNotificationControl } from '../../src/web/DesktopNotificationControl';
-import { NotificationMirroring } from '../../src/web/NotificationMirroring';
+import { Dashboard } from '../../src/web/Dashboard';
 import type {
   MirroringLifetime,
   MirroringView,
@@ -108,7 +108,7 @@ function dashboard(first: NotificationView) {
       for (const listener of listeners) listener();
     },
   } as unknown as MirroringLifetime;
-  const { rerender } = render(<NotificationMirroring owner={owner} />);
+  const { rerender } = render(<Dashboard owner={owner} />);
   return Object.assign(
     (next: NotificationView) =>
       act(() => {
@@ -117,7 +117,7 @@ function dashboard(first: NotificationView) {
       }),
     {
       setDormant: (dormant: boolean) =>
-        rerender(<NotificationMirroring owner={owner} dormant={dormant} />),
+        rerender(<Dashboard owner={owner} dormant={dormant} />),
     },
   );
 }

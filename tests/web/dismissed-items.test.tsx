@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { NotificationSnapshot } from '../../src/web/NotificationSnapshot';
+import { Shown } from './shown';
 import type { NotificationView } from '../../src/web/mirroringViews';
 import type {
   NotificationContent,
@@ -55,7 +55,7 @@ function Dashboard({
 }) {
   const [dismissals, setDismissals] = useState<WaitingDismissal[]>([]);
   return (
-    <NotificationSnapshot
+    <Shown
       view={synced(...records)}
       dismissals={dismissals}
       onDismiss={async ({ id, revision }) => {
@@ -68,11 +68,7 @@ function Dashboard({
 }
 
 test('only an item the phone can dismiss offers Dismiss', () => {
-  render(
-    <NotificationSnapshot
-      view={synced(item('a'), item('b', { dismissable: false }))}
-    />,
-  );
+  render(<Shown view={synced(item('a'), item('b', { dismissable: false }))} />);
   expect(dismiss('Title a')).toBeInTheDocument();
   expect(
     screen.queryByRole('button', { name: 'Dismiss Title b' }),
@@ -82,11 +78,7 @@ test('only an item the phone can dismiss offers Dismiss', () => {
   ).toBeInTheDocument();
   // A phone build that can't dismiss marks nothing.
   cleanup();
-  render(
-    <NotificationSnapshot
-      view={synced(item('a', { dismissable: undefined }))}
-    />,
-  );
+  render(<Shown view={synced(item('a', { dismissable: undefined }))} />);
   expect(screen.queryByRole('button', { name: /Dismiss/ })).toBeNull();
 });
 
@@ -109,7 +101,7 @@ test('dismissing asks the phone for the revision the owner saw, and the row goes
 
 test('an item the phone published anew is listed again', () => {
   render(
-    <NotificationSnapshot
+    <Shown
       view={synced(item('a', { revision: 2 }), item('b'))}
       dismissals={[
         { record: 'opaque-a', revision: 1 },
@@ -133,7 +125,7 @@ test('dismissing from the keyboard moves on to the next item, then the previous 
 test('a failed dismissal says why', async () => {
   const user = userEvent.setup();
   render(
-    <NotificationSnapshot
+    <Shown
       view={synced(item('a'))}
       onDismiss={() =>
         Promise.reject(new Error('200 dismissals already wait for the phone.'))
@@ -162,7 +154,7 @@ test('nothing is hidden in this browser alone: no count, no Restore, and old mar
 
 test('the Copy and Dismiss icon buttons name themselves in a tooltip', async () => {
   const user = userEvent.setup();
-  render(<NotificationSnapshot view={synced(item('a'))} />);
+  render(<Shown view={synced(item('a'))} />);
   await user.hover(screen.getByRole('button', { name: 'Copy Title a' }));
   expect(await screen.findByRole('tooltip')).toHaveTextContent('Copy');
   await user.hover(dismiss('Title a'));

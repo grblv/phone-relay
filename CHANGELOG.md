@@ -8,6 +8,9 @@
   links in pushed text.
 - Dismissing a notification in the dashboard removes it from the phone too.
 - Pushed texts and dismissals reach the phone while it is locked.
+- The dashboard has a new look, with notifications as cards and pushed texts as a chat.
+- Texts sent from the dashboard stay for 24 hours and say when the phone has them.
+- A notification with a one-time code offers to copy just the code.
 
 ### Bug fixes
 
@@ -20,8 +23,7 @@
 - Turning mirroring off no longer leaves a received text's notification behind.
 - Text pushed from the dashboard just after the computer wakes is no longer lost. The
   dashboard asks the receiver for the time first, and keeps the text if that fails.
-- A push from the dashboard that fails after its box was closed opens the box again with the
-  reason, and **Dashboard updated** waits while the box holds an unsent text.
+- A push from the dashboard that fails keeps the text and gives the reason, and **Dashboard updated** waits while the box holds an unsent text.
 - The dashboard blames Tailscale only when the receiver can't be reached. Other failed checks
   give their own reason, and so does a refused Tailscale login while pushing or dismissing.
 - Desktop notifications no longer show your own reply in a chat, and show a second message

@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import * as Collapsible from '@radix-ui/react-collapsible';
-import type { MirroringLifetime } from './mirroringLifetime';
-import { browserDescription } from './mirroringPairing';
-import { useMirroringView } from './useMirroringLifetime';
-import { pairingSteps, type StepState } from './dashboardStatus';
-import { ToneIcon, VisuallyHidden, type Tone } from './StatusLine';
+import type { MirroringLifetime } from './mirroringLifetime.js';
+import { browserDescription } from './mirroringPairing.js';
+import { useMirroringView } from './useMirroringLifetime.js';
+import {
+  notificationStatus,
+  pairingSteps,
+  type StepState,
+} from './dashboardStatus.js';
+import { CardTitle, CentredCard } from './StateCard.js';
+import { ToneIcon, VisuallyHidden, type Tone } from './StatusLine.js';
 import styled from '@emotion/styled';
-import { Actions, Alert, Button, headingStyle, Muted } from './ui';
+import { Actions, Alert, Button, Card, headingStyle, Muted } from './ui.js';
 
 const stepLabels = ['Show code', 'Approve on phone', 'Confirmed'];
 const stepTones: Record<StepState, Tone> = {
@@ -52,51 +57,68 @@ export function MirroringPairing({ owner }: { owner: MirroringLifetime }) {
     };
   }, [code]);
 
+  const forget = (
+    <Button variant="secondary" onClick={() => void owner.forget()}>
+      Forget this browser
+    </Button>
+  );
+  if (view.phoneEnrolled === false && view.status === 'unpaired') {
+    const { headline, tone, details } = notificationStatus(
+      { status: 'unpaired', records: [] },
+      view,
+    );
+    return (
+      <CentredCard
+        title={headline}
+        tone={tone}
+        action={view.mustForget && forget}
+      >
+        {details.reason}
+      </CentredCard>
+    );
+  }
   const steps = pairingSteps(view);
   return (
-    <PairingCard
-      className="mirroring-pairing"
-      aria-labelledby="pairing-heading"
-    >
-      <Heading id="pairing-heading">Pair this browser</Heading>
-      <Steps>
-        {steps.map((state, index) => (
-          <Step key={stepLabels[index]} data-state={state}>
-            <ToneIcon tone={stepTones[state]} />
-            <span>
-              {stepLabels[index]}
-              <VisuallyHidden>: {stepNames[state]}</VisuallyHidden>
-            </span>
-          </Step>
-        ))}
-      </Steps>
+    <PairingCard aria-labelledby="pairing-heading">
       {qr && qr.code === code && (
         <PairingQr
           src={qr.url}
           alt="Pairing QR code. Scan it with Phone Relay on your unlocked phone."
         />
       )}
-      {view.code && (
-        <Muted>
-          Valid for up to five minutes. Keep it private. Browser:{' '}
-          <BrowserId>{view.code.browserId}</BrowserId>
-        </Muted>
-      )}
-      <Actions>
-        {view.status === 'unpaired' &&
-          view.phoneEnrolled &&
-          !view.mustForget && (
-            <Button onClick={() => void owner.check(true)}>
-              Pair this browser
-            </Button>
-          )}
-        <Button variant="ghost" onClick={() => void owner.forget()}>
-          Forget this browser
-        </Button>
-      </Actions>
-      {view.error && <Alert role="alert">{view.error}</Alert>}
-      {qrError && <Alert role="alert">{qrError}</Alert>}
-      <AboutPairing />
+      <Side>
+        <CardTitle id="pairing-heading">Pair this browser</CardTitle>
+        <Steps>
+          {steps.map((state, index) => (
+            <Step key={stepLabels[index]} data-state={state}>
+              <ToneIcon tone={stepTones[state]} />
+              <span>
+                {stepLabels[index]}
+                <VisuallyHidden>: {stepNames[state]}</VisuallyHidden>
+              </span>
+            </Step>
+          ))}
+        </Steps>
+        {view.code && (
+          <Muted>
+            Valid for up to five minutes. Keep it private. Browser:{' '}
+            <BrowserId>{view.code.browserId}</BrowserId>
+          </Muted>
+        )}
+        {view.error && <Alert role="alert">{view.error}</Alert>}
+        {qrError && <Alert role="alert">{qrError}</Alert>}
+        <Actions>
+          {view.status === 'unpaired' &&
+            view.phoneEnrolled &&
+            !view.mustForget && (
+              <Button onClick={() => void owner.check(true)}>
+                Pair this browser
+              </Button>
+            )}
+          {forget}
+        </Actions>
+        <AboutPairing />
+      </Side>
     </PairingCard>
   );
 }
@@ -105,7 +127,7 @@ function AboutPairing() {
   return (
     <Collapsible.Root>
       <Collapsible.Trigger asChild>
-        <Button variant="ghost">About pairing</Button>
+        <About variant="ghost">About pairing</About>
       </Collapsible.Trigger>
       <Collapsible.Content>
         <Muted>
@@ -122,7 +144,11 @@ function AboutPairing() {
 export function PairingSettings({ owner }: { owner: MirroringLifetime }) {
   const pairing = useMirroringView(owner, (view) => view.pairing);
   const notifications = useMirroringView(owner, (view) => view.notifications);
-  if (pairing.status !== 'paired' && notifications.records.length === 0)
+  // Without a pairing, its own card has all of this.
+  if (
+    notifications.status === 'unpaired' ||
+    notifications.status === 'authorization-required'
+  )
     return null;
   return (
     <Row aria-labelledby="browser-pairing-heading">
@@ -137,45 +163,51 @@ export function PairingSettings({ owner }: { owner: MirroringLifetime }) {
         </Muted>
       )}
       <Actions>
-        <Forget variant="secondary" onClick={() => void owner.forget()}>
+        <Button variant="danger" onClick={() => void owner.forget()}>
           Forget this browser
-        </Forget>
+        </Button>
       </Actions>
     </Row>
   );
 }
 
-// A part of the panel under the status line, not a card of its own.
-const PairingCard = styled.section({
-  display: 'grid',
-  gap: 14,
-  padding: 18,
-  borderTop: '1px solid var(--divider)',
-  '& p': { margin: 0 },
+const PairingCard = styled(Card)({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 44,
+  maxWidth: '100%',
+  padding: '40px 48px',
+  borderRadius: 28,
 });
-const Heading = styled.h2({ margin: 0, fontSize: '0.875rem', fontWeight: 500 });
+const Side = styled.div({
+  display: 'grid',
+  justifyItems: 'start',
+  gap: 16,
+  maxWidth: 360,
+});
+// Its words, not its unseen edge, line up with the text above.
+const About = styled(Button)({ marginLeft: -19 });
 const Steps = styled.ol({
   display: 'grid',
-  gridTemplateColumns: 'repeat(3, 1fr)',
-  gap: 8,
+  gap: 10,
   margin: 0,
   padding: 0,
   listStyle: 'none',
 });
 const Step = styled.li({
-  display: 'grid',
-  justifyItems: 'center',
-  gap: 6,
-  textAlign: 'center',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 10,
   color: 'var(--muted-foreground)',
-  fontSize: '0.75rem',
+  fontSize: 16,
+  '&[data-state="current"]': { color: 'var(--foreground)', fontWeight: 600 },
 });
 const PairingQr = styled.img({
+  flex: 'none',
   display: 'block',
-  width: 'min(100%, 240px)',
-  borderRadius: 8,
-  height: 'auto',
-  margin: '0 auto',
+  width: 260,
+  height: 260,
+  borderRadius: 20,
   imageRendering: 'pixelated',
 });
 const Row = styled.section({
@@ -185,11 +217,6 @@ const Row = styled.section({
   padding: '14px 18px 16px',
   borderBottom: '1px solid var(--divider)',
 });
-const RowHeading = styled.h2({ margin: 0, ...headingStyle });
+const RowHeading = styled.h3({ margin: 0, ...headingStyle });
 /** Browser IDs stay monospace, to compare character by character. */
 const BrowserId = styled.span({ fontFamily: 'var(--font-mono)' });
-// Forgetting cannot be undone from this browser, so it reads as a warning.
-const Forget = styled(Button)({
-  color: 'var(--error)',
-  '&:enabled:hover': { color: 'var(--error)' },
-});

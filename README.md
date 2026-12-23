@@ -6,7 +6,7 @@ them through anyone else's server.
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dashboard-dark.png">
-    <img src="assets/screenshots/dashboard-light.png" alt="The dashboard listing a message, an email, a pushed link, a calendar event and a weather alert" width="430">
+    <img src="assets/screenshots/dashboard-light.png" alt="The dashboard with notifications as cards on the left, one offering to copy a sign-in code, and a chat of texts between the phone and the browser on the right" width="840">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/phone-home-dark.png">
@@ -94,8 +94,8 @@ app, tap the **Notification mirroring** card to change it:
 ### Read notifications in the dashboard
 
 The status at the top says whether everything is working; click it for the reason when it
-isn't. Point at a notification to copy or dismiss it. Dismissing removes it
-from the phone too. What the phone can't remove, such as music or navigation, offers only a
+isn't. Each notification can be copied or dismissed, and one with a one-time code offers to
+copy just the code. Dismissing removes it from the phone too. What the phone can't remove, such as music or navigation, offers only a
 copy.
 
 **Desktop notifications** are on by default and need the dashboard open in a tab. Turn
@@ -106,8 +106,9 @@ Notifications disappear from the dashboard 24 hours after the phone's last sync.
 ### Push text
 
 Use **Push text** on the phone, or share to Phone Relay from another app, to send text to
-your browsers. Use **Push text** in the dashboard to send it to the phone. Texts are kept
-for about a day.
+your browsers. To send it to the phone, type in the box under **Your phone** in the
+dashboard and press Enter. Both directions show there as a chat. Texts are kept for about a
+day.
 
 ### Remove a browser or the phone
 

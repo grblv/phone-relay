@@ -1,4 +1,4 @@
-import { createElement, Fragment } from 'react';
+import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { compactDecrypt } from 'jose';
 import {
@@ -12,9 +12,7 @@ import {
   type NotificationView,
 } from '../../src/web/mirroringLifetime.js';
 import { mirroringRequest } from '../../src/web/mirroringRequest.js';
-import { notificationStatus } from '../../src/web/dashboardStatus.js';
-import { StatusLine } from '../../src/web/StatusLine.js';
-import { NotificationSnapshot } from '../../src/web/NotificationSnapshot.js';
+import { Dashboard } from '../../src/web/Dashboard.js';
 import type { PairingResult } from '../../src/tailnet/contracts.js';
 import '../../src/web/theme.css';
 import '../../src/web/style.css';
@@ -63,19 +61,9 @@ export async function resume() {
     () => true,
   );
   client.subscribe(() => {
-    const view = client.getSnapshot().notifications;
-    state.view = view;
-    root.render(
-      createElement(
-        Fragment,
-        null,
-        createElement(StatusLine, {
-          status: notificationStatus(view, client.getSnapshot().pairing),
-        }),
-        createElement(NotificationSnapshot, { view }),
-      ),
-    );
+    state.view = client.getSnapshot().notifications;
   });
+  root.render(createElement(Dashboard, { owner: client }));
   return {
     client,
     async cannotDecrypt(jwe: string) {

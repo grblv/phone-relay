@@ -10,14 +10,11 @@
 }
 body {
   margin: 0;
-  font-size: 0.875rem;
-  line-height: 1.5;
-}
-p {
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 1.45;
 }
 :focus-visible {
-  outline: 2px solid var(--focus);
+  outline: 3px solid var(--primary);
   outline-offset: 2px;
 }
 [hidden] {

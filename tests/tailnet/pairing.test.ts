@@ -298,9 +298,10 @@ test('dashboard theme and generated styles run under the actual receiver CSP wit
     await page.getByRole('option', { name: 'Light', exact: true }).click();
     await themeControl.click();
     await page.getByRole('option', { name: 'Dark', exact: true }).click();
+    await page.keyboard.press('Escape');
     await page
-      .getByRole('button', { name: 'Back to notifications', exact: true })
-      .click();
+      .getByRole('dialog', { name: 'Settings', exact: true })
+      .waitFor({ state: 'hidden' });
     const result = await page.evaluate(() => ({
       theme: document.documentElement.dataset.theme,
       background: getComputedStyle(document.documentElement).backgroundColor,
@@ -309,14 +310,14 @@ test('dashboard theme and generated styles run under the actual receiver CSP wit
     }));
     expect(result).toEqual({
       theme: 'dark',
-      background: 'rgb(11, 11, 12)',
+      background: 'rgb(17, 19, 22)',
       violations: [],
     });
     expect(
       await page
         .getByRole('button', { name: 'Try again', exact: true })
         .evaluate((button) => getComputedStyle(button).backgroundColor),
-    ).toBe('rgb(237, 237, 237)');
+    ).toBe('rgb(163, 195, 250)');
     expect(await page.locator('style[data-emotion]').count()).toBeGreaterThan(
       0,
     );
@@ -357,7 +358,7 @@ test('dashboard theme and generated styles run under the actual receiver CSP wit
         violations: (window as unknown as { cspViolations: string[] })
           .cspViolations,
       })),
-    ).toEqual({ theme: 'dark', background: 'rgb(11, 11, 12)', violations: [] });
+    ).toEqual({ theme: 'dark', background: 'rgb(17, 19, 22)', violations: [] });
   } finally {
     await browser.close();
   }
@@ -2505,7 +2506,7 @@ for (const nativeFixture of [
           },
           load(id) {
             if (id === '/notification-fixture.ts')
-              return "import '/src/web/theme.css'; import '/src/web/style.css'; export {default as React} from 'react'; export {createRoot} from 'react-dom/client'; export {NotificationSnapshot} from '/src/web/NotificationSnapshot.tsx'; export {StatusLine} from '/src/web/StatusLine.tsx'; export {notificationStatus} from '/src/web/dashboardStatus.ts'; export {mirroringRequest} from '/src/web/mirroringRequest.ts';";
+              return "import '/src/web/theme.css'; import '/src/web/style.css'; export {default as React} from 'react'; export {createRoot} from 'react-dom/client'; export {Dashboard} from '/src/web/Dashboard.tsx'; export {mirroringRequest} from '/src/web/mirroringRequest.ts';";
           },
         },
       ],
@@ -2559,11 +2560,7 @@ for (const nativeFixture of [
           mirroringRequest: typeof import('../../src/web/mirroringRequest.js').mirroringRequest;
           React: typeof import('react');
           createRoot: typeof import('react-dom/client').createRoot;
-          NotificationSnapshot: import('react').ComponentType<{
-            view: import('../../src/web/mirroringLifetime.js').NotificationView;
-          }>;
-          StatusLine: typeof import('../../src/web/StatusLine.js').StatusLine;
-          notificationStatus: typeof import('../../src/web/dashboardStatus.js').notificationStatus;
+          Dashboard: typeof import('../../src/web/Dashboard.js').Dashboard;
         };
       }>(
         "Promise.all([import('/src/web/mirroringPairing.ts'), import('/src/web/mirroringPairingVault.ts'), import('/src/web/mirroringLifetime.ts'), import('/notification-fixture.ts')]).then(([pairing, vault, client, ui]) => ({pairing, vault, client, ui}))",
@@ -2574,14 +2571,7 @@ for (const nativeFixture of [
             pairing,
             vault: { BrowserPairingVault },
             client: { MirroringLifetime },
-            ui: {
-              NotificationSnapshot,
-              StatusLine,
-              notificationStatus,
-              React,
-              createRoot,
-              mirroringRequest,
-            },
+            ui: { Dashboard, React, createRoot, mirroringRequest },
           } = modules;
           const key = await crypto.subtle.importKey(
             'jwk',
@@ -2615,22 +2605,9 @@ for (const nativeFixture of [
             () => true,
           );
           client.subscribe(() => {
-            const view = client.getSnapshot().notifications;
-            state.view = view;
-            root.render(
-              React.createElement(
-                React.Fragment,
-                null,
-                React.createElement(StatusLine, {
-                  status: notificationStatus(
-                    view,
-                    client.getSnapshot().pairing,
-                  ),
-                }),
-                React.createElement(NotificationSnapshot, { view }),
-              ),
-            );
+            state.view = client.getSnapshot().notifications;
           });
+          root.render(React.createElement(Dashboard, { owner: client }));
           return { client, vault, state };
         },
         { fixture, pendingData, approved: approved.body, token, modules },

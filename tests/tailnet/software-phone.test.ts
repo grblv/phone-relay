@@ -17,6 +17,7 @@ import type { PairedBrowser } from '../../src/web/mirroringPairing.js';
 import { MirroringLifetime } from '../../src/web/mirroringLifetime.js';
 import { ReceiverError } from '../../src/web/mirroringRequest.js';
 import { sealDismissal, sealText } from '../../src/web/textToPhone.js';
+import type { SentText, SentTextStore } from '../../src/web/sentTexts.js';
 import { softwarePhone, type SoftwarePhone } from './softwarePhone.js';
 
 // The software phone's commands, checked by the real receiver over HTTP.
@@ -341,6 +342,22 @@ test('revoking a browser deletes its texts, and resetting the phone deletes all'
 
 const textKey = Buffer.alloc(32, 7).toString('base64url');
 
+/** The browser's database of sent texts, which outlives a tab. */
+function sentTextStore() {
+  const rows = new Map<string, SentText>();
+  const store: SentTextStore = {
+    load: async () => [...rows.values()],
+    save: async (text, current) => {
+      if (current()) rows.set(text.id, text);
+    },
+    remove: async (ids) => {
+      for (const id of ids) rows.delete(id);
+    },
+    clear: async () => rows.clear(),
+  };
+  return { rows, store };
+}
+
 /** A dashboard tab of this paired browser, talking to the real receiver; `through` can hold or lose a request. */
 function dashboard(
   paired: PairedBrowser,
@@ -348,6 +365,7 @@ function dashboard(
     _path,
     send,
   ) => send(),
+  sentTexts: SentTextStore = sentTextStore().store,
 ) {
   let profile = paired;
   return new MirroringLifetime(
@@ -359,7 +377,7 @@ function dashboard(
         profile = next as PairedBrowser;
         return true;
       },
-      forget: async () => ({ deleted: false, notified: false }),
+      forget: async () => ({ deleted: true, notified: true }),
       onChange: () => () => {},
     }),
     <T>(path: string, body?: unknown) =>
@@ -369,6 +387,8 @@ function dashboard(
         return response.body as T;
       }),
     () => true,
+    false,
+    sentTexts,
   );
 }
 
@@ -387,7 +407,7 @@ async function sync(
   expect((await call('/snapshots', snapshot)).status).toBe(200);
 }
 
-test('a pushed text reaches the phone readable and bound to its browser, and leaves the dashboard once collected', async () => {
+test('a pushed text reaches the phone readable and bound to its browser, and reads as delivered once collected', async () => {
   const phone = await enrolledPhone();
   const browser = await pairBrowser(phone);
   await sync(phone, browser);
@@ -422,9 +442,375 @@ test('a pushed text reaches the phone readable and bound to its browser, and lea
 
   await call('/texts/collected', await phone.collected([id]));
   await tab.check();
-  expect(tab.getSnapshot().texts.items).toEqual([]);
+  expect(tab.getSnapshot().texts.items).toEqual([{ ...item, delivered: true }]);
   tab.close();
   reloaded.close();
+});
+
+/** A synced tab, its phone, and the browser's own database of sent texts. */
+async function pushing() {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await sync(phone, browser);
+  const { rows, store } = sentTextStore();
+  const open = (through?: Parameters<typeof dashboard>[1]) =>
+    dashboard(browser, through, store);
+  const tab = open();
+  await tab.check();
+  return { phone, browser, rows, store, open, tab };
+}
+const items = (tab: MirroringLifetime) => tab.getSnapshot().texts.items;
+const collect = async (phone: SoftwarePhone, ...ids: string[]) =>
+  call('/texts/collected', await phone.collected(ids));
+
+test('a delivered text is still there after a reload, and only its sealed form is stored', async () => {
+  const { phone, rows, open, tab } = await pushing();
+  const id = randomUUID();
+  await tab.pushText(id, 'synthetic secret');
+  expect(items(tab)).toMatchObject([{ id, text: 'synthetic secret' }]);
+  await collect(phone, id);
+  tab.close();
+  const reloaded = open();
+  await reloaded.check();
+  expect(items(reloaded)).toEqual([
+    {
+      id,
+      sentAt: expect.any(Number),
+      expired: false,
+      text: 'synthetic secret',
+      delivered: true,
+    },
+  ]);
+  const stored = JSON.stringify([...rows.values()]);
+  expect(stored).not.toContain('synthetic secret');
+  expect(stored).not.toContain(textKey);
+  reloaded.close();
+});
+
+test('a read begun before the receiver took the text never makes it delivered', async () => {
+  const { browser, store } = await pushing();
+  let hold: Promise<void> | undefined;
+  let answered = () => {};
+  const tab = dashboard(
+    browser,
+    async (path, send) => {
+      const answer = await send();
+      if (path.startsWith('/session') && hold) {
+        answered();
+        await hold;
+      }
+      return answer;
+    },
+    store,
+  );
+  await tab.check();
+  let release = () => {};
+  hold = new Promise((done) => {
+    release = done;
+  });
+  const early = new Promise<void>((done) => {
+    answered = done;
+  });
+  const reading = tab.check();
+  await early;
+  hold = undefined;
+  const id = randomUUID();
+  await tab.pushText(id, 'synthetic');
+  release();
+  await reading;
+  expect(items(tab)).toEqual([
+    { id, sentAt: expect.any(Number), expired: false, text: 'synthetic' },
+  ]);
+  tab.close();
+});
+
+test('a text that never reached the receiver is neither listed nor stored', async () => {
+  const { browser, rows, store } = await pushing();
+  const tab = dashboard(
+    browser,
+    async (path, send) => {
+      if (path === '/texts')
+        throw new ReceiverError('Synthetic offline', false);
+      return send();
+    },
+    store,
+  );
+  await tab.check();
+  await expect(tab.pushText(randomUUID(), 'synthetic')).rejects.toThrow();
+  await tab.check();
+  expect(items(tab)).toEqual([]);
+  expect(rows.size).toBe(0);
+  tab.close();
+});
+
+test('a withdrawn text never reads as delivered, also when the tab closed halfway', async () => {
+  const { browser, rows, store, open, tab } = await pushing();
+  const id = randomUUID();
+  await tab.pushText(id, 'synthetic');
+  await tab.removeText(id);
+  await tab.check();
+  expect(items(tab)).toEqual([]);
+
+  const halfway = randomUUID();
+  const lossy = dashboard(
+    browser,
+    async (path, send) => {
+      if (path.endsWith('/remove')) throw new Error('Synthetic close');
+      return send();
+    },
+    store,
+  );
+  await lossy.check();
+  await lossy.pushText(halfway, 'synthetic');
+  await expect(lossy.removeText(halfway)).rejects.toThrow('Synthetic close');
+  expect(rows.size).toBe(0);
+  // The receiver still has it, so it shows, and goes without a word once it is gone.
+  const reloaded = open();
+  await reloaded.check();
+  expect(items(reloaded)).toMatchObject([{ id: halfway }]);
+  await call(`/texts/${halfway}/remove`, { browserId: browser.browserId });
+  await reloaded.check();
+  expect(items(reloaded)).toEqual([]);
+  for (const each of [tab, lossy, reloaded]) each.close();
+});
+
+test('a text withdrawn before its push was answered never reads as delivered', async () => {
+  const { browser, rows, store } = await pushing();
+  let taken = () => {};
+  const accepted = new Promise<void>((resolve) => {
+    taken = resolve;
+  });
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const tab = dashboard(
+    browser,
+    async (path, send) => {
+      const response = await send();
+      if (path === '/texts') {
+        taken();
+        await held;
+      }
+      return response;
+    },
+    store,
+  );
+  await tab.check();
+  const id = randomUUID();
+  const push = tab.pushText(id, 'synthetic');
+  await accepted;
+  await tab.check();
+  expect(items(tab)).toMatchObject([{ id }]);
+  await tab.removeText(id);
+  answer();
+  await push;
+  await tab.check();
+  expect(items(tab)).toEqual([]);
+  expect(rows.size).toBe(0);
+  tab.close();
+});
+
+test('a text whose stored copy can’t be removed is not withdrawn', async () => {
+  const { browser, store, tab } = await pushing();
+  const id = randomUUID();
+  await tab.pushText(id, 'synthetic');
+  const failing = () => Promise.reject(new Error('Synthetic storage'));
+  const later = dashboard(browser, undefined, {
+    ...store,
+    load: failing,
+    remove: failing,
+  });
+  await later.check();
+  await expect(later.removeText(id)).rejects.toThrow('Synthetic storage');
+  expect((await call(`/texts/${id}`)).status).toBe(200);
+  tab.close();
+  later.close();
+});
+
+test.each([
+  ['nothing else happened', false],
+  ['the phone collected another text', true],
+])(
+  'delivered texts survive a sleep, and the tab checks again, when %s',
+  async (_name, collected) => {
+    vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal(
+      'document',
+      Object.assign(new EventTarget(), { hidden: false }),
+    );
+    const { phone, rows, tab } = await pushing();
+    const real = Date.now;
+    let clock: { mockRestore(): void } | undefined;
+    try {
+      const [first, second] = [randomUUID(), randomUUID()];
+      await tab.pushText(first, 'first');
+      await collect(phone, first);
+      await tab.pushText(second, 'second');
+      tab.setActive(true);
+      await vi.waitFor(() =>
+        expect(items(tab)).toContainEqual(
+          expect.objectContaining({ id: first, delivered: true }),
+        ),
+      );
+      // Asleep, the page's monotonic clock stands still while the time of day moves on.
+      clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + 2 * hour);
+      if (collected) await collect(phone, second);
+      await new Promise((resolve) => setTimeout(resolve, 3_500));
+      await vi.waitFor(
+        () => {
+          expect(tab.getSnapshot().notifications.status).toBe('synced');
+          expect(items(tab)).toContainEqual(
+            expect.objectContaining({ id: first, delivered: true }),
+          );
+        },
+        { timeout: 5_000 },
+      );
+      expect(rows.size).toBe(2);
+    } finally {
+      clock?.mockRestore();
+      tab.close();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+test('removing a delivered text deletes this browser’s copy without asking the receiver', async () => {
+  const { phone, browser, rows, store, tab } = await pushing();
+  const id = randomUUID();
+  await tab.pushText(id, 'synthetic');
+  await collect(phone, id);
+  const paths: string[] = [];
+  const later = dashboard(
+    browser,
+    (path, send) => {
+      paths.push(path);
+      return send();
+    },
+    store,
+  );
+  await later.check();
+  await later.removeText(id);
+  expect(items(later)).toEqual([]);
+  expect(rows.size).toBe(0);
+  expect(paths.filter((path) => path.includes('remove'))).toEqual([]);
+  tab.close();
+  later.close();
+});
+
+test('delivered texts go after 24 hours, and an expired one is not delivered', async () => {
+  const { phone, rows, tab } = await pushing();
+  const delivered = randomUUID();
+  const never = randomUUID();
+  await tab.pushText(delivered, 'collected');
+  await collect(phone, delivered);
+  await tab.pushText(never, 'never collected');
+  await tab.check();
+  expect(items(tab)).toHaveLength(2);
+  ahead = 24 * hour + 60_000;
+  await tab.check();
+  expect(items(tab)).toEqual([
+    {
+      id: never,
+      sentAt: expect.any(Number),
+      expired: true,
+      text: 'never collected',
+    },
+  ]);
+  expect(rows.size).toBe(0);
+  tab.close();
+});
+
+test('the 21st delivered text drops the oldest', async () => {
+  const { phone, rows, tab } = await pushing();
+  const ids = Array.from({ length: 21 }, () => randomUUID());
+  for (const id of ids) {
+    ahead += 1000;
+    await tab.pushText(id, id);
+    await collect(phone, id);
+  }
+  await tab.check();
+  expect(items(tab).map(({ id }) => id)).toEqual(ids.slice(1).reverse());
+  expect(rows.size).toBe(20);
+  tab.close();
+});
+
+test('turning mirroring off erases delivered texts and keeps waiting ones', async () => {
+  const { phone, browser, rows, tab } = await pushing();
+  const [delivered, waits] = [randomUUID(), randomUUID()];
+  await tab.pushText(delivered, 'collected');
+  await collect(phone, delivered);
+  await tab.pushText(waits, 'waits');
+  await sync(phone, browser, undefined, 'stopped');
+  await tab.check();
+  expect(items(tab)).toMatchObject([{ id: waits, text: 'waits' }]);
+  expect([...rows.keys()]).toEqual([waits]);
+  tab.close();
+});
+
+test('a revoked browser’s texts are erased, not delivered', async () => {
+  const { phone, browser, rows, tab } = await pushing();
+  await tab.pushText(randomUUID(), 'synthetic');
+  await call('/revocations', await phone.revoke(browser.browserId));
+  await tab.check();
+  expect(items(tab)).toEqual([]);
+  await vi.waitFor(() => expect(rows.size).toBe(0));
+  tab.close();
+});
+
+test('forgetting the browser, or pairing it again, erases its texts', async () => {
+  const { phone, browser, rows, store, tab } = await pushing();
+  await tab.pushText(randomUUID(), 'synthetic');
+  const kept = [...rows.values()];
+  await tab.forget();
+  expect(rows.size).toBe(0);
+  for (const text of kept) rows.set(text.id, text);
+  await call('/revocations', await phone.revoke(browser.browserId));
+  const again = await pairBrowser(phone);
+  await sync(phone, again);
+  const next = dashboard(again, undefined, store);
+  await next.check();
+  expect(items(next)).toEqual([]);
+  expect(rows.size).toBe(0);
+  tab.close();
+  next.close();
+});
+
+test('a copy the phone’s current key can’t open is dropped', async () => {
+  const { phone, browser, rows, open, tab } = await pushing();
+  const id = randomUUID();
+  await tab.pushText(id, 'synthetic');
+  await collect(phone, id);
+  tab.close();
+  await sync(phone, browser, Buffer.alloc(32, 9).toString('base64url'));
+  const reloaded = open();
+  await reloaded.check();
+  expect(items(reloaded)).toEqual([]);
+  expect(rows.size).toBe(0);
+  reloaded.close();
+});
+
+test('without storage a push still counts, and its text stays until the tab reloads', async () => {
+  const { phone, browser } = await pushing();
+  const failing = () => Promise.reject(new Error('Synthetic storage'));
+  const broken: SentTextStore = {
+    load: failing,
+    save: failing,
+    remove: failing,
+    clear: failing,
+  };
+  const tab = dashboard(browser, undefined, broken);
+  await tab.check();
+  const [id, withdrawn] = [randomUUID(), randomUUID()];
+  await tab.pushText(id, 'synthetic');
+  await tab.pushText(withdrawn, 'withdrawn');
+  await tab.removeText(withdrawn);
+  await collect(phone, id);
+  await tab.check();
+  expect(items(tab)).toMatchObject([{ id, delivered: true }]);
+  await tab.removeText(id);
+  expect(items(tab)).toEqual([]);
+  tab.close();
 });
 
 test('a pushed text carries the receiver’s time, not a wrong browser clock', async () => {

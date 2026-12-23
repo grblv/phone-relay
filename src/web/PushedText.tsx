@@ -39,6 +39,11 @@ export function LinkedText({ text }: { text: string }) {
   return [...parts, text.slice(end)];
 }
 
+/** Why a request failed. */
+export const reason = (error: unknown) =>
+  (error instanceof Error && error.message) ||
+  'the connection to the receiver changed. Try again.';
+
 /** Copies text; `copied` holds for two seconds, and `error` is the browser's refusal. */
 export function useCopy(text: string) {
   const [copied, setCopied] = useState(false);

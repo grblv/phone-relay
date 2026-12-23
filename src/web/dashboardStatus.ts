@@ -3,6 +3,7 @@ import type {
   NotificationView,
   PairingView,
 } from './mirroringViews.js';
+import { clockTime } from './RelativeTime.js';
 import { type Status, type Tone, toneNames } from './StatusLine.js';
 
 const about =
@@ -20,13 +21,6 @@ const failureHeadlines: Record<CheckFailure['kind'], string> = {
 };
 const unreachable: CheckFailure = { kind: 'unreachable', message: '' };
 
-export function syncTime(acceptedAt: number) {
-  return new Date(acceptedAt).toLocaleTimeString([], {
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-}
-
 /** The notification status line: one headline and tone, with today's explanation in the details. */
 export function notificationStatus(
   view: NotificationView,
@@ -42,6 +36,9 @@ export function notificationStatus(
           'waiting',
           'Checking whether this browser is paired…',
         );
+      // Approved a moment ago; its first check is on the way.
+      if (pairing.status === 'paired')
+        return status('Checking…', 'waiting', 'Checking for notifications…');
       if (pairing.status === 'pending')
         return status(
           'Approve on the phone',
@@ -87,7 +84,7 @@ export function notificationStatus(
       return status(
         view.acceptedAt === undefined
           ? 'Paired & synced'
-          : `Paired & synced · ${syncTime(view.acceptedAt)}`,
+          : `Paired & synced · ${clockTime(view.acceptedAt)}`,
         'ok',
         about,
       );
@@ -130,22 +127,15 @@ export function pairingSteps(pairing: PairingView): StepState[] {
   }
 }
 
-/**
- * Whether the pairing step card takes the notification list's place: only while this browser is not paired.
- * A paired browser that cannot reach the receiver keeps its last verified list, and a rejected owner
- * authorization is explained by the status line.
- */
+/** Whether pairing takes the notifications' place: this browser holds no pairing, and that is known. */
 export function pairingCardShown(
   pairing: PairingView,
   notifications: NotificationView,
 ): boolean {
-  if (pairing.status === 'unpaired' || pairing.status === 'pending')
-    return true;
   return (
-    pairing.status === 'unavailable' &&
-    notifications.status !== 'authorization-required' &&
-    notifications.records.length === 0 &&
-    (pairing.error !== undefined || pairing.code !== undefined)
+    notifications.status === 'unpaired' &&
+    pairing.status !== 'loading' &&
+    pairing.status !== 'paired'
   );
 }
 
@@ -172,46 +162,23 @@ function hops(
 }
 
 /**
- * Which part of the relay the notification status is about, so a break shows where it is.
+ * Where the relay breaks once a check has failed or the phone hasn't synced for too long.
  * The phone's dot reflects its last sync, never whether it is online now.
  */
-export function relayHops(
-  view: NotificationView,
-  pairing: PairingView,
-): RelayHops {
-  switch (view.status) {
-    case 'loading':
-      return hops('unknown', 'waiting', 'ok', 'unknown', 'waiting');
-    case 'unpaired':
-      if (pairing.status === 'loading')
-        return hops('unknown', 'waiting', 'ok', 'unknown', 'waiting');
-      if (pairing.status === 'pending') return hops('action', 'ok', 'waiting');
-      if (pairing.phoneEnrolled === false)
-        return hops('action', 'ok', 'action');
-      return hops('unknown', 'ok', 'action');
-    case 'authorization-required':
-      return hops('unknown', 'ok', 'action');
-    case 'pending':
-      return hops('waiting', 'ok', 'ok');
-    case 'stopped':
-      return hops('off', 'ok', 'ok');
-    case 'setup-required':
-      return hops('action', 'ok', 'ok');
-    case 'synced':
-      return hops('ok', 'ok', 'ok');
-    case 'expired':
-      return hops('failed', 'ok', 'ok');
-    case 'unavailable':
-      switch (view.failure?.kind) {
-        case 'refused':
-          return hops('unknown', 'failed', 'ok');
-        case 'unverified':
-          return hops('unknown', 'ok', 'failed', 'unknown', 'ok');
-        case 'storage':
-          return hops('unknown', 'unknown', 'failed', 'unknown', 'unknown');
-        default:
-          return hops('unknown', 'failed', 'ok', 'unknown', 'failed');
-      }
+export function relayHops({
+  status,
+  failure,
+}: Pick<NotificationView, 'status' | 'failure'>): RelayHops {
+  if (status === 'expired') return hops('failed', 'ok', 'ok');
+  switch (failure?.kind) {
+    case 'refused':
+      return hops('unknown', 'failed', 'ok');
+    case 'unverified':
+      return hops('unknown', 'ok', 'failed', 'unknown', 'ok');
+    case 'storage':
+      return hops('unknown', 'unknown', 'failed', 'unknown', 'unknown');
+    default:
+      return hops('unknown', 'failed', 'ok', 'unknown', 'failed');
   }
 }
 
@@ -220,9 +187,4 @@ const hopWords: Record<HopState, string> = { ...toneNames, unknown: 'unknown' };
 /** The relay row in words, for screen readers. */
 export function relayLabel(relay: RelayHops): string {
   return `Phone: ${hopWords[relay.phone]}, receiver: ${hopWords[relay.receiver]}, this browser: ${hopWords[relay.browser]}`;
-}
-
-/** Whether the relay line is shown: only while some part is not OK, unknown included. */
-export function relayBroken(relay: RelayHops): boolean {
-  return Object.values(relay).some((state) => state !== 'ok');
 }

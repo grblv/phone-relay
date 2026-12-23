@@ -3,10 +3,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { NotificationSnapshot } from '../../src/web/NotificationSnapshot';
-import { StatusLine } from '../../src/web/StatusLine';
-import { notificationStatus } from '../../src/web/dashboardStatus';
-import type { NotificationView } from '../../src/web/mirroringViews';
+import { Shown } from './shown';
 import type { NotificationContent } from '../../src/tailnet/contracts';
 
 beforeEach(() => localStorage.clear());
@@ -24,27 +21,8 @@ afterEach(() => {
   localStorage.clear();
 });
 
-/** The header's status with the list, as the dashboard shows them. */
-function Home({ view }: { view: NotificationView }) {
-  return (
-    <>
-      <StatusLine
-        status={notificationStatus(view, {
-          status: 'paired',
-          phoneEnrolled: true,
-        })}
-      />
-      <NotificationSnapshot view={view} />
-    </>
-  );
-}
-
 test('the list has no grouping switch and stores no presentation preference', () => {
-  render(
-    <NotificationSnapshot
-      view={{ status: 'synced', records: [], acceptedAt: 1000 }}
-    />,
-  );
+  render(<Shown view={{ status: 'synced', records: [], acceptedAt: 1000 }} />);
   expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   expect(screen.getByText('No notifications')).toBeInTheDocument();
   expect(JSON.stringify(localStorage)).toBe('{}');
@@ -52,7 +30,7 @@ test('the list has no grouping switch and stores no presentation preference', ()
 
 test('the home starts with the status and the notifications, without this browser’s name', () => {
   render(
-    <NotificationSnapshot
+    <Shown
       view={{ status: 'synced', records: [], acceptedAt: 1000 }}
       pairing={{
         status: 'paired',
@@ -84,7 +62,7 @@ test('fragmented maximum-budget message text renders completely without one DOM 
     lines: Array<string>(15_999).fill('😀'),
   };
   render(
-    <NotificationSnapshot
+    <Shown
       view={{
         status: 'synced',
         records: Array.from({ length: 200 }, (_, index) => ({
@@ -107,7 +85,7 @@ test('fragmented maximum-budget message text renders completely without one DOM 
   }
 });
 
-test('a long body shows two lines until expanded, and the control works from the keyboard', async () => {
+test('a long body shows six lines until expanded, and the control works from the keyboard', async () => {
   const user = userEvent.setup();
   // happy-dom has no layout: report overflow only for the long body.
   vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
@@ -117,7 +95,7 @@ test('a long body shows two lines until expanded, and the control works from the
   );
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
   render(
-    <NotificationSnapshot
+    <Shown
       view={{
         status: 'synced',
         acceptedAt: 1000,
@@ -168,7 +146,7 @@ test('each notification shows its age, with its full date, time and timezone on 
   const user = userEvent.setup();
   const notificationTime = Date.now() - 5.5 * 60_000;
   render(
-    <NotificationSnapshot
+    <Shown
       view={{
         status: 'synced',
         records: [
@@ -197,7 +175,7 @@ test('each notification shows its app icon before the app name, or a neutral pla
   const icon = 'iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAAA=';
   const base = { ...synthetic, title: '', truncated: false };
   render(
-    <NotificationSnapshot
+    <Shown
       view={{
         status: 'synced',
         acceptedAt: 1000,
@@ -225,8 +203,8 @@ test('each notification shows its app icon before the app name, or a neutral pla
   const image = within(withIcon!).getByTestId('app-icon');
   expect(image.tagName).toBe('IMG');
   expect(image).toHaveAttribute('src', `data:image/png;base64,${icon}`);
-  expect(image).toHaveAttribute('width', '20');
-  expect(image).toHaveAttribute('height', '20');
+  expect(image).toHaveAttribute('width', '40');
+  expect(image).toHaveAttribute('height', '40');
   // The app name beside it is the icon's text; screen readers hear it once.
   expect(image).toHaveAttribute('alt', '');
   expect(within(withIcon!).getByTestId('app-name')).toHaveTextContent('Mail');
@@ -244,7 +222,7 @@ test('each notification shows its app icon before the app name, or a neutral pla
 test('a notification Android redacted is badged as hidden by Android, and an ordinary one is not', () => {
   const base = { ...synthetic, appName: 'Bank', truncated: false };
   render(
-    <NotificationSnapshot
+    <Shown
       view={{
         status: 'synced',
         acceptedAt: 1000,
@@ -288,7 +266,7 @@ test('expanded, sender and message content remains readable without inventing un
     truncated: false,
   };
   const { container } = render(
-    <NotificationSnapshot
+    <Shown
       view={{
         status: 'synced',
         records: [
@@ -349,7 +327,7 @@ test('app selection is phone-only and offline rendering does not claim an exclud
   const apps = () =>
     screen.queryAllByTestId('app-name').map((name) => name.textContent);
   const { rerender, container } = render(
-    <Home
+    <Shown
       view={{ status: 'synced', records: [background, own], acceptedAt: 1000 }}
     />,
   );
@@ -360,7 +338,7 @@ test('app selection is phone-only and offline rendering does not claim an exclud
   expect(apps()).toEqual(['Synthetic non-launcher app', 'Phone Relay']);
   // The phone may have excluded both apps, but no verified snapshot reached this browser.
   rerender(
-    <Home
+    <Shown
       view={{
         status: 'unavailable',
         records: [background, own],
@@ -374,15 +352,17 @@ test('app selection is phone-only and offline rendering does not claim an exclud
   expect(screen.getByText(/^Last verified sync · /)).toBeInTheDocument();
   expect(apps()).toEqual(['Synthetic non-launcher app', 'Phone Relay']);
   rerender(
-    <Home view={{ status: 'synced', records: [own], acceptedAt: 2000 }} />,
+    <Shown view={{ status: 'synced', records: [own], acceptedAt: 2000 }} />,
   );
   expect(apps()).toEqual(['Phone Relay']);
-  rerender(<Home view={{ status: 'synced', records: [], acceptedAt: 3000 }} />);
+  rerender(
+    <Shown view={{ status: 'synced', records: [], acceptedAt: 3000 }} />,
+  );
   expect(screen.queryAllByRole('listitem')).toHaveLength(0);
   expect(screen.getByText('No notifications')).toBeInTheDocument();
   // Reselection only returns the still-active notification supplied by the phone.
   rerender(
-    <Home
+    <Shown
       view={{ status: 'synced', records: [background], acceptedAt: 4000 }}
     />,
   );
@@ -395,8 +375,7 @@ test('app selection is phone-only and offline rendering does not claim an exclud
   expect(container.querySelector('input')).toBeNull(); // Presentation only, never a phone capture control.
 });
 
-test('acknowledged stop and access cleanup release last-synced content and explain pairing-preserving recovery', async () => {
-  const user = userEvent.setup();
+test('acknowledged stop and access cleanup release last-synced content and explain pairing-preserving recovery', () => {
   const source: NotificationContent = {
     ...synthetic,
     id: 'opaque',
@@ -407,7 +386,7 @@ test('acknowledged stop and access cleanup release last-synced content and expla
     truncated: false,
   };
   const { rerender } = render(
-    <Home
+    <Shown
       view={{
         status: 'unavailable',
         records: [source],
@@ -419,17 +398,16 @@ test('acknowledged stop and access cleanup release last-synced content and expla
   expect(screen.getByRole('status')).toHaveTextContent(
     'Can’t reach the receiver',
   );
-  rerender(<Home view={{ status: 'stopped', records: [] }} />);
+  rerender(<Shown view={{ status: 'stopped', records: [] }} />);
   expect(screen.queryByText('Private old body')).not.toBeInTheDocument();
   expect(screen.queryByText(/Last verified sync/)).not.toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent(
     'Off: Mirroring off on the phone',
   );
-  await user.click(screen.getByRole('button', { name: /details$/ }));
   expect(
     screen.getByText(/Turn mirroring on in Phone Relay/),
   ).toBeInTheDocument();
-  rerender(<Home view={{ status: 'setup-required', records: [] }} />);
+  rerender(<Shown view={{ status: 'setup-required', records: [] }} />);
   expect(screen.getByRole('status')).toHaveTextContent(
     'Action needed: Phone setup needed',
   );
@@ -438,13 +416,15 @@ test('acknowledged stop and access cleanup release last-synced content and expla
 
 test('notification presentation distinguishes empty, pending, stopped and unavailable without arrival alerts', () => {
   const { container, rerender } = render(
-    <Home view={{ status: 'pending', records: [] }} />,
+    <Shown view={{ status: 'pending', records: [] }} />,
   );
   expect(screen.getByRole('status')).toHaveTextContent(
     'Waiting: Waiting for the phone’s first sync',
   );
   expect(screen.queryByText('No notifications')).not.toBeInTheDocument();
-  rerender(<Home view={{ status: 'synced', records: [], acceptedAt: 1000 }} />);
+  rerender(
+    <Shown view={{ status: 'synced', records: [], acceptedAt: 1000 }} />,
+  );
   expect(screen.getByRole('status')).toHaveTextContent(
     `OK: Paired & synced · ${new Date(1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`,
   );
@@ -459,7 +439,7 @@ test('notification presentation distinguishes empty, pending, stopped and unavai
     truncated: true,
   };
   rerender(
-    <Home
+    <Shown
       view={{
         status: 'synced',
         records: [record],
@@ -476,7 +456,7 @@ test('notification presentation distinguishes empty, pending, stopped and unavai
   );
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   rerender(
-    <Home
+    <Shown
       view={{ status: 'unavailable', records: [record], acceptedAt: 1000 }}
     />,
   );
@@ -484,7 +464,7 @@ test('notification presentation distinguishes empty, pending, stopped and unavai
     'Can’t reach the receiver',
   );
   expect(screen.getByText('Private title')).toBeInTheDocument();
-  rerender(<Home view={{ status: 'stopped', records: [] }} />);
+  rerender(<Shown view={{ status: 'stopped', records: [] }} />);
   expect(screen.getByRole('status')).toHaveTextContent(
     'Mirroring off on the phone',
   );
@@ -492,7 +472,7 @@ test('notification presentation distinguishes empty, pending, stopped and unavai
 });
 
 test('the relay row is hidden while every part of the relay is OK', () => {
-  render(<Home view={{ status: 'synced', records: [], acceptedAt: 1000 }} />);
+  render(<Shown view={{ status: 'synced', records: [], acceptedAt: 1000 }} />);
   expect(screen.getByRole('status')).toHaveTextContent('OK: Paired & synced');
   expect(
     screen.queryByRole('img', { name: /^Phone:/ }),
@@ -512,25 +492,19 @@ test('while the receiver is unreachable, the list says when its notifications we
     truncated: false,
   };
   const { rerender } = render(
-    <NotificationSnapshot
-      view={{ status: 'unavailable', records: [record], acceptedAt }}
-    />,
+    <Shown view={{ status: 'unavailable', records: [record], acceptedAt }} />,
   );
   expect(
     screen.getByText(
       `Last verified sync · ${new Date(acceptedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`,
     ),
   ).toBeVisible();
-  rerender(
-    <NotificationSnapshot
-      view={{ status: 'unavailable', records: [], acceptedAt }}
-    />,
-  );
+  rerender(<Shown view={{ status: 'unavailable', records: [], acceptedAt }} />);
   expect(screen.queryByText(/Last verified sync/)).toBeNull();
 });
 
 test('on a break, the relay row above the list shows which part of the relay needs attention', () => {
-  render(<NotificationSnapshot view={{ status: 'expired', records: [] }} />);
+  render(<Shown view={{ status: 'expired', records: [] }} />);
   const relay = screen.getByRole('img', {
     name: 'Phone: Failed, receiver: OK, this browser: OK',
   });
@@ -547,4 +521,79 @@ test('on a break, the relay row above the list shows which part of the relay nee
     'browser-link:ok',
     'browser:ok',
   ]);
+});
+
+test.each([
+  [
+    'unreachable',
+    'Can’t reach the receiver',
+    'Check Tailscale on this device.',
+    'receiver: Failed, this browser: OK',
+  ],
+  [
+    'refused',
+    'The receiver reported an error',
+    'Database is locked',
+    'receiver: Failed, this browser: OK',
+  ],
+  [
+    'unverified',
+    'Couldn’t verify the notifications',
+    'Database is locked',
+    'receiver: OK, this browser: Failed',
+  ],
+  [
+    'storage',
+    'Browser storage unavailable',
+    'Database is locked',
+    'receiver: unknown, this browser: Failed',
+  ],
+] as const)(
+  'a check that failed as %s has its own headline, reason and relay row',
+  (kind, headline, reason, relay) => {
+    render(
+      <Shown
+        view={{
+          status: 'unavailable',
+          records: [],
+          failure: { kind, message: 'Database is locked' },
+        }}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: headline })).toBeVisible();
+    expect(screen.getByText(reason)).toBeVisible();
+    expect(
+      screen.getByRole('img', { name: `Phone: unknown, ${relay}` }),
+    ).toBeVisible();
+    // Nothing else is held, so the card stands alone.
+    expect(screen.queryByRole('region')).toBeNull();
+    expect(
+      screen.queryAllByRole('button').map(({ textContent }) => textContent),
+    ).toEqual(kind === 'storage' ? ['Forget this browser'] : []);
+  },
+);
+
+test('Copy code copies the digits alone', async () => {
+  const user = userEvent.setup();
+  render(
+    <Shown
+      view={{
+        status: 'synced',
+        records: [
+          {
+            ...synthetic,
+            id: 'code',
+            appName: 'Bank',
+            title: 'Bank',
+            body: 'Your code is 482 913',
+            notificationTime: 1,
+            truncated: false,
+          },
+        ],
+      }}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Copy 482913' }));
+  expect(await navigator.clipboard.readText()).toBe('482913');
+  expect(screen.getByRole('button', { name: 'Copied' })).toBeVisible();
 });

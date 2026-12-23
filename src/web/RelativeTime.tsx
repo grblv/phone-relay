@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import styled from '@emotion/styled';
 import { WithTooltip } from './ui.js';
 
@@ -46,12 +46,39 @@ export function RelativeTime({
 }) {
   const age = useAge(timestamp);
   return (
+    <Stamp timestamp={timestamp}>
+      {label && `${label} `}
+      {age}
+    </Stamp>
+  );
+}
+
+export function clockTime(timestamp: number) {
+  return new Date(timestamp).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+/** The time of day at `timestamp`. */
+export function ClockTime({ timestamp }: { timestamp: number }) {
+  return <Stamp timestamp={timestamp}>{clockTime(timestamp)}</Stamp>;
+}
+
+/** A time that shows its full date and zone on hover. */
+function Stamp({
+  timestamp,
+  children,
+}: {
+  timestamp: number;
+  children: ReactNode;
+}) {
+  return (
     <WithTooltip
       label={new Date(timestamp).toLocaleString([], { timeZoneName: 'short' })}
     >
       <Time dateTime={new Date(timestamp).toISOString()} tabIndex={0}>
-        {label && `${label} `}
-        {age}
+        {children}
       </Time>
     </WithTooltip>
   );

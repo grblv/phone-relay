@@ -3,10 +3,7 @@ import { act, cleanup, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { Profiler } from 'react';
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
-import {
-  MirroringStatus,
-  NotificationMirroring,
-} from '../../src/web/NotificationMirroring';
+import { Dashboard } from '../../src/web/Dashboard';
 import { ConnectionDebug } from '../../src/web/ConnectionDebug';
 import { MirroringLifetime } from '../../src/web/mirroringLifetime';
 import type { VaultChange } from '../../src/web/mirroringPairingVault';
@@ -168,12 +165,7 @@ async function fixture(
     return owner;
   };
   const owner = makeOwner();
-  render(
-    <>
-      <MirroringStatus owner={owner} />
-      <NotificationMirroring owner={owner} />
-    </>,
-  );
+  render(<Dashboard owner={owner} />);
   await act(() => owner.check());
   return {
     owner,
@@ -602,7 +594,7 @@ test('debug-only events do not re-render the notification list', async () => {
   let commits = 0;
   render(
     <Profiler id="notifications" onRender={() => commits++}>
-      <NotificationMirroring owner={f.owner} />
+      <Dashboard owner={f.owner} />
     </Profiler>,
   );
   const before = commits;

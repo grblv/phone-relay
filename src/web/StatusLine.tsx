@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import styled from '@emotion/styled';
 import * as Collapsible from '@radix-ui/react-collapsible';
 import { RelativeTime } from './RelativeTime.js';
-import { Button } from './ui.js';
+import { Button, Chevron } from './ui.js';
 
 /** How much a status needs the owner, as in the Android app. */
 export const tones = ['ok', 'waiting', 'action', 'failed', 'off'] as const;
@@ -44,7 +44,7 @@ export function ToneIcon({ tone, size = 18 }: { tone: Tone; size?: number }) {
       height={size}
       viewBox="0 0 24 24"
       fill="none"
-      stroke={`var(--tone-${tone})`}
+      stroke={tone === 'failed' ? 'var(--error)' : 'currentColor'}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -54,103 +54,82 @@ export function ToneIcon({ tone, size = 18 }: { tone: Tone; size?: number }) {
   );
 }
 
-/**
- * One status, laid out by the header's three-column grid: tone icon and headline in the middle column, opening
- * the reason, when it last changed and at most one action on a row below. A changed headline or tone is
- * announced politely and restarts the time.
- */
-export function StatusLine({ status }: { status: Status }) {
+/** When the headline or tone last changed. */
+export function useSince({ headline, tone }: Status) {
   const shown = useRef<{ headline: string; tone: Tone; at: number }>(null);
-  if (
-    shown.current?.headline !== status.headline ||
-    shown.current.tone !== status.tone
-  ) {
-    shown.current = {
-      headline: status.headline,
-      tone: status.tone,
-      at: Date.now(),
-    };
-  }
+  if (shown.current?.headline !== headline || shown.current.tone !== tone)
+    shown.current = { headline, tone, at: Date.now() };
+  return shown.current.at;
+}
+
+/** Announces a changed status politely. Always on the page, wherever the status itself shows. */
+export function StatusAnnouncement({ status }: { status: Status }) {
+  return (
+    <VisuallyHidden role="status" aria-live="polite">
+      {toneNames[status.tone]}: {status.headline}
+    </VisuallyHidden>
+  );
+}
+
+/** One status: tone icon and headline, opening the reason, when it last changed and at most one action. */
+export function StatusLine({
+  status,
+  since,
+}: {
+  status: Status;
+  since: number;
+}) {
   const { reason, action } = status.details;
   return (
-    <Root>
-      {/* Outside the button: a live region inside one is not announced. */}
-      <VisuallyHidden role="status" aria-live="polite">
-        {toneNames[status.tone]}: {status.headline}
-      </VisuallyHidden>
+    <Collapsible.Root>
       <Collapsible.Trigger asChild>
-        <Toggle variant="ghost" tone={status.tone}>
+        <Toggle data-failed={status.tone === 'failed'}>
           <ToneIcon tone={status.tone} size={16} />
           <span>
             {status.headline}
             <VisuallyHidden> details</VisuallyHidden>
           </span>
-          <Chevron
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <path d="m6 9 6 6 6-6" />
-          </Chevron>
+          <Chevron />
         </Toggle>
       </Collapsible.Trigger>
       <Details>
-        <Reason>{reason}</Reason>
-        <Changed>
-          <RelativeTime timestamp={shown.current.at} label="Changed" />
-        </Changed>
+        <p>{reason}</p>
+        <p>
+          <RelativeTime timestamp={since} label="Changed" />
+        </p>
         {action && <Button onClick={action.run}>{action.label}</Button>}
       </Details>
-    </Root>
+    </Collapsible.Root>
   );
 }
 
-const Root = styled(Collapsible.Root)({ display: 'contents' });
-// Fine reads in the text colour; any other tone colours the headline too.
-const Toggle = styled(Button)<{ tone: Tone }>(({ tone }) => ({
-  gridColumn: 2,
-  justifySelf: 'end',
-  display: 'flex',
+const Toggle = styled.button({
+  display: 'inline-flex',
   alignItems: 'center',
-  gap: 8,
-  minHeight: 44,
+  gap: 7,
+  minHeight: 28,
+  padding: 0,
+  border: 0,
+  borderRadius: 6,
+  background: 'none',
+  color: 'var(--muted-foreground)',
+  font: 'inherit',
+  fontSize: 13.5,
   lineHeight: 1.3,
   textAlign: 'left',
   fontVariantNumeric: 'tabular-nums',
-  '&, &:enabled:hover': { color: `var(--tone-${tone})` },
+  cursor: 'pointer',
+  '&:hover': { color: 'var(--foreground)' },
+  '&[data-failed="true"]': { color: 'var(--error)' },
   '& > svg': { flex: 'none' },
-}));
-const Chevron = styled.svg({
-  fill: 'none',
-  stroke: 'var(--faint-foreground)',
-  strokeWidth: 2,
-  strokeLinecap: 'round',
-  strokeLinejoin: 'round',
-  '[data-state="open"] > &': { transform: 'rotate(180deg)' },
+  '&[data-state="open"] > svg:last-child': { transform: 'rotate(180deg)' },
 });
-// Negative margins take the row to the panel's edges, past the header's padding.
 const Details = styled(Collapsible.Content)({
-  gridColumn: '1 / -1',
-  gridRow: 2,
-  display: 'grid',
-  justifyItems: 'start',
-  gap: 4,
-  margin: '4px -6px -4px',
-  padding: '14px 18px',
-  borderTop: '1px solid var(--divider)',
-  '& > button': { marginTop: 6 },
-});
-const Reason = styled.p({
-  margin: 0,
   color: 'var(--muted-foreground)',
-  fontSize: '0.8125rem',
+  fontSize: 13.5,
   overflowWrap: 'anywhere',
-});
-const Changed = styled.p({
-  margin: 0,
-  color: 'var(--faint-foreground)',
-  fontSize: '0.75rem',
+  '& p': { margin: '4px 0 0' },
+  '& > button': { marginTop: 10 },
 });
 export const VisuallyHidden = styled.span({
   position: 'absolute',

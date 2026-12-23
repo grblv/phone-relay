@@ -37,8 +37,8 @@ npm test
 
 `npm run test:web` uses React Testing Library, user-event, and jest-dom to check
 the rendered dashboard in a DOM environment, with the receiver's responses and
-time controlled. It covers the owner refusal, the notifications-first panel, the
-settings view and theme controls, and live relative timestamps.
+time controlled. It covers the owner refusal, the layouts with and without texts, the
+state cards, the Settings dialog and theme controls, and live relative timestamps.
 
 ## Android tools
 
@@ -110,7 +110,7 @@ without a nonce.
 ## Debugging the browser connection
 
 Load the signed-in private dashboard with `?debugConnection=1` to opt into a
-collapsible **Connection debug · this tab** part of the **Settings** view. It keeps the last 100 fixed-label
+collapsible **Connection debug · this tab** part of the **Settings** dialog. It keeps the last 100 fixed-label
 events in memory, newest first, with UTC timestamps and request durations: session
 checks, long-poll waits, failures, retries/recovery, visibility cancellation and
 verified notification states. It records no notification content, owner/browser IDs,

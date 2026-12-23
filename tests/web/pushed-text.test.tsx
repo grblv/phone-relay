@@ -3,7 +3,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, expect, test, vi } from 'vitest';
-import { NotificationSnapshot } from '../../src/web/NotificationSnapshot';
+import { Shown } from './shown';
 import { LinkedText } from '../../src/web/PushedText';
 import type { NotificationContent } from '../../src/tailnet/contracts';
 
@@ -38,28 +38,13 @@ const pushed = (body: string): NotificationContent => ({
   dismissable: true,
 });
 const show = (...records: NotificationContent[]) => {
-  render(<NotificationSnapshot view={{ status: 'synced', records }} />);
+  render(<Shown view={{ status: 'synced', records }} />);
   return screen.getAllByRole('listitem');
 };
 
-test('pushed text is listed with the notifications under its own name and mark', () => {
-  const [text, chat] = show(notification, pushed('Buy milk'));
-  expect(within(text!).getByText('Pushed text')).toBeInTheDocument();
-  expect(within(text!).getByText('Buy milk')).toBeInTheDocument();
-  expect(within(text!).getByTestId('pushed-icon')).toBeInTheDocument();
-  expect(within(text!).queryByText('Unknown app')).not.toBeInTheDocument();
-  expect(
-    within(text!).getByRole('button', { name: 'Dismiss pushed text' }),
-  ).toBeInTheDocument();
-  expect(within(chat!).queryByText('Pushed text')).not.toBeInTheDocument();
-  expect(within(chat!).queryByTestId('pushed-icon')).not.toBeInTheDocument();
-});
-
 test('with only pushed texts for other browsers the list is empty', () => {
   const other = { ...pushed(''), otherBrowser: true };
-  render(
-    <NotificationSnapshot view={{ status: 'synced', records: [other] }} />,
-  );
+  render(<Shown view={{ status: 'synced', records: [other] }} />);
   expect(screen.getByText('No notifications')).toBeVisible();
   expect(screen.queryByRole('listitem')).toBeNull();
 });

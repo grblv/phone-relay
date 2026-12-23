@@ -5,32 +5,45 @@ import type { ReactNode } from 'react';
 
 // Radix supplies behavior, not appearance. Keep the shared visual vocabulary
 // here, using the same semantic tokens as the render-blocking theme stylesheet.
-export const Button = styled.button<{ variant?: 'secondary' | 'ghost' }>(
-  ({ variant }) => ({
+type Variant = 'primary' | 'secondary' | 'soft' | 'ghost' | 'danger';
+const variants: Record<Variant, { background: string; color: string }> = {
+  primary: { background: 'var(--primary)', color: 'var(--primary-foreground)' },
+  secondary: { background: 'var(--well)', color: 'var(--foreground)' },
+  soft: { background: 'var(--soft)', color: 'var(--soft-foreground)' },
+  ghost: { background: 'transparent', color: 'var(--muted-foreground)' },
+  danger: { background: 'transparent', color: 'var(--error)' },
+};
+export const Button = styled.button<{ variant?: Variant }>(
+  ({ variant = 'primary' }) => ({
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
     font: 'inherit',
-    fontSize: '0.8125rem',
-    fontWeight: variant === 'ghost' ? 500 : 600,
-    padding: variant === 'ghost' ? '0 10px' : '0 14px',
-    minHeight: variant === 'ghost' ? 36 : 40,
-    border:
-      variant === 'secondary'
-        ? '1px solid var(--border)'
-        : '1px solid transparent',
-    borderRadius: 8,
+    fontSize: 14.5,
+    fontWeight: 600,
+    minHeight: 40,
+    padding: '0 18px',
+    border: `1px solid ${variant === 'danger' ? 'currentColor' : 'transparent'}`,
+    borderRadius: 20,
     cursor: 'pointer',
-    background: variant ? 'transparent' : 'var(--primary)',
-    color:
+    ...variants[variant],
+    '&:enabled:hover':
       variant === 'ghost'
-        ? 'var(--muted-foreground)'
-        : variant
-          ? 'var(--foreground)'
-          : 'var(--primary-foreground)',
-    '&:enabled:hover': variant
-      ? { color: 'var(--foreground)', background: 'var(--divider)' }
-      : { filter: 'brightness(0.9)' },
-    '&:disabled': { opacity: 0.5, cursor: 'default' },
+        ? { color: 'var(--foreground)', background: 'var(--well)' }
+        : { filter: 'brightness(0.95)' },
+    '&:disabled': {
+      background: 'var(--well)',
+      color: 'var(--muted-foreground)',
+      cursor: 'default',
+    },
   }),
 );
+export const IconButton = styled(Button)({
+  flex: 'none',
+  width: 40,
+  padding: 0,
+});
 
 export function Icon({ path, size = 18 }: { path: ReactNode; size?: number }) {
   return (
@@ -52,31 +65,21 @@ export function Icon({ path, size = 18 }: { path: ReactNode; size?: number }) {
 
 export const Alert = styled.p({
   margin: 0,
-  padding: '10px 14px',
-  border: '1px solid currentColor',
-  borderRadius: 8,
   color: 'var(--error)',
+  fontSize: 13.5,
   overflowWrap: 'anywhere',
 });
 
-export const Badge = styled.span({
-  display: 'inline-block',
-  padding: '1px 6px',
-  border: '1px solid var(--border)',
-  borderRadius: 6,
-  fontSize: '0.6875rem',
-});
-
-export const Section = styled.section({
-  display: 'grid',
-  justifyItems: 'start',
-  gap: 8,
-  padding: 18,
-  '& p': { margin: 0 },
+/** A white, rounded part of the page. */
+export const Card = styled.section({
+  borderRadius: 20,
+  background: 'var(--surface)',
+  boxShadow: 'var(--lift)',
 });
 export const Muted = styled.p({
+  margin: 0,
   color: 'var(--muted-foreground)',
-  fontSize: '0.8125rem',
+  fontSize: 14,
 });
 export const Actions = styled.div({
   display: 'flex',
@@ -91,19 +94,19 @@ export const SelectTrigger = styled(Select.Trigger)({
   justifyContent: 'space-between',
   gap: 12,
   font: 'inherit',
-  fontSize: '0.8125rem',
+  fontSize: 14,
   minHeight: 36,
   padding: '0 12px',
-  border: '1px solid var(--border)',
-  borderRadius: 8,
-  background: 'var(--surface)',
+  border: 0,
+  borderRadius: 10,
+  background: 'var(--well)',
   color: 'var(--foreground)',
   cursor: 'pointer',
 });
 export const SelectContent = styled(Select.Content)({
-  zIndex: 10,
+  zIndex: 40,
   padding: 4,
-  border: '1px solid var(--border)',
+  border: '1px solid var(--divider)',
   borderRadius: 8,
   background: 'var(--surface)',
   color: 'var(--foreground)',
@@ -114,23 +117,22 @@ export const SelectContent = styled(Select.Content)({
 export const SelectItem = styled(Select.Item)({
   padding: '8px 10px',
   borderRadius: 6,
-  fontSize: '0.8125rem',
+  fontSize: 14,
   cursor: 'pointer',
   '&[data-highlighted]': {
-    background: 'var(--primary)',
-    color: 'var(--primary-foreground)',
+    background: 'var(--well)',
     outline: 'none',
   },
 });
 const TooltipContent = styled(Tooltip.Content)({
-  zIndex: 20,
+  zIndex: 50,
   maxWidth: 'min(260px, calc(100vw - 32px))',
   padding: '6px 10px',
-  border: '1px solid var(--border)',
+  border: '1px solid var(--divider)',
   borderRadius: 8,
   background: 'var(--surface)',
   color: 'var(--foreground)',
-  fontSize: '0.75rem',
+  fontSize: 13,
   fontVariantNumeric: 'tabular-nums',
   lineHeight: 1.5,
   boxShadow: '0 4px 16px #0003',
@@ -149,7 +151,7 @@ export function WithTooltip({
         <Tooltip.Trigger
           asChild
           onFocus={(event) => {
-            // Radix opens on any focus, such as a click on Back moving it to Settings.
+            // Radix opens on any focus, such as closing a dialog returning it to Settings.
             if (!event.currentTarget.matches(':focus-visible'))
               event.preventDefault();
           }}
@@ -166,24 +168,23 @@ export function WithTooltip({
   );
 }
 
-/** Section headings and page titles: sentence case, medium weight, muted. */
+/** Section headings: sentence case, medium weight. */
 export const headingStyle = {
-  fontSize: '0.8125rem',
-  fontWeight: 500,
-  color: 'var(--muted-foreground)',
+  fontSize: 14,
+  fontWeight: 600,
+  color: 'var(--foreground)',
 } as const;
 
 /** A small heading whose one button opens and closes the part below it. */
 export const DisclosureHeading = styled.h2({
   margin: 0,
-  padding: '2px 6px',
   '& > button': {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     width: '100%',
-    minHeight: 44,
-    padding: '0 12px',
+    minHeight: 56,
+    padding: '0 18px',
     ...headingStyle,
   },
   '& > button[aria-expanded="true"] svg': { transform: 'rotate(180deg)' },

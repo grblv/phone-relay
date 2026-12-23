@@ -3,7 +3,7 @@ import {
   MirroringAuthorizationError,
   mirroringRequest,
   ReceiverError,
-} from './mirroringRequest';
+} from './mirroringRequest.js';
 
 /** `user.uid` is the owner ID that keys this browser's pairing; `current` ends with the check. */
 export type Authorization = {

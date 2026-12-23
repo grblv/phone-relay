@@ -5,7 +5,7 @@ import {
   type RelayHops,
 } from './dashboardStatus.js';
 
-/** Phone, receiver and this browser as three dots; a coloured dot and a dashed link mark where the relay breaks. */
+/** Phone, receiver and this browser as three dots; a red dot and a dashed link mark where the relay breaks. */
 export function RelayLine({ relay }: { relay: RelayHops }) {
   return (
     <Relay role="img" aria-label={relayLabel(relay)}>
@@ -37,14 +37,13 @@ export function RelayLine({ relay }: { relay: RelayHops }) {
 }
 
 const colour = (state: HopState) =>
-  state === 'unknown' ? 'var(--unknown)' : `var(--tone-${state})`;
+  state === 'failed' ? 'var(--error)' : 'var(--muted-foreground)';
 
 const Relay = styled.div({
   display: 'flex',
   alignItems: 'center',
-  gap: 10,
-  fontSize: '0.75rem',
-  color: 'var(--muted-foreground)',
+  gap: 8,
+  fontSize: 13,
 });
 const Hop = styled.span<{ state: HopState }>(({ state }) => ({
   display: 'inline-flex',
@@ -64,11 +63,11 @@ const Hop = styled.span<{ state: HopState }>(({ state }) => ({
 // Solid where the link works, dashed in the tone where it breaks, faintly dashed where it cannot be seen.
 const Link = styled.span<{ state: HopState }>(({ state }) => ({
   flex: 1,
-  minWidth: 16,
+  minWidth: 22,
   borderTop:
     state === 'ok'
-      ? '1px solid var(--line)'
+      ? '2px solid var(--muted-foreground)'
       : state === 'unknown'
-        ? '1px dashed var(--line)'
+        ? '2px dotted var(--muted-foreground)'
         : `2px dashed ${colour(state)}`,
 }));

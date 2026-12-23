@@ -14,6 +14,7 @@ import {
 import {
   protocol,
   sessionWait,
+  textToPhoneLimits,
   type PairingSession,
   type ReceiverBuild,
   type WaitingDismissal,
@@ -30,6 +31,7 @@ import {
   ReceiverError,
   type RequestOptions,
 } from './mirroringRequest.js';
+import { SentTexts, type SentTextStore } from './sentTexts.js';
 import { SnapshotReader } from './snapshotReader.js';
 import {
   openText,
@@ -41,8 +43,14 @@ import {
 import { waitForChanges, type WaitEvent } from './versionWait.js';
 
 type Vault = Pick<BrowserPairingVault, 'load' | 'save' | 'forget' | 'onChange'>;
-/** A session and when this tab began reading it, counted together with its accepted dismissals. */
-type ReadSession = PairingSession & { startedAt: number };
+/**
+ * A session and when this tab began reading it: `startedAt` is counted together with its accepted dismissals, and
+ * `accepted` holds the texts the receiver had taken by then.
+ */
+type ReadSession = PairingSession & {
+  startedAt: number;
+  accepted: ReadonlySet<string>;
+};
 type SessionReader = (epoch: number, browserId: string) => Promise<ReadSession>;
 type Request = <T>(
   path: string,
@@ -103,6 +111,8 @@ const empty: MirroringView = {
 };
 /** How long session requests must keep failing before the view says so, so that a short drop shows nothing. */
 const failureGraceMs = 10_000;
+const newestFirst = (a: { sentAt: number }, b: { sentAt: number }) =>
+  b.sentAt - a.sentAt;
 /** Browser-scoped session path; an empty ID means this browser has no identity yet. */
 const sessionPath = (browserId: string, after?: string) =>
   `/session?browserId=${encodeURIComponent(browserId)}${
@@ -157,6 +167,11 @@ export class MirroringLifetime {
     string,
     { dismissal: WaitingDismissal; takenAt?: number }
   >();
+  private readonly sentTexts: SentTexts;
+  /** Texts this tab is pushing, until the receiver has answered or the owner withdraws them. */
+  private readonly pushing = new Set<string>();
+  /** Texts the receiver took from this tab, until a session read since then has been listed. */
+  private readonly unsettledTexts = new Set<string>();
   /** Orders session reads and accepted dismissals. */
   private order = 0;
   /** The receiver's last browser-scoped session version, and the browser ID it belongs to. */
@@ -177,8 +192,10 @@ export class MirroringLifetime {
     private readonly request: Request,
     private readonly authorized: () => boolean,
     private readonly debugConnection = false,
+    sentTexts?: SentTextStore,
   ) {
     this.pairing = new BrowserPairing(owner, origin);
+    this.sentTexts = new SentTexts(owner, sentTexts);
   }
 
   getSnapshot = (): MirroringView =>
@@ -227,6 +244,8 @@ export class MirroringLifetime {
     this.epoch++;
     this.profile = null;
     this.knownTexts.clear();
+    this.pushing.clear();
+    this.unsettledTexts.clear();
     this.sentDismissals.clear();
     this.checkChain = { failed: false };
     this.loopChain = { failed: false };
@@ -278,6 +297,7 @@ export class MirroringLifetime {
   ): Promise<ReadSession> {
     const startedAt = ++this.order;
     const read = async () => {
+      const accepted = await this.sentTexts.accepted();
       const session = await this.send<PairingSession>(
         epoch,
         sessionPath(browserId, after),
@@ -285,7 +305,7 @@ export class MirroringLifetime {
         options,
       );
       this.failingSince = undefined;
-      return { ...session, startedAt };
+      return { ...session, startedAt, accepted };
     };
     if (!this.debugConnection) return read();
     const started = performance.now();
@@ -498,6 +518,7 @@ export class MirroringLifetime {
     const { version } = this;
     const { connectionDebug } = this.view;
     this.invalidate();
+    void this.sentTexts.clear();
     this.version = version;
     this.show({
       ...(connectionDebug ? { connectionDebug } : {}),
@@ -616,6 +637,7 @@ export class MirroringLifetime {
       const row = await this.load(epoch);
       if (!row.profile || !('phoneKey' in row.profile)) {
         this.snapshots.clear('unpaired');
+        await this.sentTexts.clear();
         return;
       }
       const profile = row.profile;
@@ -677,7 +699,7 @@ export class MirroringLifetime {
           },
         },
       });
-      await this.showTexts(epoch, session.texts);
+      await this.showTexts(epoch, profile, session);
       this.showDismissals(session);
       if (result === 'read' && this.current(epoch))
         this.connectionEvent(
@@ -705,10 +727,17 @@ export class MirroringLifetime {
     }
   }
 
-  /** Lists this browser's texts that the phone doesn't have yet. */
-  private async showTexts(epoch: number, listed: PairingSession['texts']) {
+  /**
+   * Lists this browser's texts: those the phone doesn't have yet, then those it has collected. One the receiver had
+   * taken before this session was read, and no longer lists, is with the phone.
+   */
+  private async showTexts(
+    epoch: number,
+    profile: PairedBrowser,
+    { texts: listed, accepted }: ReadSession,
+  ) {
     const key = this.snapshots.textKey;
-    const items = await Promise.all(
+    const waiting = await Promise.all(
       (listed ?? []).map(async (item): Promise<TextItem> => {
         if (!this.knownTexts.has(item.id) && !item.expired && key)
           try {
@@ -724,10 +753,59 @@ export class MirroringLifetime {
         return text === undefined ? item : { ...item, text };
       }),
     );
-    if (!this.current(epoch)) return;
-    const texts = { canPush: !!listed && !!key, items };
-    if (JSON.stringify(texts) !== JSON.stringify(this.view.texts))
-      this.show({ texts });
+    await this.sentTexts.inTurn(async () => {
+      const copies = await this.sentTexts.list(profile);
+      if (!this.current(epoch)) return;
+      const ids = new Set(waiting.map(({ id }) => id));
+      const stopped = this.view.notifications.status === 'stopped';
+      const items = [...waiting];
+      const gone: string[] = [];
+      let kept = 0;
+      for (const { id, sentAt, jwe } of copies.sort(newestFirst)) {
+        const delivered = accepted.has(id) && !ids.has(id);
+        if (
+          this.outlived(sentAt) ||
+          (delivered && (stopped || kept >= textToPhoneLimits.waiting))
+        ) {
+          gone.push(id);
+          continue;
+        }
+        if (ids.has(id)) continue;
+        if (!this.knownTexts.has(id)) {
+          if (!key) continue;
+          try {
+            this.knownTexts.set(id, await openText(key, id, jwe));
+          } catch {
+            gone.push(id);
+            continue;
+          }
+        }
+        if (delivered) kept++;
+        items.push({
+          id,
+          sentAt,
+          expired: false,
+          text: this.knownTexts.get(id),
+          ...(delivered && { delivered }),
+        });
+      }
+      if (gone.length > 0) await this.sentTexts.erase(gone);
+      if (!this.current(epoch)) return;
+      for (const id of [...accepted, ...ids]) this.unsettledTexts.delete(id);
+      const texts = {
+        canPush: !!listed && !!key,
+        items: items.sort(newestFirst),
+      };
+      if (JSON.stringify(texts) !== JSON.stringify(this.view.texts))
+        this.show({ texts });
+    });
+  }
+  /** Whether a text sent at `sentAt` is too old to keep. None is while the receiver's time is unknown. */
+  private outlived(sentAt: number) {
+    return sentAt + textToPhoneLimits.lifetimeMs <= this.snapshots.serverNow();
+  }
+  private showTextItems(items: readonly TextItem[]) {
+    this.show({ texts: { ...this.view.texts, items } });
   }
   /**
    * Lists what the receiver holds for the phone, and what this tab sent that it hasn't listed yet. A session read
@@ -814,27 +892,69 @@ export class MirroringLifetime {
   /** Leaves `text` for the phone. Pushing the same `id` again never sends it twice. */
   pushText = async (id: string, text: string) => {
     const epoch = this.epoch;
-    const { profile, key, now } = await this.sealing(epoch);
-    const jwe = await sealText(profile, key, id, text, now);
+    const { profile, key, now: sentAt } = await this.sealing(epoch);
+    const jwe = await sealText(profile, key, id, text, sentAt);
+    const { owner, installation, browserId } = profile;
     this.knownTexts.set(id, text);
-    await this.send(epoch, '/texts', { browserId: profile.browserId, id, jwe });
+    this.pushing.add(id);
+    try {
+      await this.send(epoch, '/texts', { browserId, id, jwe });
+    } catch (error) {
+      this.pushing.delete(id);
+      throw error;
+    }
+    const current = () => this.current(epoch);
+    if (!current() || !this.pushing.has(id)) return;
+    this.unsettledTexts.add(id);
+    await this.sentTexts.inTurn(async () => {
+      // Withdrawn meanwhile: a copy saved now would read as delivered.
+      if (!this.pushing.delete(id)) return;
+      await this.sentTexts.add(
+        { id, owner, installation, browserId, sentAt, jwe },
+        current,
+      );
+      const { items } = this.view.texts;
+      if (current() && !items.some((item) => item.id === id))
+        this.showTextItems([{ id, sentAt, expired: false, text }, ...items]);
+    });
   };
+  /** Withdraws a text from the phone, or deletes this browser's copy of a delivered one. */
   removeText = async (id: string) => {
     const epoch = this.epoch;
     const { profile } = await this.load(epoch);
+    const hide = () => {
+      if (this.current(epoch))
+        this.showTextItems(
+          this.view.texts.items.filter((item) => item.id !== id),
+        );
+    };
+    const delivered = await this.sentTexts.inTurn(async () => {
+      // Before the receiver forgets it: a copy left behind would read as delivered.
+      await this.sentTexts.remove(id);
+      this.pushing.delete(id);
+      this.unsettledTexts.delete(id);
+      const item = this.view.texts.items.find((item) => item.id === id);
+      if (item?.delivered) hide();
+      return item?.delivered;
+    });
+    if (delivered) return;
     await this.send(epoch, `/texts/${id}/remove`, {
       browserId: profile?.browserId,
     });
-    if (!this.current(epoch)) return;
-    const { canPush, items } = this.view.texts;
-    this.show({
-      texts: { canPush, items: items.filter((item) => item.id !== id) },
-    });
+    hide();
   };
 
   private async expire() {
     const epoch = this.epoch;
     if (!this.current(epoch)) return;
+    const { items } = this.view.texts;
+    // Without the receiver's time a delivered text may be too old, so it is hidden, but its copy stays.
+    const timed = this.snapshots.serverNow() > 0;
+    const fresh = items.filter(
+      ({ delivered, sentAt }) =>
+        !delivered || (timed && !this.outlived(sentAt)),
+    );
+    if (fresh.length < items.length) this.showTextItems(fresh);
     try {
       await this.pairing.expire(this.pairingPorts(epoch));
     } catch {
@@ -868,6 +988,7 @@ export class MirroringLifetime {
           current,
           expiredProfile,
         );
+        if (result.deleted) await this.sentTexts.clear();
         if (!current()) return result;
         if (!result.deleted && expiredProfile && !this.explicitForget) {
           // Completion/another forget won the conditional cleanup; this is not a storage failure.
@@ -954,10 +1075,12 @@ export class MirroringLifetime {
     const epoch = this.epoch;
     if (!this.current(epoch)) return;
     const browserId = (await this.load(epoch)).profile?.browserId ?? '';
-    // The phone may have dealt with a dismissal already, which leaves no change to wait for.
-    const unsettled = [...this.sentDismissals.values()].some(
-      ({ takenAt }) => takenAt !== undefined,
-    );
+    // The phone may have dealt with a text or a dismissal already, which leaves no change to wait for.
+    const unsettled =
+      this.unsettledTexts.size > 0 ||
+      [...this.sentDismissals.values()].some(
+        ({ takenAt }) => takenAt !== undefined,
+      );
     const known =
       !unsettled && this.version?.browserId === browserId
         ? this.version.value

@@ -4,6 +4,7 @@ import {
   type WaitingDismissal,
 } from '../tailnet/contracts.js';
 import type { NotificationView } from './mirroringViews.js';
+import { oneTimeCode } from './oneTimeCode.js';
 
 /** A mirrored notification or pushed text, ready to show in the list and on the desktop. */
 export type ListedItem = {
@@ -24,6 +25,8 @@ export type ListedItem = {
   readonly paragraphs: readonly string[];
   /** Empty when there is nothing to copy. */
   readonly copyText: string;
+  /** The digits of its one-time code, when it clearly has one. */
+  readonly code?: string;
   /** 0 when unavailable. */
   readonly time: number;
   readonly desktop: { readonly title: string; readonly body: string };
@@ -157,6 +160,14 @@ function listedItem(record: NotificationContent): ListedItem {
       ? paragraphs.filter(shown)
       : ['Content unavailable'],
     copyText: text.join('\n') || title || expandedTitle || '',
+    // A message's title may be its sender's number.
+    code: pushedText
+      ? undefined
+      : oneTimeCode(
+          [...titles.filter((part) => part !== record.sender), ...text].join(
+            '\n',
+          ),
+        ),
     time: record.notificationTime,
     desktop: {
       title: title || (pushedText ? 'Pushed text' : appName),

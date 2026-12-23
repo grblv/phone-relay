@@ -8,8 +8,10 @@ import {
 } from '../tailnet/contracts.js';
 import type { PairedBrowser } from './mirroringPairing.js';
 
-/** A text the phone doesn't have yet; `text` is missing when this tab can't read it. */
-export type TextItem = Readonly<TextToPhone & { text?: string }>;
+/** A text from this browser. `delivered` once the phone has it; `text` is missing when this tab can't read it. */
+export type TextItem = Readonly<
+  TextToPhone & { text?: string; delivered?: boolean }
+>;
 export type TextsView = Readonly<{
   /** The phone has given this browser a key. */
   canPush: boolean;

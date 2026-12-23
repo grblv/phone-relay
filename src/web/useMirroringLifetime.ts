@@ -1,8 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { Authorization } from './useOwnerSession';
-import { MirroringLifetime, type MirroringView } from './mirroringLifetime';
-import { pairingOnPrivateOrigin, pairingVault } from './mirroringEnvironment';
-import { mirroringRequest } from './mirroringRequest';
+import type { Authorization } from './useOwnerSession.js';
+import { MirroringLifetime, type MirroringView } from './mirroringLifetime.js';
+import {
+  pairingOnPrivateOrigin,
+  pairingVault,
+  sentTextStore,
+} from './mirroringEnvironment.js';
+import { mirroringRequest } from './mirroringRequest.js';
 
 /** Dashboard composition owns this independently of either rendering subtree or feature flag. */
 export function useMirroringLifetime(
@@ -24,6 +28,7 @@ export function useMirroringLifetime(
       mirroringRequest(authorization.current),
       authorization.current,
       new URLSearchParams(location.search).get('debugConnection') === '1',
+      sentTextStore,
     );
     setHolder({ authorization, owner });
     return () => owner.close();

@@ -10,7 +10,23 @@ import {
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, expect, test, vi } from 'vitest';
-import { StatusLine, tones, type Tone } from '../../src/web/StatusLine';
+import {
+  StatusAnnouncement,
+  StatusLine as Line,
+  tones,
+  useSince,
+  type Status,
+  type Tone,
+} from '../../src/web/StatusLine';
+
+function StatusLine({ status }: { status: Status }) {
+  return (
+    <>
+      <StatusAnnouncement status={status} />
+      <Line status={status} since={useSince(status)} />
+    </>
+  );
+}
 
 const details = { reason: 'Why' };
 const openDetails = () =>
@@ -151,25 +167,28 @@ function contrast(a: string, b: string) {
   return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 }
 
-test('every tone token passes 4.5:1 on the surface and background in light and dark mode', () => {
+test('every text pair passes 4.5:1 in light and dark mode', () => {
   const css = readFileSync('src/web/theme.css', 'utf8');
   const token = (name: string) => {
     const match = new RegExp(
       `--${name}:\\s*light-dark\\((#[0-9a-f]{6}),\\s*(#[0-9a-f]{6})\\)`,
       'i',
     ).exec(css);
-    expect(
-      match,
-      `--${name} uses light-dark() with two colours`,
-    ).not.toBeNull();
-    return { light: match?.[1] ?? '', dark: match?.[2] ?? '' };
+    expect(match, `--${name} is light-dark() of two colours`).not.toBeNull();
+    return [match?.[1] ?? '', match?.[2] ?? ''] as const;
   };
-  const surfaces = [token('surface'), token('background')];
-  for (const tone of tones) {
-    const colour = token(`tone-${tone}`);
-    for (const surface of surfaces) {
-      expect(contrast(colour.light, surface.light)).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(colour.dark, surface.dark)).toBeGreaterThanOrEqual(4.5);
-    }
-  }
+  for (const [text, surfaces] of Object.entries({
+    foreground: ['background', 'surface', 'well', 'error-surface'],
+    'muted-foreground': ['background', 'surface', 'well', 'error-surface'],
+    primary: ['background', 'surface'],
+    'primary-foreground': ['primary'],
+    'soft-foreground': ['soft'],
+    error: ['background', 'surface', 'error-surface'],
+  }))
+    for (const surface of surfaces)
+      for (const mode of [0, 1] as const)
+        expect(
+          contrast(token(text)[mode], token(surface)[mode]),
+          `${text} on ${surface}, ${mode ? 'dark' : 'light'}`,
+        ).toBeGreaterThanOrEqual(4.5);
 });

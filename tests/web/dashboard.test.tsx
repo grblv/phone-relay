@@ -52,6 +52,7 @@ const boundary = vi.hoisted(() => ({
 
 vi.mock('../../src/web/mirroringEnvironment', () => ({
   pairingOnPrivateOrigin: () => boundary.pairingPrivate,
+  sentTextStore: undefined,
   pairingVault: () => {
     boundary.openVault();
     return {
@@ -99,18 +100,17 @@ async function mount() {
   container = document.body;
 }
 
-/** Settings opens as a view inside the panel; Back returns to the notifications. */
-async function goHome() {
-  const back = screen.queryByRole('button', { name: 'Back to notifications' });
-  if (back) await user.click(back);
+const settings = () => screen.queryByRole('dialog', { name: 'Settings' });
+async function closeSettings() {
+  if (settings()) await user.keyboard('{Escape}');
 }
-
-/** Theme, pairing and diagnostics live in the settings view. */
+/** Theme, pairing and diagnostics live in the settings dialog. */
 async function openSettings() {
-  if (screen.queryByRole('region', { name: 'Settings' })) return;
-  await goHome();
+  if (settings()) return;
   await user.click(screen.getByRole('button', { name: 'Settings' }));
 }
+/** Signed in, the page always has its status. */
+const privateDashboard = () => screen.queryByRole('status');
 async function chooseTheme(choice: 'Dark' | 'Light' | 'System') {
   await openSettings();
   await user.click(screen.getByRole('combobox', { name: 'Theme' }));
@@ -165,60 +165,18 @@ test.each([
   },
 );
 
-test('the private dashboard is the notifications panel, with no battery and nothing under it', async () => {
+test('the private dashboard has its header and status, and no battery or footer', async () => {
   await mount();
-  expect(
-    screen.getByRole('region', { name: 'Notifications' }),
-  ).toBeInTheDocument();
+  expect(privateDashboard()).toBeInTheDocument();
   expect(screen.queryByText(/battery/i)).not.toBeInTheDocument();
-  expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   expect(screen.getByRole('banner')).toHaveTextContent('Phone Relay');
-  // The page ends with the panel: no tagline under it.
   expect(container.querySelector('footer')).toBeNull();
 });
 
-test('the status sits in the header between the title and the settings button, with its details under them', async () => {
+test('the Settings icon button names itself in a tooltip', async () => {
   await mount();
-  const header = within(screen.getByRole('banner'));
-  const status = header.getByRole('button', { name: /details$/ });
-  const follows = (first: Element, second: Element) =>
-    Boolean(
-      first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-  expect(follows(header.getByText('Phone Relay'), status)).toBe(true);
-  expect(
-    follows(status, header.getByRole('button', { name: 'Settings' })),
-  ).toBe(true);
-  expect(
-    within(screen.getByRole('region', { name: 'Notifications' })).queryByRole(
-      'status',
-    ),
-  ).toBeNull();
-  expect(header.queryByText(/^Changed/)).toBeNull();
-  await user.click(status);
-  expect(header.getByText(/^Changed/)).toBeVisible();
-});
-
-test('settings replace the status in the header, and Back returns it with the time it last changed', async () => {
-  await mount();
-  const headline = screen.getByRole('status').textContent;
-  await user.click(screen.getByRole('button', { name: 'Settings' }));
-  expect(screen.queryByRole('status')).toBeNull();
-  vi.setSystemTime(initialTime + 3 * 60_000);
-  await goHome();
-  expect(screen.getByRole('status')).toHaveTextContent(headline!);
-  await user.click(screen.getByRole('button', { name: /details$/ }));
-  expect(screen.getByText('Changed 3m ago')).toBeVisible();
-});
-
-test.each([
-  ['Settings', async () => {}],
-  ['Back to notifications', openSettings],
-])('the %s icon button names itself in a tooltip', async (name, arrange) => {
-  await mount();
-  await arrange();
-  await user.hover(screen.getByRole('button', { name }));
-  expect(screen.getByRole('tooltip')).toHaveTextContent(name);
+  await user.hover(screen.getByRole('button', { name: 'Settings' }));
+  expect(screen.getByRole('tooltip')).toHaveTextContent('Settings');
 });
 
 /** The page loaded as dashboard `loaded`; `serve` is the receiver answering for another one, or none. */
@@ -287,7 +245,6 @@ test('the reload waits while a text is unsent, so it never discards one', async 
   const { happyDOM } = window as unknown as {
     happyDOM: { setURL(url: string): void };
   };
-  // Also one hidden under the open box.
   const offered = () =>
     screen.queryByRole('button', { name: 'Reload', hidden: true });
   const before = location.href;
@@ -310,19 +267,11 @@ test('the reload waits while a text is unsent, so it never discards one', async 
   };
   const { serve } = await openDashboard('first');
   await serve('first', session);
-  await act(() =>
-    vi.waitFor(() => screen.getByRole('button', { name: 'Push text' })),
-  );
-  await user.click(screen.getByRole('button', { name: 'Push text' }));
+  await act(() => vi.waitFor(() => screen.getByRole('textbox')));
   await user.type(screen.getByRole('textbox'), 'Buy milk');
   await serve('second', session);
   await act(() => vi.advanceTimersByTimeAsync(5_000));
   expect(offered()).toBeNull();
-  // Closed, the box still holds it.
-  await user.keyboard('{Escape}');
-  expect(offered()).toBeNull();
-
-  await user.click(screen.getByRole('button', { name: 'Push text' }));
   expect(screen.getByRole('textbox')).toHaveValue('Buy milk');
   await user.clear(screen.getByRole('textbox'));
   expect(offered()).toBeInTheDocument();
@@ -423,7 +372,7 @@ test('desktop notifications start on, stay off once turned off, and turning them
   await user.click(desktopSwitch());
   expect(desktopSwitch()).not.toBeChecked();
   expect(requestPermission).not.toHaveBeenCalled();
-  await goHome();
+  await closeSettings();
   await openSettings();
   expect(desktopSwitch()).not.toBeChecked();
   await user.click(desktopSwitch());
@@ -459,29 +408,17 @@ test('the public site never asks the receiver', async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test('settings open as a view inside the panel and hold theme, with no sign-in or sign-out', async () => {
+test('settings are a dialog that holds theme, with no sign-in or sign-out, and return the focus to their button', async () => {
   await mount();
-  await user.click(screen.getByRole('button', { name: 'Settings' }));
-  expect(screen.getByRole('heading', { name: 'Settings' })).toHaveFocus();
-  expect(screen.getByRole('region', { name: 'Settings' })).toBeInTheDocument();
+  await openSettings();
+  const dialog = within(settings()!);
+  expect(dialog.getByRole('combobox', { name: 'Theme' })).toBeInTheDocument();
   expect(
-    screen.queryByRole('region', { name: 'Notifications' }),
+    dialog.queryByRole('button', { name: /Sign (in|out)|Continue with/ }),
   ).not.toBeInTheDocument();
-  expect(screen.getByRole('combobox', { name: 'Theme' })).toBeInTheDocument();
-  expect(
-    screen.queryByRole('button', {
-      name: /Sign (in|out)|Continue with Google/,
-    }),
-  ).not.toBeInTheDocument();
-  await user.click(
-    screen.getByRole('button', { name: 'Back to notifications' }),
-  );
-  expect(
-    screen.queryByRole('region', { name: 'Settings' }),
-  ).not.toBeInTheDocument();
-  expect(
-    screen.getByRole('region', { name: 'Notifications' }),
-  ).toBeInTheDocument();
+  await user.click(dialog.getByRole('button', { name: 'Close' }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(settings()).toBeNull();
   expect(screen.getByRole('button', { name: 'Settings' })).toHaveFocus();
 });
 
@@ -511,25 +448,28 @@ test('another Tailscale login sees a plain refusal and no phone data', async () 
   boundary.session.mockImplementation(async () => loginRefused());
   await mount();
   expect(
-    screen.getByRole('heading', { name: 'Not your Tailscale login.' }),
+    screen.getByRole('heading', { name: 'Not your Tailscale login' }),
   ).toBeInTheDocument();
-  expect(
-    screen.queryByRole('region', { name: 'Notifications' }),
-  ).not.toBeInTheDocument();
+  expect(privateDashboard()).toBeNull();
   expect(boundary.openVault).not.toHaveBeenCalled();
+});
+
+test('the page says it is checking until the receiver has answered', async () => {
+  boundary.session.mockReturnValue(new Promise(() => {}));
+  await mount();
+  expect(screen.getByRole('button', { name: /^Checking…/ })).toBeVisible();
+  expect(screen.queryByRole('heading')).toBeNull();
 });
 
 test('an unreachable receiver offers to try again', async () => {
   boundary.session.mockRejectedValueOnce(new TypeError('Failed to fetch'));
   await mount();
   expect(
-    screen.getByRole('heading', { name: 'Can’t reach the receiver.' }),
+    screen.getByRole('heading', { name: 'Can’t reach the receiver' }),
   ).toBeInTheDocument();
   expect(container.textContent).not.toContain('Failed to fetch');
   await user.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(
-    screen.getByRole('region', { name: 'Notifications' }),
-  ).toBeInTheDocument();
+  expect(privateDashboard()).toBeInTheDocument();
 });
 
 test('a receiver error on opening gives its reason and doesn’t blame Tailscale', async () => {
@@ -539,7 +479,7 @@ test('a receiver error on opening gives its reason and doesn’t blame Tailscale
   await mount();
   expect(
     screen.getByRole('heading', {
-      name: 'Unexpected answer from the receiver.',
+      name: 'Unexpected answer from the receiver',
     }),
   ).toBeInTheDocument();
   expect(screen.getByText('Database is locked')).toBeVisible();
@@ -552,7 +492,7 @@ test('a session that does not name a valid owner ID is not trusted', async () =>
   await mount();
   expect(
     screen.getByRole('heading', {
-      name: 'Unexpected answer from the receiver.',
+      name: 'Unexpected answer from the receiver',
     }),
   ).toBeInTheDocument();
   expect(screen.getByText('It names no valid owner.')).toBeVisible();
@@ -568,9 +508,7 @@ test('the dashboard still authorizes after StrictMode effect cleanup', async () 
     );
   });
   container = document.body;
-  expect(
-    screen.getByRole('region', { name: 'Notifications' }),
-  ).toBeInTheDocument();
+  expect(privateDashboard()).toBeInTheDocument();
   expect(boundary.openVault).toHaveBeenCalled();
 });
 

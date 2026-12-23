@@ -65,10 +65,12 @@ test('checking says only that it is checking', () => {
   for (const pairing of [
     { status: 'unpaired', phoneEnrolled: true },
     { status: 'loading', phoneEnrolled: null },
+    // Approved a moment ago, before the first check for notifications.
+    paired,
   ] satisfies PairingView[]) {
     const shown = notificationStatus(
       {
-        status: pairing.status === 'loading' ? 'unpaired' : 'loading',
+        status: pairing.status === 'unpaired' ? 'loading' : 'unpaired',
         records: [],
       },
       pairing,
@@ -97,78 +99,13 @@ test('no notification status explains itself away', () => {
   }
 });
 
-// Phone, link, receiver, link, browser: what the browser can tell about each part of the relay.
-test('the relay dots mark the part of the relay each notification status is about', () => {
-  const expected: Record<NotificationView['status'], string> = {
-    synced: 'ok ok ok ok ok',
-    loading: 'unknown unknown waiting waiting ok',
-    pending: 'waiting waiting ok ok ok',
-    stopped: 'off off ok ok ok',
-    'setup-required': 'action action ok ok ok',
-    expired: 'failed failed ok ok ok',
-    unavailable: 'unknown unknown failed failed ok',
-    unpaired: 'unknown unknown ok action action',
-    'authorization-required': 'unknown unknown ok action action',
-  };
-  for (const [status, hops] of Object.entries(expected)) {
-    const shown = relayHops(
-      { status: status as NotificationView['status'], records: [] },
-      { status: 'unpaired', phoneEnrolled: true },
-    );
-    expect(
-      [
-        shown.phone,
-        shown.phoneLink,
-        shown.receiver,
-        shown.browserLink,
-        shown.browser,
-      ].join(' '),
-      status,
-    ).toBe(hops);
-  }
-});
-
-test('while pairing, the relay dots point at the phone or this browser', () => {
-  const unpaired: NotificationView = { status: 'unpaired', records: [] };
-  const hops = (pairing: PairingView) => {
-    const shown = relayHops(unpaired, pairing);
-    return [
-      shown.phone,
-      shown.phoneLink,
-      shown.receiver,
-      shown.browserLink,
-      shown.browser,
-    ].join(' ');
-  };
-  expect(hops({ status: 'loading', phoneEnrolled: null })).toBe(
-    'unknown unknown waiting waiting ok',
-  );
-  expect(hops({ status: 'pending', phoneEnrolled: true })).toBe(
-    'action action ok waiting waiting',
-  );
-  expect(hops({ status: 'unpaired', phoneEnrolled: false })).toBe(
-    'action action ok action action',
-  );
-});
-
 test('the relay label says in words what each dot shows', () => {
-  expect(
-    relayLabel(relayHops({ status: 'expired', records: [] }, paired)),
-  ).toBe('Phone: Failed, receiver: OK, this browser: OK');
-  expect(
-    relayLabel(relayHops({ status: 'unavailable', records: [] }, paired)),
-  ).toBe('Phone: unknown, receiver: Failed, this browser: OK');
-  expect(
-    relayLabel(
-      relayHops(
-        { status: 'unpaired', records: [] },
-        {
-          status: 'unpaired',
-          phoneEnrolled: true,
-        },
-      ),
-    ),
-  ).toBe('Phone: unknown, receiver: OK, this browser: Action needed');
+  expect(relayLabel(relayHops({ status: 'expired', records: [] }))).toBe(
+    'Phone: Failed, receiver: OK, this browser: OK',
+  );
+  expect(relayLabel(relayHops({ status: 'unavailable', records: [] }))).toBe(
+    'Phone: unknown, receiver: Failed, this browser: OK',
+  );
 });
 
 test('a synced status names only the phone’s sync time', () => {
@@ -203,7 +140,7 @@ test('only a receiver out of reach points at Tailscale; any other failed check g
       failure: { kind, message },
     };
     const { headline, details } = notificationStatus(view, paired);
-    return [headline, details.reason, relayLabel(relayHops(view, paired))];
+    return [headline, details.reason, relayLabel(relayHops(view))];
   };
   expect(shown('unreachable', 'Can’t reach the receiver.')).toEqual([
     'Can’t reach the receiver',

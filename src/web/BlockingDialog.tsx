@@ -42,16 +42,15 @@ export const DialogPanel = styled(Dialog.Content)({
   gap: 16,
   width: 'min(360px, calc(100vw - 32px))',
   padding: 24,
-  border: '1px solid var(--border)',
-  borderRadius: 14,
+  borderRadius: 28,
   background: 'var(--surface)',
   boxShadow: '0 4px 16px #0003',
   transform: 'translate(-50%, -50%)',
 });
 export const DialogTitle = styled(Dialog.Title)({
   margin: 0,
-  fontSize: '0.9375rem',
-  fontWeight: 500,
+  fontSize: 20,
+  fontWeight: 600,
   lineHeight: 1.3,
   textAlign: 'center',
 });
