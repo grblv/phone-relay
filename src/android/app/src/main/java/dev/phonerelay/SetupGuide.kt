@@ -39,6 +39,7 @@ internal enum class SetupButton(
     SCAN(R.string.setup_scan),
     RETRY(R.string.home_action_retry),
     SET_UP_AGAIN(R.string.home_phone_set_up_again),
+    SET_UP_ANYWAY(R.string.setup_anyway),
     DISCARD(R.string.pairing_discard),
     OPEN_ACCESS(R.string.home_action_open_access),
     OPEN_APP_INFO(R.string.setup_open_app_info),
@@ -66,9 +67,16 @@ internal fun enrollPage(
     val resetMessage = reset.messageResource?.let { text(it) }
     val line = text(R.string.setup_enroll_text)
     return when {
-        // The phone cannot save a new identity until the receiver has confirmed the old one's deletion.
+        // The phone cannot save a new identity until the old one is gone from it, and waits for the receiver's
+        // confirmation unless the owner chooses not to.
         resetMessage != null && reset != PhoneResetStatus.UNAVAILABLE ->
-            SetupPage(SetupStep.ENROLL, line, resetMessage, SetupButton.RETRY)
+            SetupPage(
+                SetupStep.ENROLL,
+                line,
+                resetMessage,
+                SetupButton.RETRY,
+                if (reset == PhoneResetStatus.LOCAL_FAILED) null else SetupButton.SET_UP_ANYWAY,
+            )
         status.phase == SetupPhase.EMPTY ->
             SetupPage(SetupStep.ENROLL, line, status.failure?.message() ?: resetMessage, SetupButton.SCAN)
         status.failure?.refused == true ->

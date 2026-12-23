@@ -156,15 +156,26 @@ class SnapshotPublicationTest {
     }
 
     @Test
-    fun aPassWhileAPairingAwaitsConfirmationShowsPairingRequiredAndContactsNoReceiver() {
-        saveIdentity { put("pending", JSONObject().put("requestId", "request")) }
+    fun aPassFinishesAnInterruptedApprovalAndThenPublishes() {
+        runCatching { WorkManager.initialize(context, Configuration.Builder().build()) }
+        saveIdentity {
+            put("lastRequest", "request")
+            put("pending", JSONObject().put("path", "/api/mirroring/approvals").put("body", JSONObject().put("jws", "approval")))
+        }
         platform.enabled = true
         val mirror = NotificationMirroring(platform)
-
+        receiver.onApproval = { throw IOException("Synthetic offline receiver") }
         runBlocking { mirror.sourceChanged() }
+        assertEquals(listOf("/api/mirroring/approvals"), receiver.requests)
+        assertEquals(MirroringReadiness.RECIPIENT_CHANGE_PENDING, mirror.status.value.readiness)
+        assertTrue("a worker retries it", mirror.retryNeeded)
 
-        assertTrue(receiver.requests.isEmpty())
-        assertEquals(MirroringReadiness.PAIRING_REQUIRED, mirror.status.value.readiness)
+        receiver.onApproval = {}
+        receiver.requests.clear()
+        mirror.syncNow()
+        runBlocking { mirror.sourceChanged() }
+        assertEquals(listOf("/api/mirroring/approvals", "/api/mirroring/session", "/api/mirroring/snapshots"), receiver.requests)
+        assertEquals(MirroringReadiness.SYNCED, mirror.status.value.readiness)
     }
 
     @Test
@@ -475,6 +486,7 @@ private class PublicationReceiver(
     /** Waiting dismissals: ID to their listing. */
     val dismissals = linkedMapOf<String, JSONObject>()
     var onRecord: () -> Unit = {}
+    var onApproval: () -> Unit = {}
     var onSnapshot: () -> Unit = {}
     var refused = 0
 
@@ -499,6 +511,11 @@ private class PublicationReceiver(
                             JSONObject().put("browserId", "first").put("publicKey", JSONObject(browser.toPublicJWK().toJSONString())),
                         ),
                     )
+            "/api/mirroring/approvals" -> {
+                assertEquals("approval", JSONObject(body).getString("jws"))
+                onApproval()
+                JSONObject().put("requestId", "request")
+            }
             "/api/mirroring/records" -> {
                 records.add(JSONObject(body).getString("jws"))
                 onRecord()

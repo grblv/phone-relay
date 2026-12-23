@@ -47,6 +47,14 @@ class ReceivedTextsTest {
     }
 
     @Test
+    fun anExpiredTextIsAlsoErasedFromTheStore() {
+        add("a")
+        now += day
+        texts.keepFor(setOf("laptop"))
+        assertFalse(store.saved.toString().contains("text a"))
+    }
+
+    @Test
     fun aRemovedTextIsStillKnownSoItCannotComeBack() {
         add("a")
         texts.remove("a")

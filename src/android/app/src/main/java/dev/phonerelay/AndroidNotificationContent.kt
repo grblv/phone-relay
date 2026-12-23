@@ -72,7 +72,8 @@ object AndroidNotificationContent {
         var remaining = 16_000 - base.textCodepointCount().toInt()
         val lines = mutableListOf<String>()
         if (messages != null) {
-            for (index in messages.indices) {
+            // Newest first, so a long chat loses its oldest messages.
+            for (index in messages.indices.reversed()) {
                 if (remaining == 0) {
                     truncated = true
                     break
@@ -83,7 +84,7 @@ object AndroidNotificationContent {
                 val name = text(entry.sender, remaining)
                 val content = text(entry.text, remaining)
                 val line = text(if (name.isNotEmpty()) "$name: $content" else content, remaining)
-                if (line.isNotEmpty()) lines.add(line)
+                if (line.isNotEmpty()) lines.add(0, line)
                 remaining -= line.codePointCount(0, line.length)
             }
         }

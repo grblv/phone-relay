@@ -44,6 +44,11 @@ internal object AndroidPhonePairing {
 
         override suspend fun enrolled() = withContext(Dispatchers.IO) { PhoneRegistration.enqueue(context) }
 
+        /** The next mirroring pass finishes whatever this operation leaves behind, and its worker survives the process. */
+        override suspend fun approvalSaved() = withContext(Dispatchers.Main.immediate) { MirroringRuntime.get(context).syncNow() }
+
+        override suspend fun approvalFinished() = BrowserConfirmationWorker.enqueue(context)
+
         override fun requireConsent() = checkNotNull(consent).invoke()
 
         override fun now() = System.currentTimeMillis()
@@ -54,11 +59,7 @@ internal object AndroidPhonePairing {
 
         override suspend fun read(): JSONObject? = withContext(Dispatchers.IO) { store.read() }
 
-        override suspend fun save(state: JSONObject) =
-            withContext(Dispatchers.IO) {
-                check(isAuthorized())
-                store.save(state)
-            }
+        override suspend fun save(state: JSONObject) = withContext(Dispatchers.IO) { store.save(state) }
 
         override suspend fun createSigningKey(installation: String): JSONObject =
             withContext(Dispatchers.IO) { store.createSigningKey(installation) }

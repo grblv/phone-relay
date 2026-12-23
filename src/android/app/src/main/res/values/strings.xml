@@ -80,6 +80,9 @@
     <string name="setup_failed">Couldn’t finish. Keep the phone unlocked and try again.</string>
     <string name="setup_again_title">Set up again?</string>
     <string name="setup_again_text">This deletes this phone’s keys and unpairs its browsers. You’ll need a new enrollment code from your receiver.</string>
+    <string name="setup_anyway">Set up anyway</string>
+    <string name="setup_anyway_title">Set up without waiting?</string>
+    <string name="setup_anyway_text">Your old receiver hasn’t confirmed the reset. Until this phone reaches it, it keeps your encrypted notifications, and browsers paired with it can still show them. Phone Relay keeps trying.</string>
     <string name="pairing_confirm_browser">Approve the browser at %1$s?\nBrowser: %2$s\nRequest: %3$s\nApprove only the code shown in your own browser.</string>
     <string name="pairing_approve">Approve</string>
     <string name="pairing_discard">Discard approval</string>
@@ -157,6 +160,7 @@
     <string name="home_action_sync_now">Sync now</string>
     <string name="phone_connection_not_set_up">Not set up. Set this phone up from the home screen.</string>
     <string name="phone_connection_set_up">Set up with your receiver. Disconnecting deletes this phone\'s mirroring keys and content; setting it up again needs a new enrollment code.</string>
+    <string name="phone_connection_old_receiver">Your old receiver, %1$s, hasn’t confirmed this phone’s reset. Phone Relay keeps trying.</string>
     <string name="disconnect_phone">Disconnect this phone</string>
     <string name="disconnect_failed">Disconnect failed: %1$s</string>
     <string name="mirroring_master">Mirror notifications</string>

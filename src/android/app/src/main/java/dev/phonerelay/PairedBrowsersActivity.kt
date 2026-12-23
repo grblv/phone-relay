@@ -120,8 +120,10 @@ open class PairedBrowsersActivity : ComponentActivity() {
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(android.R.string.ok) { _, _ ->
                         val name = field.name ?: return@setPositiveButton
-                        if (operation?.isActive != true) {
-                            operation = lifecycleScope.launch { browsers.rename(row.id, name) }
+                        val refreshing = operation?.isActive == true
+                        confirmed {
+                            browsers.rename(row.id, name)
+                            if (refreshing) browsers.refresh()
                         }
                     }.create(),
             )
@@ -135,11 +137,13 @@ open class PairedBrowsersActivity : ComponentActivity() {
             AlertDialog.Builder(this).setTitle(R.string.browsers_title)
                 .setMessage(getString(R.string.browsers_confirm, label))
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(android.R.string.ok) { _, _ ->
-                    if (operation?.isActive != true) {
-                        operation = lifecycleScope.launch { browsers.revoke(id) }
-                    }
-                }.show()
+                .setPositiveButton(android.R.string.ok) { _, _ -> confirmed { browsers.revoke(id) } }.show()
+    }
+
+    /** Runs what the owner confirmed, ending a refresh that would only delay it. */
+    private fun confirmed(change: suspend () -> Unit) {
+        operation?.cancel()
+        operation = lifecycleScope.launch { change() }
     }
 
     private fun refresh() {

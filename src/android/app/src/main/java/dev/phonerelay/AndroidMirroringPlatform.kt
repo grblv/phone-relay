@@ -217,7 +217,8 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
             if (value != pairedBrowserIds) check(settings.edit().putStringSet("listed-browsers", value).commit())
         }
 
-    private fun eraseTextsForUnpairedBrowsers() {
+    /** Erases the texts of browsers that are no longer paired, and received texts older than a day. */
+    fun eraseOldTexts() {
         if (!enabled) return
         val browserIds = pairedBrowsers().keys
         changePushedTexts { it.keepFor(browserIds) }
@@ -235,7 +236,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
 
     suspend fun receivedTexts(): List<ReceivedText> =
         withContext(Dispatchers.IO) {
-            eraseTextsForUnpairedBrowsers()
+            eraseOldTexts()
             ReceivedTexts(receivedTextStore).current()
         }
 
@@ -332,7 +333,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
             val identities = PairingIdentityStore(context)
             val enrolled = checkNotNull(EnrolledInstallation.of(identities.read())) { "Pair first" }
             val installation = enrolled.installation
-            val browsers = pairedBrowsers()
+            eraseOldTexts()
             // A restarted app may collect before its first sync.
             this@AndroidMirroringPlatform.enrolled = enrolled
             try {
@@ -352,7 +353,8 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                             // One lock with the save, so turning mirroring off can't erase the text before it shows.
                             synchronized(publicationLock) {
                                 changeReceivedTexts { it.add(text) }
-                                receivedTextNotifications.show(text, browsers[text.browserId])
+                                // Read now: the request may have waited since before the browser got its name.
+                                receivedTextNotifications.show(text, this@AndroidMirroringPlatform.pairedBrowsers()[text.browserId])
                             }
                             received()
                         }
@@ -388,7 +390,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
 
     override suspend fun pushedTexts() =
         withContext(Dispatchers.IO) {
-            eraseTextsForUnpairedBrowsers()
+            eraseOldTexts()
             PushedTexts(pushedTextStore).current()
         }
 
@@ -419,8 +421,8 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
     override suspend fun recoverRecipientChange(): Boolean =
         withContext(Dispatchers.IO) {
             // A revocation may wait for the receiver; the texts for that browser don't.
-            eraseTextsForUnpairedBrowsers()
-            // Consent was saved by the unlocked management UI. Only finish that exact intent;
+            eraseOldTexts()
+            // Consent was saved by the unlocked pairing or management UI. Only finish that exact intent;
             // this path cannot choose a browser or create a new revocation/approval.
             val recovery =
                 AndroidPhonePairing.recovery(

@@ -99,6 +99,19 @@ class AndroidNotificationContentTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
+    fun aChatOverTheBudgetKeepsItsNewestMessagesInOrder() {
+        val style = Notification.MessagingStyle("Me")
+        for (index in 1..5) style.addMessage("$index".repeat(5_000), index.toLong(), "Bob")
+        val notification = Notification.Builder(RuntimeEnvironment.getApplication(), "synthetic").setStyle(style).build()
+        val source = AndroidNotificationContent.read(notification, "long", "Chat", "chat-app", null)
+        assertEquals(listOf("Bob: " + "4".repeat(5_000), "Bob: " + "5".repeat(5_000)), source.lines.takeLast(2))
+        assertEquals(false, source.lines.any { "1" in it || "2" in it })
+        assertEquals(true, source.truncated)
+        assertEquals(true, source.textCodepointCount() <= 16_000)
+    }
+
+    @Test
     fun frameworkExtrasShareAnAggregateUnicodeBudgetAndDoNotSplitMessageLinesOrEmoji() {
         val notification = Notification()
         notification.extras.putCharSequence(Notification.EXTRA_TITLE, "Title")

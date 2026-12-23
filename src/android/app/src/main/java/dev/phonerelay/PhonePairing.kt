@@ -149,6 +149,7 @@ internal interface PhonePairingPlatform {
 
     suspend fun read(): JSONObject?
 
+    /** Callers check [authorized] or [requireConsent] first; a change the owner confirmed is saved even after the screen closes. */
     suspend fun save(state: JSONObject)
 
     suspend fun sign(command: JSONObject): String
@@ -163,6 +164,12 @@ internal interface PhonePairingPlatform {
 
     /** The receiver accepted this installation's enrollment; the connection check confirms it next. */
     suspend fun enrolled() {}
+
+    /** A browser approval is saved and about to be sent: from here on it has to finish, even if the app is left now. */
+    suspend fun approvalSaved() {}
+
+    /** The receiver has an approval that was finished in the background; the browser confirms it next. */
+    suspend fun approvalFinished() {}
 
     suspend fun pause(millis: Long) = delay(millis)
 }
@@ -187,23 +194,22 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
             override val status: StateFlow<BrowserManagementStatus> = managementStatus
 
             override suspend fun refresh() {
-                manage(null, recoveryOnly = false)
+                manage(recoveryOnly = false)
             }
 
             override suspend fun revoke(browserId: String) {
-                manage(browserId, recoveryOnly = false)
+                if (confirmed { beginRevocation(browserId, it) }) manage(recoveryOnly = false)
             }
 
             override suspend fun rename(
                 browserId: String,
                 name: String,
             ): Boolean =
-                commands.withLock {
+                confirmed { allowed ->
                     try {
-                        check(platform.authorized())
-                        val state = platform.read() ?: return@withLock false
-                        if (!state.optBoolean("enrolled") || !PairingProtocol.rename(state, browserId, name)) return@withLock false
-                        check(platform.authorized())
+                        check(allowed)
+                        val state = platform.read() ?: return@confirmed false
+                        if (!state.optBoolean("enrolled") || !PairingProtocol.rename(state, browserId, name)) return@confirmed false
                         platform.save(state)
                         val current = managementStatus.value
                         val name = EnrolledInstallation.of(state)?.browserName(browserId)
@@ -216,7 +222,7 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                     }
                 }
         }
-    val recovery = SavedRevocationRecovery { manage(null, recoveryOnly = true) }
+    val recovery = SavedRevocationRecovery { manage(recoveryOnly = true) }
     val confirmation = BrowserConfirmationCheck { deadline -> awaitBrowser(deadline) }
 
     val setup: PhoneSetup =
@@ -346,6 +352,7 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                         JSONObject().put("path", if (enrollment) "/api/mirroring/enroll" else "/api/mirroring/approvals").put("body", body),
                     )
                     platform.save(identity)
+                    if (!enrollment) platform.approvalSaved()
                     sendPending(identity)
                 }
 
@@ -399,12 +406,26 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
         require(state.getString("owner") == owner && state.getString("origin") == code.getString("origin"))
     }
 
-    private suspend fun sendPending(state: JSONObject): SetupStatus {
-        platform.requireConsent()
+    /** Sends the exact bytes the owner approved, while [requireAllowed] doesn't throw. */
+    private suspend fun sendPending(
+        state: JSONObject,
+        requireAllowed: () -> Unit = platform::requireConsent,
+    ): SetupStatus {
+        requireAllowed()
         val pending = state.getJSONObject("pending")
         if (pending.getString("path") == "/api/mirroring/enroll") platform.prepareReset(state)
-        val result = platform.call(state, pending.getString("path"), pending.getJSONObject("body"))
-        platform.requireConsent()
+        val result =
+            try {
+                platform.call(state, pending.getString("path"), pending.getJSONObject("body"))
+            } catch (exception: ReceiverOperationRejected) {
+                // An approval that can never succeed would only keep the other browsers from syncing.
+                if (state.optBoolean("enrolled") && exception.definitive && !exception.loginRefused) {
+                    state.remove("pending")
+                    platform.save(state)
+                }
+                throw exception
+            }
+        requireAllowed()
         if (pending.getString("path") == "/api/mirroring/enroll") {
             val phone = result.getJSONObject("phone")
             require(phone.getString("installation") == state.getString("installation"))
@@ -447,6 +468,55 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
             }
         }
 
+    /** Finishes an approval that leaving the app or the network interrupted; one the receiver refuses for good is gone. */
+    private suspend fun finishApproval(state: JSONObject) {
+        try {
+            sendPending(state) { check(platform.authorized()) }
+        } catch (exception: ReceiverOperationRejected) {
+            if (state.has("pending")) throw exception
+            return
+        }
+        platform.approvalFinished()
+    }
+
+    /**
+     * Runs a [change] the owner just confirmed, telling it whether that was allowed. Leaving the screen while another
+     * operation holds the lock doesn't take the confirmation back.
+     */
+    private suspend fun confirmed(change: suspend (allowed: Boolean) -> Boolean): Boolean {
+        val allowed = platform.authorized()
+        return withContext(NonCancellable) { commands.withLock { change(allowed) } }
+    }
+
+    /** Saves the revocation before any network request; true once it is saved. */
+    private suspend fun beginRevocation(
+        browserId: String,
+        allowed: Boolean,
+    ): Boolean {
+        val current = managementStatus.value
+        return try {
+            check(allowed)
+            val state = platform.read() ?: error("Enroll first")
+            require(state.getBoolean("enrolled") && !state.has("revocation") && browserId in current.browserIds)
+            // The receiver cancels an approval the browser hasn't confirmed with any revocation, so this one is not sent anymore.
+            state.remove("pending")
+            platform.save(state.put("revocation", JSONObject().put("browserId", browserId)))
+            platform.changed()
+            managementStatus.value =
+                BrowserManagementStatus(
+                    BrowserManagementReadiness.PENDING,
+                    current.browserIds - browserId,
+                    browserId,
+                    details = current.details - browserId,
+                )
+            true
+        } catch (exception: Exception) {
+            if (exception is CancellationException) throw exception
+            managementStatus.value = current.copy(readiness = BrowserManagementReadiness.FAILED)
+            false
+        }
+    }
+
     private suspend fun saveRevocation(state: JSONObject) {
         // Fence publication even if cancellation arrives immediately after the durable write.
         // Only the write + invalidation is non-cancellable, never signing or transport.
@@ -458,15 +528,13 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
         currentCoroutineContext().ensureActive()
     }
 
-    private suspend fun manage(
-        browserId: String?,
-        recoveryOnly: Boolean,
-    ): RevocationRecovery =
+    private suspend fun manage(recoveryOnly: Boolean): RevocationRecovery =
         commands.withLock {
             var state: JSONObject? = null
             try {
                 if (recoveryOnly) {
                     state = platform.read()
+                    if (state?.optBoolean("enrolled") == true && state.has("pending")) finishApproval(state)
                     if (state?.has("revocation") != true) {
                         state?.let { adoptLegacyApprovals(it) }
                         return@withLock RevocationRecovery.NONE
@@ -477,23 +545,8 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                 check(platform.authorized())
                 if (!recoveryOnly) state = platform.read()
                 var identity = state ?: error("Enroll first")
-                require(identity.getBoolean("enrolled") && !identity.has("pending"))
-                if (browserId != null) {
-                    require(!identity.has("revocation"))
-                    val current = managementStatus.value
-                    require(current.readiness == BrowserManagementReadiness.READY && browserId in current.browserIds)
-                    val updated = JSONObject(identity.toString()).put("revocation", JSONObject().put("browserId", browserId))
-                    saveRevocation(updated)
-                    identity = updated
-                    state = identity
-                    managementStatus.value =
-                        BrowserManagementStatus(
-                            BrowserManagementReadiness.PENDING,
-                            current.browserIds - browserId,
-                            browserId,
-                            details = current.details - browserId,
-                        )
-                }
+                require(identity.getBoolean("enrolled"))
+                if (identity.has("pending")) finishApproval(identity)
                 if (identity.has("revocation")) {
                     var pending = identity.getJSONObject("revocation")
                     val target = pending.getString("browserId")

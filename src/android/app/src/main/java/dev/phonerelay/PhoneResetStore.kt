@@ -2,6 +2,7 @@ package dev.phonerelay
 
 import android.content.Context
 import android.util.AtomicFile
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
@@ -158,6 +159,27 @@ internal class PhoneResetStore(
             write(state)
         }
 
+    /**
+     * Lets this phone enroll again although the receiver hasn't confirmed the reset. The signature that destroys the old
+     * installation waits in [unconfirmed]; nothing else of it is left.
+     */
+    fun setAside() =
+        synchronized(lock) {
+            val state = read()
+            // Confirmed meanwhile.
+            if (!state.optBoolean("pending")) return@synchronized
+            check(!state.optBoolean("localPending") && !state.optBoolean("accountPending"))
+            val authority = state.remove("authority") as JSONObject
+            state.put("unconfirmed", JSONArray(unconfirmed(state) + authority)).put("pending", false).put("failed", false)
+            write(state)
+        }
+
+    /** The resets [setAside] took out of the way, each still to be confirmed by its receiver. */
+    fun unconfirmed(): List<JSONObject> = synchronized(lock) { unconfirmed(read()) }
+
+    private fun unconfirmed(state: JSONObject): List<JSONObject> =
+        state.optJSONArray("unconfirmed")?.let { saved -> (0 until saved.length()).map(saved::getJSONObject) }.orEmpty()
+
     fun pending(): JSONObject? =
         synchronized(lock) {
             val state = read()
@@ -167,15 +189,24 @@ internal class PhoneResetStore(
     fun acknowledge(jws: String) =
         synchronized(lock) {
             val state = read()
-            check(!state.optBoolean("localPending") && state.getJSONObject("authority").getString("jws") == jws)
-            state.remove("authority")
-            state.put("pending", false).put("failed", false)
+            if (state.optBoolean("pending") && state.getJSONObject("authority").getString("jws") == jws) {
+                check(!state.optBoolean("localPending"))
+                state.remove("authority")
+                state.put("pending", false).put("failed", false)
+            } else {
+                // Never the authority of the installation enrolled since, which no pending reset names.
+                val left = unconfirmed(state).filter { it.getString("jws") != jws }
+                check(left.size < unconfirmed(state).size)
+                state.put("unconfirmed", JSONArray(left))
+            }
             write(state)
         }
 
     fun failed() =
         synchronized(lock) {
-            write(read().put("failed", true))
+            val state = read()
+            // The attempt may have begun before the reset was set aside.
+            if (state.optBoolean("pending") || state.optBoolean("localPending")) write(state.put("failed", true))
         }
 
     fun status(): PhoneResetStatus =

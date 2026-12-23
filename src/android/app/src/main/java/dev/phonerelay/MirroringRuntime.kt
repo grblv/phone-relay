@@ -56,6 +56,12 @@ class MirroringRuntime private constructor(private val context: Context) {
                 } finally {
                     if (reset.status.value != PhoneResetStatus.NONE) PhoneResetWorker.enqueue(context)
                 }
+                try {
+                    platform.eraseOldTexts()
+                } catch (exception: Exception) {
+                    if (exception is CancellationException) throw exception
+                    // Unreadable now; the next sync or collection tries again.
+                }
             }
         }
         context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(

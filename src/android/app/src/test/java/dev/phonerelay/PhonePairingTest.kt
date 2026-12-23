@@ -376,10 +376,57 @@ class PhonePairingTest {
         }
 
     @Test
-    fun enrollmentAndApprovalRetainExactPendingBytesOnEveryRejectionIncluding409() =
+    fun anApprovalInterruptedWhileBeingSentIsFinishedInTheBackgroundWithItsExactBytes() =
+        runBlocking {
+            val platform = Platform()
+            val setup = PhonePairing(platform).setup
+            platform.enroll(setup)
+            val preview = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
+            platform.rejection = IOException("Synthetic offline receiver")
+            assertEquals(SetupPhase.FAILED, setup.approve(preview).phase)
+            val approval = platform.sent.last()
+            assertEquals(false, EnrolledInstallation.of(platform.state)!!.publishesContent)
+
+            assertEquals(RevocationRecovery.PENDING, PhonePairing(platform).recovery.recover())
+            assertEquals(true, platform.state!!.has("pending"))
+            platform.rejection = null
+            assertEquals(RevocationRecovery.NONE, PhonePairing(platform).recovery.recover())
+            assertEquals(listOf(approval, approval, approval), platform.sent.takeLast(3))
+            assertEquals("the browser's confirmation is awaited", 1, platform.approvalsFinished)
+            assertEquals(true, EnrolledInstallation.of(platform.state)!!.publishesContent)
+            // Nothing is left to finish, and nothing new is approved.
+            val sent = platform.sent.size
+            assertEquals(RevocationRecovery.NONE, PhonePairing(platform).recovery.recover())
+            assertEquals(sent, platform.sent.size)
+        }
+
+    @Test
+    fun anApprovalTheReceiverRefusesForGoodIsDroppedSoTheOtherBrowsersKeepSyncing() =
+        runBlocking {
+            for (inBackground in listOf(true, false)) {
+                val platform = Platform()
+                val setup = PhonePairing(platform).setup
+                platform.enroll(setup)
+                val preview = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
+                platform.rejection = if (inBackground) IOException("Synthetic offline receiver") else ReceiverOperationRejected(409)
+                assertEquals(SetupPhase.FAILED, setup.approve(preview).phase)
+                if (inBackground) {
+                    platform.rejection = ReceiverOperationRejected(401, loginRefused = true)
+                    assertEquals(RevocationRecovery.CREDENTIALS_REJECTED, PhonePairing(platform).recovery.recover())
+                    assertEquals(SetupPhase.PENDING, setup.saved().phase)
+                    platform.rejection = ReceiverOperationRejected(409)
+                    assertEquals(RevocationRecovery.NONE, PhonePairing(platform).recovery.recover())
+                }
+                assertEquals(SetupPhase.ENROLLED, setup.saved().phase)
+                assertEquals(true, EnrolledInstallation.of(platform.state)!!.publishesContent)
+            }
+        }
+
+    @Test
+    fun enrollmentAndApprovalRetainExactPendingBytesUntilTheReceiverRefusesAnApprovalForGood() =
         runBlocking {
             for (approval in listOf(false, true)) {
-                for (status in listOf(400, 401, 403, 408, 409, 429, 500)) {
+                for (status in if (approval) listOf(408, 429, 500) else listOf(400, 401, 403, 408, 409, 429, 500)) {
                     val platform = Platform()
                     val setup = PhonePairing(platform).setup
                     if (approval) platform.enroll(setup)
@@ -594,6 +641,7 @@ class PhonePairingTest {
         private var request: JSONObject? = null
         var invalidations = 0
         var enrollments = 0
+        var approvalsFinished = 0
         val sent = mutableListOf<String>()
         val requests = mutableListOf<String>()
 
@@ -664,6 +712,10 @@ class PhonePairingTest {
 
         override suspend fun enrolled() {
             enrollments++
+        }
+
+        override suspend fun approvalFinished() {
+            approvalsFinished++
         }
 
         override suspend fun sign(command: JSONObject) = PairingProtocol.sign(command, phone.toECPrivateKey())

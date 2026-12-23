@@ -198,6 +198,40 @@ class ReceivedTextTest {
     }
 
     @Test
+    fun aTextShowsTheNameItsBrowserHasWhenItArrivesNotWhenTheRequestBegan() {
+        val receiver = ReceiverConnections.current!!
+        ReceiverConnections.current = { path, body ->
+            if (path == "/api/mirroring/texts") {
+                PairingIdentityStore(context).run {
+                    save(read()!!.put(PairingProtocol.BROWSER_NAMES, JSONObject().put("laptop", "Home laptop")))
+                }
+            }
+            receiver(path, body)
+        }
+        receive("a", "Buy milk")
+        assertEquals("From Home laptop", notification("a").extras.getString(Notification.EXTRA_TITLE))
+    }
+
+    @Test
+    fun aTextOlderThanADayIsErasedFromTheDiskByACollectionAndByAnAppStart() {
+        val store = NotificationCheckpointStore(context, receivedTextFile(context))
+        val sent = System.currentTimeMillis() - ReceivedText.LIFETIME_MILLIS
+
+        fun keepOldText() {
+            ReceivedTexts(store) { sent }.add(ReceivedText("old", "Old words", "laptop", sent))
+            assertTrue(store.read().toString().contains("Old words"))
+        }
+        keepOldText()
+        runBlocking { platform.collectTexts(null) {} }
+        assertFalse(store.read().toString().contains("Old words"))
+
+        keepOldText()
+        MirroringRuntime::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        MirroringRuntime.get(context)
+        waitFor("the old text to go") { !store.read().toString().contains("Old words") }
+    }
+
+    @Test
     fun aTextArrivingOnALockedPhoneShowsThatOneArrivedButNotItsWordsUntilTheUnlock() {
         lock()
         receive("a", "The code is 4821")

@@ -8,6 +8,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -127,7 +129,8 @@ class PairedBrowsersTest {
             assertTrue(!background.isCompleted)
             release.complete(Unit)
             foreground.await()
-            assertEquals(RevocationRecovery.NONE, background.await())
+            // Whichever gets the lock after the save sends it, once.
+            assertEquals(RevocationRecovery.RECOVERED, background.await())
             assertEquals(1, platform.sent.size)
             platform.afterSave = {}
             platform.offline = true
@@ -180,6 +183,54 @@ class PairedBrowsersTest {
             recovery.refresh()
             assertEquals(false, recovery.status.value.credentialsRejected)
             assertEquals(listOf("second"), platform.recipients)
+        }
+
+    @Test
+    fun aConfirmedRevokeOrRenameIsSavedAlthoughTheScreenClosesWhileAnotherOperationRuns() =
+        runBlocking {
+            for (rename in listOf(false, true)) {
+                val platform = Platform()
+                // Records both browsers as approved here.
+                PhonePairing(platform).recovery.recover()
+                val management = PhonePairing(platform).management
+                management.refresh()
+                val answer = CompletableDeferred<Unit>()
+                platform.beforeCall = { answer.await() }
+                val refresh = launch(start = CoroutineStart.UNDISPATCHED) { PhonePairing(platform).management.refresh() }
+                val confirmed =
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        if (rename) management.rename("first", "Work laptop") else management.revoke("first")
+                    }
+                confirmed.cancel()
+                platform.allowed = false
+                answer.complete(Unit)
+                joinAll(refresh, confirmed)
+                if (rename) {
+                    assertEquals("Work laptop", EnrolledInstallation.of(platform.state)!!.browserName("first"))
+                } else {
+                    assertEquals("first", EnrolledInstallation.of(platform.state)!!.revoking)
+                    assertTrue(platform.sent.isEmpty())
+                    platform.allowed = true
+                    assertEquals(RevocationRecovery.RECOVERED, PhonePairing(platform).recovery.recover())
+                    assertEquals(listOf("second"), platform.recipients)
+                }
+            }
+        }
+
+    @Test
+    fun aRevokeConfirmedWhileAnApprovalIsPendingTakesItsPlace() =
+        runBlocking {
+            val platform = Platform()
+            val management = PhonePairing(platform).management
+            management.refresh()
+            val approval = JSONObject().put("path", "/api/mirroring/approvals").put("body", JSONObject().put("jws", "synthetic"))
+            platform.state.put("pending", approval)
+            management.revoke("first")
+            // The receiver cancels an approval the browser hasn't confirmed with any revocation.
+            assertTrue(!platform.state.has("pending"))
+            assertTrue(!platform.state.has("revocation"))
+            assertEquals(listOf("second"), platform.recipients)
+            assertEquals(BrowserManagementReadiness.READY, management.status.value.readiness)
         }
 
     @Test
@@ -343,6 +394,7 @@ class PairedBrowsersTest {
         var revokeRejection: Exception? = null
         var badAcknowledgement = false
         var failRead = false
+        var beforeCall: suspend () -> Unit = {}
         var afterSave: suspend () -> Unit = {}
         var failAcknowledgementSave = false
         var failIntentSave = false
@@ -385,6 +437,7 @@ class PairedBrowsersTest {
             path: String,
             body: JSONObject?,
         ): JSONObject {
+            beforeCall()
             rejection?.let { throw it }
             if (offline) error("Synthetic unavailable network")
             if (path.endsWith("revocations")) {

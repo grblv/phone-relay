@@ -35,19 +35,20 @@ class ReceivedTexts(
 
     fun remove(id: String) = synchronized(lock) { write(read().map { if (it.id == id) it.copy(text = null) else it }) }
 
-    /** Deletes the texts from browsers that are no longer paired. */
+    /** Deletes the texts from browsers that are no longer paired, and those older than a day. */
     fun keepFor(browserIds: Set<String>) =
         synchronized(lock) {
-            val saved = read()
-            val kept = saved.filter { it.browserId in browserIds }
-            if (kept != saved) write(kept)
+            val kept = read().filter { it.browserId in browserIds }
+            if (kept != saved()) write(kept)
         }
 
-    private fun read(): List<Entry> {
+    private fun read(): List<Entry> = saved().filter { now() - it.sentAt < ReceivedText.LIFETIME_MILLIS }
+
+    private fun saved(): List<Entry> {
         val texts = store.read()?.getJSONArray("texts") ?: return emptyList()
         return (0 until texts.length()).map(texts::getJSONObject).map {
             Entry(it.getString("id"), if (it.has("text")) it.getString("text") else null, it.getString("browserId"), it.getLong("sentAt"))
-        }.filter { now() - it.sentAt < ReceivedText.LIFETIME_MILLIS }
+        }
     }
 
     private fun write(entries: List<Entry>) =

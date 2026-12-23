@@ -5,6 +5,7 @@ import android.util.AtomicFile
 import com.nimbusds.jose.JWSObject
 import com.nimbusds.jose.crypto.ECDSAVerifier
 import com.nimbusds.jose.jwk.Curve
+import com.nimbusds.jose.jwk.ECKey
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -268,6 +269,53 @@ class PhoneSecurityResetTest {
             assertEquals(1, forgotten)
             assertEquals(PhoneResetStatus.FAILED, recreated.status.value)
             assertTrue(store().pending() != null)
+        }
+
+    @Test
+    fun aResetSetAsideWhileItIsBeingSentNeitherBlocksNorTouchesTheNextInstallation() =
+        runBlocking {
+            for (answered in listOf(true, false)) {
+                val context = RuntimeEnvironment.getApplication()
+                File(context.noBackupFilesDir, "phone-security-reset").delete()
+
+                fun identity(
+                    id: String,
+                    key: ECKey,
+                ) = JSONObject().put("installation", id).put("owner", "owner").put("origin", "https://$id.example.ts.net")
+                    .put("publicKey", JSONObject(key.toPublicJWK().toJSONString()))
+                val old = ECKeyGenerator(Curve.P_256).keyID("old").generate()
+                val new = ECKeyGenerator(Curve.P_256).keyID("new").generate()
+                val store = PhoneResetStore(context) {}
+                store.offer(0, identity("old", old)) { PairingProtocol.sign(it, old.toECPrivateKey()) }
+                lateinit var reset: PhoneSecurityReset
+                val sent = mutableListOf<String>()
+                var reachable = answered
+                reset =
+                    PhoneSecurityReset(store, {}, {}) { origin, _ ->
+                        sent.add(origin)
+                        if (sent.size == 1) {
+                            reset.setUpAnyway()
+                            store.offer(store.generation, identity("new", new)) { PairingProtocol.sign(it, new.toECPrivateKey()) }
+                        }
+                        if (!reachable) throw IOException("Synthetic dead receiver")
+                        JSONObject().put("installation", "old").put("reset", true)
+                    }
+                reset.disconnect()
+                assertFalse(store.allows(store.generation))
+                assertEquals(!answered, reset.recover())
+                assertEquals(PhoneResetStatus.NONE, reset.status.value)
+                assertTrue(store.allows(store.generation))
+                assertEquals(if (answered) emptyList() else listOf("https://old.example.ts.net"), reset.unconfirmedReceivers())
+                // Disconnecting the new installation too keeps both resets, each for its own receiver.
+                sent.clear()
+                sent.add("")
+                reachable = false
+                reset.disconnect()
+                assertTrue(reset.recover())
+                val expected = listOf("https://new.example.ts.net") + if (answered) emptyList() else listOf("https://old.example.ts.net")
+                assertEquals(expected, sent.drop(1))
+                assertEquals(PhoneResetStatus.FAILED, reset.status.value)
+            }
         }
 
     @Test

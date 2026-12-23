@@ -1,6 +1,7 @@
 package dev.phonerelay
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
@@ -45,6 +46,29 @@ class PairingOperationsTest {
             operations.runIfIdle { ran += "later tap" }
             yieldUntil { ran.size == 2 }
             assertEquals(listOf("approve", "later tap"), ran)
+        }
+
+    @Test
+    fun aTapEndsAReadTheScreenStartedByItselfButNothingTheOwnerStarted() =
+        runBlocking {
+            val ran = mutableListOf<String>()
+            val operations = PairingOperations(this) { ran += "failed" }
+
+            operations.runAfterCurrent(yields = true) { awaitCancellation() }
+            operations.runIfIdle { ran += "tap" }
+            yieldUntil { ran.isNotEmpty() }
+            assertEquals(listOf("tap"), ran)
+
+            val approving = CompletableDeferred<Unit>()
+            operations.runIfIdle {
+                approving.await()
+                ran += "approve"
+            }
+            operations.runAfterCurrent(yields = true) { ran += "read" }
+            operations.runIfIdle { ran += "ignored tap" }
+            approving.complete(Unit)
+            yieldUntil { ran.size == 3 }
+            assertEquals(listOf("tap", "approve", "read"), ran)
         }
 
     @Test

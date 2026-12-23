@@ -62,6 +62,12 @@ class SetupActivity : ComponentActivity() {
     private var consent: AlertDialog? = null
     private var cameraDenied = false
     private var openedAccess = false
+
+    /** A browser approval was sent from this screen and not seen acknowledged. */
+    private var approving = false
+
+    /** This screen, before it was recreated, waited for the browser. */
+    private var awaited = false
     private var slowSync = false
     private var slowTimer: Job? = null
     private var recovering = false
@@ -87,6 +93,8 @@ class SetupActivity : ComponentActivity() {
         // The browser step alone needs a phone that is set up.
         pairOnly = intent.getBooleanExtra(PAIR_ONLY, false) && PairingIdentityStore(applicationContext).saved
         openedAccess = savedInstanceState?.getBoolean(OPENED_ACCESS) == true
+        approving = savedInstanceState?.getBoolean(APPROVING) == true
+        awaited = savedInstanceState?.getBoolean(AWAITED) == true
         runtime = MirroringRuntime.get(applicationContext)
         reset = AndroidPhoneSecurityReset.get(applicationContext)
         connection = PhoneRegistration.checker(applicationContext)
@@ -116,6 +124,8 @@ class SetupActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(OPENED_ACCESS, openedAccess)
+        outState.putBoolean(APPROVING, approving)
+        outState.putBoolean(AWAITED, status.value?.let { it.phase == SetupPhase.AWAIT_BROWSER } ?: awaited)
     }
 
     override fun onResume() {
@@ -123,7 +133,7 @@ class SetupActivity : ComponentActivity() {
         resumed = true
         if (cameraAllowed()) cameraDenied = false
         runtime.changed()
-        operations.runAfterCurrent { load() }
+        operations.runAfterCurrent(yields = true) { load() }
         finishReset()
         checkConnection()
     }
@@ -146,21 +156,34 @@ class SetupActivity : ComponentActivity() {
 
     private fun cameraAllowed() = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
-    /** Reads what the phone holds, and finishes an operation that leaving the screen or the network interrupted. */
+    /**
+     * Shows what the phone holds, then asks the receiver about an operation that leaving the screen or the network
+     * interrupted.
+     */
     private suspend fun load() {
         val saved = setup.saved()
+        // Already asking the receiver whether the browser has confirmed.
+        if (status.value?.phase == SetupPhase.AWAIT_BROWSER) return
+        val waits = awaited && saved.phase == SetupPhase.ENROLLED
+        awaited = false
+        status.value = if (waits) saved.copy(phase = SetupPhase.AWAIT_BROWSER) else saved
         when {
-            // Already asking the receiver whether the browser has confirmed.
-            status.value?.phase == SetupPhase.AWAIT_BROWSER -> Unit
+            waits -> Unit
             saved.phase == SetupPhase.PENDING -> retry()
             // The saved state does not say whether a browser still has to confirm; the receiver does.
-            saved.phase == SetupPhase.ENROLLED && !pairOnly && !paired() -> {
+            saved.phase == SetupPhase.ENROLLED && (approving || !pairOnly && !paired()) -> {
                 val live = setup.retry()
-                // An old request that ran out needs no explanation, only a new scan.
-                status.value = if (live.failure?.refused == true) saved else settled(live)
+                status.value =
+                    when {
+                        // An old request that ran out needs no explanation, only a new scan.
+                        live.failure?.refused == true -> saved
+                        // An approval that never left the phone makes this the browser paired before.
+                        pairOnly && live.phase == SetupPhase.PAIRED -> saved
+                        else -> settled(live)
+                    }
             }
-            else -> status.value = saved
         }
+        approving = false
     }
 
     private suspend fun retry() {
@@ -301,6 +324,7 @@ class SetupActivity : ComponentActivity() {
                     else -> operations.runIfIdle { retry() }
                 }
             SetupButton.SET_UP_AGAIN -> consent = confirmSetUpAgain()
+            SetupButton.SET_UP_ANYWAY -> confirmSetUpAnyway()
             SetupButton.DISCARD -> confirmDiscard()
             SetupButton.OPEN_ACCESS -> {
                 openedAccess = true
@@ -321,6 +345,21 @@ class SetupActivity : ComponentActivity() {
         runtime.platform.settingUp = false
         startActivity(Intent(this, MainActivity::class.java))
         finish()
+    }
+
+    private fun confirmSetUpAnyway() {
+        if (!unlocked()) return
+        consent =
+            AlertDialog.Builder(this).setTitle(R.string.setup_anyway_title)
+                .setMessage(R.string.setup_anyway_text).setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.setup_anyway) { _, _ ->
+                    operations.runIfIdle {
+                        withContext(Dispatchers.IO) {
+                            reset.setUpAnyway()
+                            PhoneResetWorker.enqueue(applicationContext)
+                        }
+                    }
+                }.show()
     }
 
     private fun confirmDiscard() {
@@ -395,13 +434,17 @@ class SetupActivity : ComponentActivity() {
     ) = operations.runIfIdle {
         // From here until the first sync, opening the app returns to the guide.
         if (preview.task == ScanTask.ENROLL_PHONE) runtime.platform.settingUp = true
+        approving = preview.task == ScanTask.APPROVE_BROWSER
         status.value = settled(setup.approve(preview, name))
+        approving = false
         if (preview.task == ScanTask.ENROLL_PHONE) checkConnection()
     }
 
     companion object {
         private const val PAIR_ONLY = "pair-only"
         private const val OPENED_ACCESS = "opened-access"
+        private const val APPROVING = "approving"
+        private const val AWAITED = "awaited"
         private const val ASKED_TO_NOTIFY = "notificationPermissionRequested"
         private const val SLOW_SYNC_MILLIS = 15_000L
 

@@ -363,12 +363,13 @@ cannot be enabled or disabled: the `[Install]` section enables startup at each
    or no longer recognizes cannot be discarded that way: **Set up again** confirms,
    performs the same full installation reset as **Disconnect this phone**, and starts
    over with a new enrollment code. The phone can enroll again once the receiver has
-   confirmed the reset.
+   confirmed the reset, or after the owner chooses **Set up anyway**; it then keeps
+   sending the old reset in the background.
    **Paired browsers** lists the profile IDs the receiver reports, flags keys the
    phone has not pinned, and offers individual unlocked revocation. The phone pins
    new keys by QR scan; installations paired before key pinning adopt the receiver's
    existing recipient list once. While a flagged browser is listed, uploads pause; revoke it to
-   resume. Before revoking, recover or discard any saved QR approval. Saved revocation
+   resume. Revoking drops a saved QR approval the receiver hasn't acknowledged. Saved revocation
    intent pauses uploads until acknowledged. Refresh/reopen management to retry;
    background recovery also retries saved intent. Final-browser removal clears
    remote content at acknowledgement.

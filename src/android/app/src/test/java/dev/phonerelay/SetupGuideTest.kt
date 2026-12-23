@@ -67,6 +67,8 @@ class SetupGuideTest {
             val page = enrollPage(SetupStatus(SetupPhase.EMPTY), reset)
             assertEquals(context.getString(reset.messageResource!!), page.problem())
             assertEquals(SetupButton.RETRY, page.primary)
+            // What is left on this phone itself has to go first.
+            assertEquals(if (reset == PhoneResetStatus.LOCAL_FAILED) null else SetupButton.SET_UP_ANYWAY, page.secondary)
         }
         // Nothing is left to send, so the phone can enroll.
         assertEquals(SetupButton.SCAN, enrollPage(SetupStatus(SetupPhase.EMPTY), PhoneResetStatus.UNAVAILABLE).primary)

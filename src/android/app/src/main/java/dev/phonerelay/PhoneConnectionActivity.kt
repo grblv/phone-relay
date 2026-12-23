@@ -72,6 +72,11 @@ class PhoneConnectionActivity : ComponentActivity() {
         val setUp = connection.connected
         findViewById<TextView>(R.id.phone_connection_state).text =
             getString(if (setUp) R.string.phone_connection_set_up else R.string.phone_connection_not_set_up)
+        val unconfirmed = AndroidPhoneSecurityReset.get(applicationContext).unconfirmedReceivers()
+        findViewById<TextView>(R.id.phone_connection_old_receiver).apply {
+            visibility = if (unconfirmed.isEmpty()) View.GONE else View.VISIBLE
+            text = getString(R.string.phone_connection_old_receiver, unconfirmed.joinToString())
+        }
         findViewById<Button>(R.id.disconnect).apply {
             // An enrollment the receiver refused for good is saved but never connected; only a reset clears it.
             visibility = if (setUp || PairingIdentityStore(applicationContext).saved) View.VISIBLE else View.GONE

@@ -53,24 +53,45 @@ internal class PhoneSecurityReset(
         }
     }
 
+    /** The owner sets the phone up again without waiting for the receiver; [recover] keeps trying to reach it. */
+    @Synchronized fun setUpAnyway() {
+        try {
+            store.setAside()
+        } finally {
+            mutableStatus.value = store.status()
+        }
+    }
+
+    /** The receivers that haven't confirmed a reset [setUpAnyway] stopped waiting for. */
+    fun unconfirmedReceivers(): List<String> = store.unconfirmed().map { it.getString("origin") }.distinct()
+
+    private suspend fun destroy(authority: JSONObject) {
+        val jws = authority.getString("jws")
+        val response = send(authority.getString("origin"), jws)
+        require(response.getString("installation") == authority.getString("installation") && response.getBoolean("reset"))
+        store.acknowledge(jws)
+    }
+
     /** True means durable work remains. */
     suspend fun recover(): Boolean =
         retry.withLock {
             try {
                 resumeLocalReset()
-                val authority = store.pending()
-                if (authority != null) {
-                    val jws = authority.getString("jws")
-                    val response = send(authority.getString("origin"), jws)
-                    require(response.getString("installation") == authority.getString("installation") && response.getBoolean("reset"))
-                    store.acknowledge(jws)
-                }
+                store.pending()?.let { destroy(it) }
             } catch (exception: Exception) {
                 if (exception is CancellationException) throw exception
                 store.failed()
             } finally {
                 mutableStatus.value = store.status()
             }
-            store.localPending || store.connectionPending || store.pending() != null
+            for (authority in store.unconfirmed()) {
+                try {
+                    destroy(authority)
+                } catch (exception: Exception) {
+                    if (exception is CancellationException) throw exception
+                    // One receiver that is gone doesn't hold up the others; the phone connection screen names it.
+                }
+            }
+            store.localPending || store.connectionPending || store.pending() != null || store.unconfirmed().isNotEmpty()
         }
 }

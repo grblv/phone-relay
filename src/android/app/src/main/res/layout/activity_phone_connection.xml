@@ -39,6 +39,14 @@
                 android:textColor="@color/relay_muted"
                 android:textSize="13sp" />
             <TextView
+                android:id="@+id/phone_connection_old_receiver"
+                style="@style/RelayText"
+                android:layout_marginTop="8dp"
+                android:lineSpacingMultiplier="1.5"
+                android:textColor="@color/relay_muted"
+                android:textSize="13sp"
+                android:visibility="gone" />
+            <TextView
                 android:id="@+id/phone_connection_failure"
                 style="@style/RelayText"
                 android:layout_marginTop="8dp"
