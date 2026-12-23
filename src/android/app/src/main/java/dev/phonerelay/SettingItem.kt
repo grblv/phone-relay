@@ -56,9 +56,9 @@ class SettingItem
             switch.visibility = if (toggle) View.VISIBLE else View.GONE
             findViewById<ImageView>(R.id.setting_chevron).apply {
                 visibility = if (kind == KIND_LINK) View.VISIBLE else View.GONE
-                imageTintList = ColorStateList.valueOf(ContextCompat.getColor(context, R.color.relay_faint))
+                imageTintList = ColorStateList.valueOf(ContextCompat.getColor(context, R.color.relay_muted))
             }
-            info.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(context, R.color.relay_faint))
+            info.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(context, R.color.relay_muted))
             info.contentDescription = context.getString(R.string.setting_about, title.text)
             val ripple = TypedValue()
             context.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)

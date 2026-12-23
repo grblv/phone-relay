@@ -53,7 +53,7 @@
     <string name="setup_enroll_pending">Your receiver hasn’t confirmed this phone.</string>
     <string name="setup_enroll_refused">Your receiver refused the enrollment code. It may have expired or been replaced.</string>
     <string name="setup_enroll_confirm">Connect to this receiver?</string>
-    <string name="setup_enroll_confirm_text">%1$s\n\nApprove only if this is your receiver’s address.</string>
+    <string name="setup_enroll_confirm_text">Approve only if this is your receiver’s address.</string>
     <string name="setup_enrollment_lost">Your receiver no longer recognizes this phone.</string>
     <string name="setup_pair_text">On your computer, open %1$s and choose Pair this browser. Then scan the code it shows.</string>
     <string name="setup_pair_waiting">Approved. Waiting for the browser to confirm…</string>
@@ -65,6 +65,9 @@
     <string name="setup_access_blocked">If Android blocked it, open app info and choose Allow restricted settings in the ⋮ menu. Then try again.</string>
     <string name="setup_sync_title">First sync</string>
     <string name="setup_sync_text">Sending your notifications to your receiver…</string>
+    <string name="setup_link_phone">Phone</string>
+    <string name="setup_link_receiver">Receiver</string>
+    <string name="setup_link_browser">Browser</string>
     <string name="setup_scan">Scan code</string>
     <string name="setup_open_app_info">Open app info</string>
     <string name="setup_go_home">Go to home screen</string>
@@ -83,9 +86,11 @@
     <string name="setup_anyway">Set up anyway</string>
     <string name="setup_anyway_title">Set up without waiting?</string>
     <string name="setup_anyway_text">Your old receiver hasn’t confirmed the reset. Until this phone reaches it, it keeps your encrypted notifications, and browsers paired with it can still show them. Phone Relay keeps trying.</string>
-    <string name="pairing_confirm_browser">Approve the browser at %1$s?\nBrowser: %2$s\nRequest: %3$s\nApprove only the code shown in your own browser.</string>
+    <string name="pairing_confirm_browser">Approve only the code shown in your own browser.</string>
+    <string name="pairing_confirm_details">Receiver: %1$s\nBrowser: %2$s\nRequest: %3$s</string>
     <string name="pairing_approve">Approve</string>
     <string name="pairing_discard">Discard approval</string>
+    <string name="pairing_discard_confirm">Discard</string>
     <string name="pairing_discard_warning">Discard this browser approval on this phone? If your receiver already accepted it, finish pairing in that browser or wait five minutes before approving another.</string>
     <string name="app_name">Phone Relay</string>
     <string name="configured">Phone set up</string>
@@ -103,7 +108,7 @@
     <string name="browsers_empty">No paired browsers. Pair a browser to start mirroring again.</string>
     <string name="browsers_revoke">Revoke %1$s</string>
     <string name="browsers_unapproved">Your receiver lists a browser this phone didn’t approve. Syncing is paused until you revoke it.</string>
-    <string name="browsers_confirm">Revoke %1$s? It stops getting new notifications, but it can’t erase what it already showed or copied.</string>
+    <string name="browsers_confirm">It stops getting new notifications, but it can’t erase what it already showed or copied.</string>
     <string name="browsers_guidance">Each browser shows the name you gave it and the start of its browser ID, which its dashboard also shows. Tap a browser to rename it. Add one with Pair a browser in the mirroring settings.</string>
     <string name="browsers_refresh">Refresh</string>
     <string name="status_tone_ok">OK</string>
@@ -116,7 +121,6 @@
     <string name="status_spoken">%1$s: %2$s</string>
     <string name="status_details">Show details</string>
     <string name="home_phone_title">Phone connection</string>
-    <string name="home_mirroring_title">Notification mirroring</string>
     <string name="home_mirroring_settings">Mirroring settings</string>
     <string name="relay_phone">this phone</string>
     <string name="relay_receiver">receiver</string>
@@ -145,7 +149,7 @@
     <string name="home_mirroring_resetting">Disconnecting</string>
     <string name="home_mirroring_login_refused">Tailscale login refused</string>
     <string name="home_mirroring_too_large">Too much to sync</string>
-    <string name="home_mirroring_off">Off</string>
+    <string name="home_mirroring_off">Mirroring is off</string>
     <string name="home_reset_pending">Resetting this phone…</string>
     <string name="home_reset_failed">Phone reset failed</string>
     <string name="home_reset_local_failed">Reset incomplete on this phone</string>
@@ -234,13 +238,13 @@
     <string name="browsers_seen_now">just now</string>
     <string name="browsers_rename">Rename %1$s</string>
     <string name="browsers_rename_title">Rename browser</string>
+    <string name="browsers_rename_action">Rename</string>
     <string name="browsers_rename_note">The browser keeps showing the name it was paired with until it pairs again.</string>
     <string name="browser_name_hint">Name this browser</string>
     <string name="browsers_not_approved_here">Not approved on this phone</string>
     <string name="browsers_revoke_action">Revoke</string>
     <string name="browsers_retry">Try again</string>
 
-    <string name="push_text_title">Push text</string>
     <string name="push_text_hint">Text or link</string>
     <string name="push_text_target">Send to</string>
     <string name="push_text_all">All browsers</string>
@@ -249,7 +253,6 @@
     <string name="push_text_waiting">Waiting to sync</string>
     <!-- When it was pushed, or that it is waiting, then where it goes. -->
     <string name="push_text_state">%1$s · %2$s</string>
-    <string name="push_text_remove">Remove</string>
     <string name="push_text_remove_label">Remove %1$s</string>
     <string name="push_text_failed">Couldn’t push the text: %1$s</string>
     <string name="push_text_remove_failed">Couldn’t remove the text: %1$s</string>

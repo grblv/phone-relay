@@ -52,7 +52,7 @@
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/browsers_refresh"
-            style="@style/Widget.PhoneRelay.Button.Outlined"
+            style="@style/Widget.PhoneRelay.Button.Soft"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"

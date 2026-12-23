@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator
@@ -43,7 +44,7 @@ class HomeShowcase {
             instrumentation.waitForIdleSync()
             // The app's own first renders, and its connection check against the unreachable receiver, land first.
             SystemClock.sleep(3000)
-            val connected = phoneConnectionStatus(ConnectionStatus.Registered, null)
+            val paired = mapOf("chromium-4f2a" to "Work laptop", "firefox-91c0" to "Living room PC")
             val states =
                 mapOf(
                     "synced" to MirroringStatus(MirroringReadiness.SYNCED, acceptedAt = System.currentTimeMillis() - 120_000),
@@ -54,22 +55,63 @@ class HomeShowcase {
                 )
             for ((state, status) in states) {
                 instrumentation.runOnMainSync {
-                    (activity as MainActivity).showPhone(connected, PhoneResetStatus.NONE)
-                    activity.findViewById<View>(R.id.home_push_text_section).visibility = View.VISIBLE
-                    // The field shows unless pushing can't work; without a paired browser it would always be hidden.
-                    val field = if (status.readiness == MirroringReadiness.ACCESS_REQUIRED) View.GONE else View.VISIBLE
-                    for (id in listOf(R.id.home_push_text_heading, R.id.push_text_input, R.id.push_text_action)) {
-                        activity.findViewById<View>(id).visibility = field
-                    }
-                    activity.findViewById<StatusCard>(R.id.home_mirroring_status)
-                        .show(mirroringHomeStatus(status, PhoneResetStatus.NONE).content(activity) {})
-                    activity.findViewById<RelayLine>(R.id.home_relay)
-                        .show(relayHops(ConnectionStatus.Registered, null, status.readiness, PhoneResetStatus.NONE))
+                    val hops = relayHops(ConnectionStatus.Registered, null, status.readiness, PhoneResetStatus.NONE)
+                    (activity as MainActivity).chat.showTexts(paired, emptyList(), emptyList())
+                    activity.chat.showStatus(mirroringHomeStatus(status, PhoneResetStatus.NONE), hops)
+                    // The box shows unless pushing can't work; without a paired browser it would always be hidden.
+                    activity.findViewById<View>(R.id.chat_box).visibility =
+                        if (status.readiness == MirroringReadiness.ACCESS_REQUIRED) View.GONE else View.VISIBLE
                 }
                 instrumentation.waitForIdleSync()
                 SystemClock.sleep(600)
                 save(instrumentation.uiAutomation.takeScreenshot(), File(context.filesDir, "home-$state-$name.png"))
             }
+            val now = System.currentTimeMillis()
+            val directions =
+                "Parking is behind the station, not in front. Take the second exit, pass the bakery and turn left at the post " +
+                    "office. The gate opens at nine and the machine only takes cards. If it is shut, ring the bell on the right. " +
+                    "The footpath to the house starts at the far end, by the bus stop, and takes about five minutes."
+            for ((state, readiness) in mapOf(
+                "chat" to MirroringReadiness.SYNCED,
+                "chat-failed" to MirroringReadiness.FAILED,
+                "chat-off" to MirroringReadiness.STOPPED,
+            )) {
+                instrumentation.runOnMainSync {
+                    val hops = relayHops(ConnectionStatus.Registered, null, readiness, PhoneResetStatus.NONE)
+                    val chat = (activity as MainActivity).chat
+                    chat.showTexts(
+                        paired,
+                        listOf(
+                            PushedText("milk", "Milk, eggs, coffee", now - 3_000_000, synced = true),
+                            PushedText("link", "https://example.com/recipes/42", now, browserId = "firefox-91c0"),
+                        ),
+                        listOf(
+                            ReceivedText("parking", directions, "chromium-4f2a", now - 2_400_000),
+                            ReceivedText("room", "Room 4, second floor", "chromium-4f2a", now - 1_800_000),
+                        ),
+                    )
+                    val status = MirroringStatus(readiness, acceptedAt = now - 120_000)
+                    chat.showStatus(mirroringHomeStatus(status, PhoneResetStatus.NONE), hops)
+                    activity.findViewById<View>(R.id.chat_box).visibility =
+                        if (readiness == MirroringReadiness.STOPPED) View.GONE else View.VISIBLE
+                }
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(600)
+                save(instrumentation.uiAutomation.takeScreenshot(), File(context.filesDir, "home-$state-$name.png"))
+            }
+            instrumentation.runOnMainSync {
+                val failed = mirroringHomeStatus(MirroringStatus(MirroringReadiness.FAILED), PhoneResetStatus.NONE)
+                val hops = relayHops(ConnectionStatus.Registered, null, MirroringReadiness.FAILED, PhoneResetStatus.NONE)
+                (activity as MainActivity).chat.showStatus(failed, hops)
+                activity.chat.field.run {
+                    setText("Milk, eggs, coffee and the parcel from the post office")
+                    requestFocus()
+                    context.getSystemService(InputMethodManager::class.java).showSoftInput(this, 0)
+                }
+                activity.findViewById<View>(R.id.chat_box).visibility = View.VISIBLE
+            }
+            SystemClock.sleep(1500)
+            save(instrumentation.uiAutomation.takeScreenshot(), File(context.filesDir, "home-typing-$name.png"))
         } finally {
             activity.finish()
         }

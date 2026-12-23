@@ -40,7 +40,7 @@ class RelayLine
         private val text =
             TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 typeface = Typeface.SANS_SERIF
-                textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics)
+                textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13f, resources.displayMetrics)
                 color = ContextCompat.getColor(context, R.color.relay_muted)
             }
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.BUTT }
@@ -172,7 +172,7 @@ class RelayLine
             for (hop in 0..2) canvas.drawText(labels[hop], labelStarts[hop], baseline, text)
         }
 
-        private fun colour(state: HopState) = ContextCompat.getColor(context, state.tone?.color ?: R.color.relay_unknown)
+        private fun colour(state: HopState) = ContextCompat.getColor(context, state.tone?.color ?: R.color.relay_muted)
 
         private fun drawDot(
             canvas: Canvas,
@@ -199,7 +199,7 @@ class RelayLine
         ) {
             val neutral = state == HopState.OK || state == HopState.UNKNOWN
             paint.style = Paint.Style.STROKE
-            paint.color = if (neutral) ContextCompat.getColor(context, R.color.relay_line) else colour(state)
+            paint.color = if (neutral) ContextCompat.getColor(context, R.color.relay_muted) else colour(state)
             paint.strokeWidth = if (neutral) density else 2 * density
             if (state == HopState.OK) {
                 canvas.drawLine(start, lineY, end, lineY, paint)

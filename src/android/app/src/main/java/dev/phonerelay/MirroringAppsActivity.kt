@@ -57,7 +57,7 @@ class MirroringAppsActivity : ComponentActivity() {
             insets
         }
         findViewById<ImageButton>(R.id.mirroring_apps_info).apply {
-            imageTintList = ColorStateList.valueOf(getColor(R.color.relay_faint))
+            imageTintList = ColorStateList.valueOf(getColor(R.color.relay_muted))
             setOnClickListener {
                 StatusDetailsSheet.show(
                     this@MirroringAppsActivity,
@@ -79,9 +79,9 @@ class MirroringAppsActivity : ComponentActivity() {
             remember(setOf(app.packageName), selected)
         }
         setup = intent.getBooleanExtra(SETUP, false)
-        findViewById<TextView>(R.id.mirroring_apps_step).apply {
+        findViewById<View>(R.id.setup_progress).apply {
             isVisible = setup
-            text = SetupStep.APPS.count(context)
+            SetupStep.APPS.show(this)
         }
         if (setup) findViewById<TextView>(R.id.mirroring_apps_summary).setText(R.string.setup_apps_text)
         next =

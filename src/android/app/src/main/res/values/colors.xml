@@ -1,23 +1,17 @@
 <resources>
-    <!-- Night Line: neutral greys, the text colour as the accent, colour only on tones that need the owner. -->
-    <color name="relay_background">#F4F4F5</color>
+    <!-- The chat design: one blue accent, red only for failures. StatusToneContrastTest checks every text pair. -->
+    <color name="relay_background">#F2F4F7</color>
     <color name="relay_surface">#FFFFFF</color>
-    <color name="relay_border">#E4E4E7</color>
-    <color name="relay_divider">#EEEEF0</color>
-    <color name="relay_line">#D4D4D8</color>
-    <color name="relay_text">#18181B</color>
-    <color name="relay_muted">#52525B</color>
-    <color name="relay_faint">#6B6B73</color>
-    <color name="relay_accent">@color/relay_text</color>
+    <color name="relay_well">#ECEFF3</color>
+    <color name="relay_text">#1B1D21</color>
+    <color name="relay_muted">#5A606A</color>
+    <color name="relay_divider">#E1E5EA</color>
+    <color name="relay_accent">#1B62D1</color>
     <color name="relay_on_accent">#FFFFFF</color>
-    <!-- The ring of a relay part this phone cannot see: a graphic, 3:1 on the card and the page. -->
-    <color name="relay_unknown">#8A8A8F</color>
-    <!-- The launcher keeps the logo's deep green. -->
-    <color name="logo_ink">#183D34</color>
-    <!-- Status tones: each passes 4.5:1 on relay_surface and relay_background (StatusToneContrastTest). Fine is the text colour. -->
-    <color name="tone_ok">@color/relay_text</color>
-    <color name="tone_waiting">#8A5A00</color>
-    <color name="tone_action">#1D5FC2</color>
-    <color name="tone_failed">#B3261E</color>
-    <color name="tone_off">#6B6B73</color>
+    <color name="relay_soft">#DDE8FB</color>
+    <color name="relay_on_soft">#0D2F6B</color>
+    <color name="relay_failure">#B3261E</color>
+    <color name="relay_failure_card">#FCE8E6</color>
+    <!-- The logo is the same blue in light and dark. -->
+    <color name="logo_blue">#1B62D1</color>
 </resources>

@@ -2,6 +2,7 @@ package dev.phonerelay
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.ColorStateList
@@ -29,11 +30,11 @@ enum class StatusTone(
     @DrawableRes val icon: Int,
     @StringRes val label: Int,
 ) {
-    OK(R.color.tone_ok, R.drawable.ic_tone_ok, R.string.status_tone_ok),
-    WAITING(R.color.tone_waiting, R.drawable.ic_tone_waiting, R.string.status_tone_waiting),
-    ACTION(R.color.tone_action, R.drawable.ic_tone_action, R.string.status_tone_action),
-    FAILED(R.color.tone_failed, R.drawable.ic_tone_failed, R.string.status_tone_failed),
-    OFF(R.color.tone_off, R.drawable.ic_tone_off, R.string.status_tone_off),
+    OK(R.color.relay_text, R.drawable.ic_tone_ok, R.string.status_tone_ok),
+    WAITING(R.color.relay_muted, R.drawable.ic_tone_waiting, R.string.status_tone_waiting),
+    ACTION(R.color.relay_text, R.drawable.ic_tone_action, R.string.status_tone_action),
+    FAILED(R.color.relay_failure, R.drawable.ic_tone_failed, R.string.status_tone_failed),
+    OFF(R.color.relay_muted, R.drawable.ic_tone_off, R.string.status_tone_off),
 }
 
 /** The one thing the owner can do about a status, such as opening a settings screen. */
@@ -78,7 +79,7 @@ class StatusCard
             headline = findViewById(R.id.status_headline)
             meta = findViewById(R.id.status_meta)
             affordance = findViewById(R.id.status_details_affordance)
-            affordance.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(context, R.color.relay_faint))
+            affordance.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(context, R.color.relay_muted))
         }
 
         fun show(content: StatusContent) {
@@ -100,20 +101,29 @@ class StatusCard
                 setOnClickListener(null)
                 isClickable = false
                 isFocusable = false
-                ViewCompat.replaceAccessibilityAction(this, AccessibilityActionCompat.ACTION_CLICK, null, null)
             } else {
                 setOnClickListener { StatusDetailsSheet.show(context, content.headline, details) }
-                // Screen readers say "Double-tap to show details" instead of a bare "activate".
-                ViewCompat.replaceAccessibilityAction(
-                    this,
-                    AccessibilityActionCompat.ACTION_CLICK,
-                    context.getString(R.string.status_details),
-                    null,
-                )
             }
+            saysDetails(details != null)
+            val background = if (content.tone == StatusTone.FAILED) R.color.relay_failure_card else R.color.relay_surface
+            setCardBackgroundColor(ContextCompat.getColor(context, background))
             ViewCompat.setStateDescription(this, context.getString(content.tone.label))
         }
     }
+
+/** Screen readers say "Double-tap to show details" instead of a bare "activate". */
+internal fun View.saysDetails(opens: Boolean) =
+    ViewCompat.replaceAccessibilityAction(
+        this,
+        AccessibilityActionCompat.ACTION_CLICK,
+        if (opens) context.getString(R.string.status_details) else null,
+        null,
+    )
+
+/** Setting a live region's text again would have it read out again. */
+internal fun TextView.setTextIfChanged(value: String?) {
+    if (text.toString() != value.orEmpty()) text = value
+}
 
 /** The reason behind a status and at most one action, in a bottom sheet over the current screen. */
 internal object StatusDetailsSheet {
@@ -142,17 +152,21 @@ internal object StatusDetailsSheet {
             }
         }
         dialog.setContentView(view)
-        // A dialog has its own window: keep a secure screen's protection over its details too.
-        val secure = context.activity()?.window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) ?: 0
-        if (secure != 0) dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.keepSecure(context)
         dialog.show()
         return dialog
     }
-
-    private tailrec fun Context.activity(): Activity? =
-        when (this) {
-            is Activity -> this
-            is ContextWrapper -> baseContext.activity()
-            else -> null
-        }
 }
+
+/** A dialog has its own window: keeps the protection of the secure screen it opens over. */
+internal fun Dialog.keepSecure(screen: Context) {
+    val secure = screen.activity()?.window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) ?: 0
+    if (secure != 0) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+}
+
+private tailrec fun Context.activity(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.activity()
+        else -> null
+    }

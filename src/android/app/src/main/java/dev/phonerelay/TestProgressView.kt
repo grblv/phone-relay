@@ -32,7 +32,7 @@ class TestProgressView
             steps = listOf(R.id.test_step_posted, R.id.test_step_observed, R.id.test_step_uploaded).map { findViewById(it) }
             reason = findViewById(R.id.test_reason)
             findViewById<ImageView>(R.id.test_details_affordance).imageTintList =
-                ColorStateList.valueOf(ContextCompat.getColor(context, R.color.relay_faint))
+                ColorStateList.valueOf(ContextCompat.getColor(context, R.color.relay_muted))
             val ripple = TypedValue()
             context.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
             setBackgroundResource(ripple.resourceId)

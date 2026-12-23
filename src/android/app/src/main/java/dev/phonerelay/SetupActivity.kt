@@ -1,13 +1,15 @@
 package dev.phonerelay
 
 import android.Manifest
-import android.app.AlertDialog
+import android.app.Dialog
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +18,7 @@ import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
@@ -59,7 +62,7 @@ class SetupActivity : ComponentActivity() {
     private val operations =
         // Never surface parser/JOSE/network exceptions containing QR/token material.
         PairingOperations(lifecycleScope) { status.value = status.value?.copy(failure = SetupFailure()) }
-    private var consent: AlertDialog? = null
+    private var consent: Dialog? = null
     private var cameraDenied = false
     private var openedAccess = false
 
@@ -103,6 +106,14 @@ class SetupActivity : ComponentActivity() {
                 withContext(Dispatchers.Main.immediate) { runtime.recipientsChanged() }
             }
         camera = findViewById(R.id.setup_camera)
+        // The step already says what to scan.
+        camera.setStatusText("")
+        findViewById<Button>(R.id.setup_cancel).setOnClickListener { closeCamera() }
+        findViewById<ImageView>(R.id.setup_bell).imageTintList = ColorStateList.valueOf(getColor(R.color.relay_on_soft))
+        findViewById<TextView>(R.id.setup_problem).apply {
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_tone_failed, 0, 0, 0)
+            compoundDrawableTintList = ColorStateList.valueOf(getColor(R.color.relay_failure))
+        }
         val back =
             onBackPressedDispatcher.addCallback(this, enabled = false) {
                 openApps()
@@ -283,21 +294,43 @@ class SetupActivity : ComponentActivity() {
     /** Internal for the emulator screenshot showcase. */
     internal fun show(page: SetupPage) {
         val problem = if (cameraDenied) getString(R.string.setup_camera_denied) else page.problem?.invoke(this)
-        findViewById<TextView>(R.id.setup_count).apply {
-            text = page.step.count(context)
+        findViewById<View>(R.id.setup_progress).apply {
+            page.step.show(this)
             isVisible = !pairOnly
         }
-        findViewById<TextView>(R.id.setup_title).setText(page.step.title)
+        showPicture(page)
+        val title = getString(page.step.title)
+        findViewById<TextView>(R.id.setup_title).setTextIfChanged(title)
+        val heard = if (pairOnly) title else getString(R.string.status_spoken, page.step.count(this), title)
+        ViewCompat.setAccessibilityPaneTitle(findViewById(R.id.setup_screen), heard)
         findViewById<TextView>(R.id.setup_text).apply {
-            text = page.text?.invoke(context)
+            setTextIfChanged(page.text?.invoke(context))
             isVisible = page.text != null
         }
         findViewById<TextView>(R.id.setup_problem).apply {
-            text = problem
+            val appeared = problem != null && text.toString() != problem
+            setTextIfChanged(problem)
             isVisible = problem != null && !camera.isVisible
+            // With large text the step scrolls, and the problem would be below the edge.
+            if (appeared) post { requestRectangleOnScreen(Rect(0, 0, width, height)) }
         }
         showButton(R.id.setup_primary, page.primary)
         showButton(R.id.setup_secondary, if (cameraDenied) SetupButton.OPEN_APP_INFO else page.secondary)
+        findViewById<View>(R.id.setup_cancel).isVisible = camera.isVisible
+    }
+
+    private fun showPicture(page: SetupPage) {
+        findViewById<View>(R.id.setup_picture).isVisible = !camera.isVisible
+        val links = findViewById<SetupLinks>(R.id.setup_links)
+        links.isVisible = page.step != SetupStep.ACCESS
+        findViewById<View>(R.id.setup_bell).isVisible = page.step == SetupStep.ACCESS
+        // Without a main button there is nothing to do but wait.
+        val waiting = page.primary == null
+        when (page.step) {
+            SetupStep.ENROLL -> links.show(shown = 2, connected = 1, moving = false)
+            SetupStep.PAIR -> links.show(shown = 3, connected = if (waiting) 3 else 2, moving = waiting)
+            else -> links.show(shown = 3, connected = 3, moving = waiting)
+        }
     }
 
     private fun showButton(
@@ -350,26 +383,24 @@ class SetupActivity : ComponentActivity() {
     private fun confirmSetUpAnyway() {
         if (!unlocked()) return
         consent =
-            AlertDialog.Builder(this).setTitle(R.string.setup_anyway_title)
-                .setMessage(R.string.setup_anyway_text).setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.setup_anyway) { _, _ ->
-                    operations.runIfIdle {
-                        withContext(Dispatchers.IO) {
-                            reset.setUpAnyway()
-                            PhoneResetWorker.enqueue(applicationContext)
-                        }
+            confirmSheet(getString(R.string.setup_anyway_title), getString(R.string.setup_anyway_text), R.string.setup_anyway) {
+                operations.runIfIdle {
+                    withContext(Dispatchers.IO) {
+                        reset.setUpAnyway()
+                        PhoneResetWorker.enqueue(applicationContext)
                     }
-                }.show()
+                }
+            }
     }
 
     private fun confirmDiscard() {
         if (!unlocked()) return
         consent =
-            AlertDialog.Builder(this).setTitle(R.string.pairing_discard)
-                .setMessage(R.string.pairing_discard_warning).setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(android.R.string.ok) { _, _ ->
-                    operations.runIfIdle { status.value = settled(setup.discardApproval()) }
-                }.show()
+            confirmSheet(
+                getString(R.string.pairing_discard),
+                getString(R.string.pairing_discard_warning),
+                R.string.pairing_discard_confirm,
+            ) { operations.runIfIdle { status.value = settled(setup.discardApproval()) } }
     }
 
     private fun startCamera() {
@@ -410,22 +441,23 @@ class SetupActivity : ComponentActivity() {
     private fun confirm(preview: PairingPreview) {
         if (preview.task == ScanTask.ENROLL_PHONE) {
             consent =
-                AlertDialog.Builder(this).setTitle(R.string.setup_enroll_confirm)
-                    .setMessage(getString(R.string.setup_enroll_confirm_text, preview.origin))
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(R.string.pairing_approve) { _, _ -> approve(preview, null) }.show()
+                confirmSheet(
+                    getString(R.string.setup_enroll_confirm),
+                    getString(R.string.setup_enroll_confirm_text),
+                    R.string.pairing_approve,
+                    address = preview.origin,
+                ) { approve(preview, null) }
             return
         }
         // The owner confirms the browser's suggested name, or gives it another.
-        val field = BrowserNameField(this, preview.suggestedName)
         consent =
-            field.show(
-                AlertDialog.Builder(this).setTitle(R.string.home_mirroring_pair)
-                    .setMessage(getString(R.string.pairing_confirm_browser, preview.origin, preview.browserId, preview.requestId))
-                    .setView(field.view)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(R.string.pairing_approve) { _, _ -> approve(preview, field.name) }.create(),
-            )
+            confirmSheet(
+                getString(R.string.home_mirroring_pair),
+                getString(R.string.pairing_confirm_browser),
+                R.string.pairing_approve,
+                details = getString(R.string.pairing_confirm_details, preview.origin, preview.browserId, preview.requestId),
+                browserName = preview.suggestedName.orEmpty(),
+            ) { name -> approve(preview, name) }
     }
 
     private fun approve(
@@ -480,18 +512,16 @@ internal fun ComponentActivity.openNotificationAccess() {
  * Confirms, deletes the enrollment as **Disconnect this phone** does, and opens the guide at its first step. The
  * phone refuses a new enrollment code while it holds an identity, so this is the only way to enroll it again.
  */
-internal fun ComponentActivity.confirmSetUpAgain(): AlertDialog =
-    AlertDialog.Builder(this).setTitle(R.string.setup_again_title).setMessage(R.string.setup_again_text)
-        .setNegativeButton(android.R.string.cancel, null)
-        .setPositiveButton(R.string.home_phone_set_up_again) { _, _ ->
-            lifecycleScope.launch {
-                try {
-                    withContext(Dispatchers.IO) { PhoneRegistration.disconnect(applicationContext) }
-                } catch (exception: Exception) {
-                    if (exception is CancellationException) throw exception
-                    // The reset journal keeps what is unfinished; the guide's first step shows it and retries.
-                    Log.w("SetupActivity", "Reset incomplete: ${exception.javaClass.simpleName}")
-                }
-                startActivity(SetupActivity.guide(this@confirmSetUpAgain))
+internal fun ComponentActivity.confirmSetUpAgain(): Dialog =
+    confirmSheet(getString(R.string.setup_again_title), getString(R.string.setup_again_text), R.string.home_phone_set_up_again) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { PhoneRegistration.disconnect(applicationContext) }
+            } catch (exception: Exception) {
+                if (exception is CancellationException) throw exception
+                // The reset journal keeps what is unfinished; the guide's first step shows it and retries.
+                Log.w("SetupActivity", "Reset incomplete: ${exception.javaClass.simpleName}")
             }
-        }.show()
+            startActivity(SetupActivity.guide(this@confirmSetUpAgain))
+        }
+    }

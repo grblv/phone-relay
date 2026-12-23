@@ -10,7 +10,7 @@ them through anyone else's server.
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/phone-home-dark.png">
-    <img src="assets/screenshots/phone-home-light.png" alt="The Phone Relay app showing that notifications are synced, with Mirroring settings and the Push text field below" width="400">
+    <img src="assets/screenshots/phone-home-light.png" alt="The Phone Relay app: the sync status under its name, a chat of texts between the phone and its browsers, and the push box at the bottom" width="280">
   </picture>
 </p>
 

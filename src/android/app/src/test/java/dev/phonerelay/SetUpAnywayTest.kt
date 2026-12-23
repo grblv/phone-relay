@@ -1,7 +1,5 @@
 package dev.phonerelay
 
-import android.app.AlertDialog
-import android.content.DialogInterface
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -66,7 +64,7 @@ class SetUpAnywayTest {
         assertEquals("Set up anyway", guide.said(R.id.setup_secondary))
         guide.findViewById<Button>(R.id.setup_secondary).performClick()
         assertEquals("Try again", guide.said(R.id.setup_primary))
-        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        ShadowDialog.getLatestDialog().findViewById<Button>(R.id.confirm_yes).performClick()
         waitFor("the scan") { guide.said(R.id.setup_primary) == "Scan code" }
         controller.pause().stop().destroy()
 

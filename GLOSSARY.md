@@ -12,6 +12,10 @@ A representation of a phone notification in the last-synchronized notification s
 **Eligible notification**:
 An active phone notification permitted by the owner's current app selection and silent-notification setting. Eligibility does not guarantee inclusion in the bounded notification snapshot.
 
+**Muted app**:
+An app the owner has turned off for mirroring, on the phone or from a paired browser. None of its notifications are eligible, so every browser stops listing them, while the phone still shows and sounds them as usual. Only the phone can turn it back on.
+_Avoid_: Excluded, hidden, blocked, deselected, silent
+
 **Notification snapshot**:
 The bounded, last-synchronized set of mirrored notifications selected from the phone's eligible notifications, which may be empty. It is an observation of phone state, not a guaranteed current view or a notification archive.
 
@@ -35,7 +39,7 @@ _Avoid_: Push, pushed notification, message
 An address starting `http://` or `https://` in text from the phone or the owner. A bare domain such as `www.example.com` is not a web link.
 
 **Listed item**:
-A mirrored notification or pushed text from the phone that the dashboard shows the owner. A group summary covered by its own notifications, a dismissed item and a pushed text meant for another browser are not listed.
+A mirrored notification or pushed text from the phone that the dashboard shows the owner. A group summary covered by its own notifications, a dismissed item, a notification of a muted app and a pushed text meant for another browser are not listed.
 
 **Dismissed item**:
 A listed item the owner dismissed in a paired browser, which the phone then removes, so no browser lists it: a notification as a swipe would, a pushed text from the phone's list. A dismissal applies only to the content the owner saw: an item the phone has since published anew is not dismissed, and nothing restores one.

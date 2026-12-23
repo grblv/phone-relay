@@ -1,7 +1,11 @@
 package dev.phonerelay
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.os.Build
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.annotation.StringRes
 
 /** Setup's steps in order, from first opening to the first successful phone sync. */
@@ -16,6 +20,23 @@ internal enum class SetupStep(
     ;
 
     fun count(context: Context): String = context.getString(R.string.setup_step, ordinal + 1, entries.size)
+
+    /** Fills in `view_setup_progress`. */
+    fun show(progress: View) {
+        progress.findViewById<TextView>(R.id.setup_count).text = count(progress.context)
+        val bars = progress.findViewById<LinearLayout>(R.id.setup_bars)
+        val unit = progress.resources.displayMetrics.density
+        bars.removeAllViews()
+        for (step in entries) {
+            val bar = View(progress.context)
+            bar.setBackgroundResource(R.drawable.setup_bar)
+            val colour = if (step <= this) R.color.relay_accent else R.color.relay_divider
+            bar.backgroundTintList = ColorStateList.valueOf(progress.context.getColor(colour))
+            val size = LinearLayout.LayoutParams(0, (5 * unit).toInt(), 1f)
+            if (step.ordinal > 0) size.marginStart = (6 * unit).toInt()
+            bars.addView(bar, size)
+        }
+    }
 }
 
 /** Read from what the phone holds, so reopening the app finds the same step. */

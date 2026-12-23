@@ -118,10 +118,10 @@ class MirroringScreenTest {
             val track = switch.trackTintList!!
             val off = intArrayOf(android.R.attr.state_enabled)
             val on = intArrayOf(android.R.attr.state_enabled, android.R.attr.state_checked)
-            assertEquals(activity.getColor(R.color.relay_border), track.getColorForState(off, 0))
+            assertEquals(activity.getColor(R.color.relay_well), track.getColorForState(off, 0))
             assertEquals(activity.getColor(R.color.relay_accent), track.getColorForState(on, 0))
             // The thumb of an unchecked switch must stand out from its track.
-            assertEquals(activity.getColor(R.color.relay_faint), switch.thumbTintList!!.getColorForState(off, 0))
+            assertEquals(activity.getColor(R.color.relay_muted), switch.thumbTintList!!.getColorForState(off, 0))
         }
 
     @Test

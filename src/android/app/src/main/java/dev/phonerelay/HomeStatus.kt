@@ -1,7 +1,9 @@
 package dev.phonerelay
 
 import android.content.Context
+import android.content.Intent
 import android.text.format.DateFormat
+import androidx.activity.ComponentActivity
 import androidx.annotation.StringRes
 import java.util.Date
 
@@ -97,11 +99,41 @@ fun phoneConnectionStatus(
         else -> HomeStatus(R.string.home_phone_connected, StatusTone.OK, reasonResource = R.string.configured)
     }
 
-/** The home shows the phone connection card only on a problem; a connected phone is a plain row. */
-internal fun showsPhoneCard(
-    status: HomeStatus,
+/** Runs a fix that [mirroringHomeStatus] offers. */
+internal fun ComponentActivity.runMirroringAction(action: HomeAction) {
+    when (action) {
+        HomeAction.PAIR_BROWSER -> startActivity(SetupActivity.pairBrowser(this))
+        HomeAction.OPEN_NOTIFICATION_ACCESS -> openNotificationAccess()
+        HomeAction.SELECT_APPS -> startActivity(Intent(this, MirroringAppsActivity::class.java))
+        HomeAction.REVIEW_BROWSERS -> startActivity(Intent(this, PairedBrowsersActivity::class.java))
+        HomeAction.OPEN_MIRRORING -> startActivity(Intent(this, MirroringActivity::class.java))
+        HomeAction.SYNC_NOW -> MirroringRuntime.get(applicationContext).syncNow()
+        HomeAction.SET_UP, HomeAction.SET_UP_AGAIN, HomeAction.RETRY_CONNECTION, HomeAction.OPEN_PHONE_CONNECTION ->
+            error("Not a mirroring action: $action")
+    }
+}
+
+/** Something the owner has to know or do, shown as a card. */
+internal val StatusTone.isProblem get() = this == StatusTone.ACTION || this == StatusTone.FAILED || this == StatusTone.OFF
+
+/**
+ * The one status the home shows: a problem before a wait, and among those a security reset, then the [phone]
+ * connection, then [mirroring]. During a [reset], [mirroring] is the reset's own status.
+ */
+internal fun homeStatus(
+    phone: HomeStatus?,
+    mirroring: HomeStatus,
     reset: PhoneResetStatus,
-) = status.tone != StatusTone.OK || reset != PhoneResetStatus.NONE
+): HomeStatus {
+    val statuses = if (reset == PhoneResetStatus.NONE) listOfNotNull(phone, mirroring) else listOfNotNull(mirroring, phone)
+    return statuses.firstOrNull { it.tone.isProblem } ?: statuses.firstOrNull { it.tone == StatusTone.WAITING } ?: mirroring
+}
+
+/** The reason beside its headline on a card, without a first sentence that only repeats it. */
+internal fun cardReason(
+    headline: String,
+    reason: String,
+) = reason.removePrefix("$headline. ")
 
 /** A phone security reset in progress outranks every mirroring state: mirroring stays fenced until it finishes. */
 internal fun mirroringHomeStatus(

@@ -3,8 +3,6 @@ package dev.phonerelay
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 
 /** Why a push can't be sent even later without the owner, or null when pushing works. */
 internal fun pushTextBlocker(
@@ -21,6 +19,23 @@ internal fun pushTextBlocker(
         else -> null
     }
 
+/**
+ * What the chat shows: why the box is hidden, unless the browsers are still being cleared, or can't be until the owner
+ * acts. Turning mirroring off doesn't settle that.
+ */
+internal fun chatReadiness(
+    blocker: MirroringReadiness?,
+    readiness: MirroringReadiness,
+): MirroringReadiness =
+    when (readiness) {
+        MirroringReadiness.CLEANUP_PENDING,
+        MirroringReadiness.RESETTING,
+        MirroringReadiness.CREDENTIALS_REJECTED,
+        MirroringReadiness.UNAPPROVED_RECIPIENT,
+        -> readiness
+        else -> blocker ?: readiness
+    }
+
 /** What another app shared: its title, unless the text repeats it, on the line above the text. */
 internal fun sharedText(intent: Intent): String {
     val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
@@ -28,36 +43,30 @@ internal fun sharedText(intent: Intent): String {
     return if (title.isEmpty() || title in text) text else "$title\n$text"
 }
 
-/** **Push text**: the screen that sharing to Phone Relay and a received text's notification open. */
+/** The chat on its own, for sharing to Phone Relay and for a received text's notification: Back returns to the other app. */
 class PushTextActivity : ComponentActivity() {
-    private lateinit var panel: PushTextPanel
+    private lateinit var chat: ChatPanel
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_push_text)
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.push_text_screen)) { view, insets ->
-            val bars =
-                insets.getInsets(
-                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime(),
-                )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
-        }
-        panel = PushTextPanel(this, savedInstanceState, showsProblem = true)
+        // mirroringHomeStatus offers nothing else.
+        chat = ChatPanel(this, savedInstanceState, ::runMirroringAction)
+        val received = intent.getStringExtra(RECEIVED_TEXT)
+        received?.let(chat::reveal)
         if (savedInstanceState == null) {
-            intent.getStringExtra(RECEIVED_TEXT)?.let(panel.expanded::add)
-            if (intent.action == Intent.ACTION_SEND) panel.field.setText(sharedText(intent))
+            received?.let(chat::expand)
+            if (intent.action == Intent.ACTION_SEND) chat.field.setText(sharedText(intent))
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        panel.save(outState)
+        chat.save(outState)
     }
 
     override fun onResume() {
         super.onResume()
-        panel.resume()
+        chat.resume()
     }
 
     companion object {

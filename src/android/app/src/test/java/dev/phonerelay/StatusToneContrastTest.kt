@@ -11,7 +11,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import kotlin.math.pow
 
-/** The Night Line palette, and WCAG 2.1 contrast of its tones against the card and the page, in light and dark mode. */
+/** The chat design's palette, and the WCAG 2.1 contrast of every text pair it uses, in light and dark mode. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class StatusToneContrastTest {
@@ -33,19 +33,25 @@ class StatusToneContrastTest {
     }
 
     private fun assertReadable() {
-        val foregrounds =
-            StatusTone.entries.map { it.name to it.color } +
-                listOf("text" to R.color.relay_text, "secondary" to R.color.relay_muted, "tertiary" to R.color.relay_faint)
-        for (background in listOf(R.color.relay_surface, R.color.relay_background)) {
-            val name = context.resources.getResourceEntryName(background)
-            for ((foreground, id) in foregrounds) {
-                val ratio = contrast(colour(id), colour(background))
-                // 4.5:1 is the AA level for text, above the 3:1 needed for the icons.
-                assertTrue("$foreground on $name: $ratio", ratio >= 4.5)
-            }
-            // The unknown ring is a graphic, not text: 3:1.
-            val ring = contrast(colour(R.color.relay_unknown), colour(background))
-            assertTrue("unknown ring on $name: $ring", ring >= 3.0)
+        val pairs =
+            listOf(R.color.relay_background, R.color.relay_surface, R.color.relay_well).flatMap { background ->
+                listOf(R.color.relay_text to background, R.color.relay_muted to background)
+            } +
+                listOf(R.color.relay_background, R.color.relay_surface).flatMap { background ->
+                    StatusTone.entries.map { it.color to background } + (R.color.relay_accent to background)
+                } +
+                listOf(
+                    R.color.relay_on_accent to R.color.relay_accent,
+                    R.color.relay_on_soft to R.color.relay_soft,
+                    R.color.relay_text to R.color.relay_failure_card,
+                    R.color.relay_muted to R.color.relay_failure_card,
+                    R.color.relay_failure to R.color.relay_failure_card,
+                )
+        for ((foreground, background) in pairs) {
+            val ratio = contrast(colour(foreground), colour(background))
+            val name = context.resources::getResourceEntryName
+            // 4.5:1 is the AA level for text, above the 3:1 needed for the icons.
+            assertTrue("${name(foreground)} on ${name(background)}: $ratio", ratio >= 4.5)
         }
     }
 
@@ -53,56 +59,55 @@ class StatusToneContrastTest {
         for ((id, hex) in expected) {
             assertEquals(context.resources.getResourceEntryName(id), 0xFF000000.toInt() or hex, colour(id))
         }
-        // Fine is not a colour: it is the text colour, and so is the accent.
-        assertEquals(colour(R.color.relay_text), colour(StatusTone.OK.color))
-        assertEquals(colour(R.color.relay_text), colour(R.color.relay_accent))
+        // Red is only for failures; every other status is neutral, with an icon and words.
+        for (tone in StatusTone.entries) {
+            assertEquals(tone.name, tone == StatusTone.FAILED, colour(tone.color) == colour(R.color.relay_failure))
+        }
     }
 
     @Test
-    fun everyToneAndTextColourIsReadableInLightMode() = assertReadable()
+    fun everyTextPairIsReadableInLightMode() = assertReadable()
 
     @Test
     @Config(qualifiers = "night")
-    fun everyToneAndTextColourIsReadableInDarkMode() = assertReadable()
+    fun everyTextPairIsReadableInDarkMode() = assertReadable()
 
     @Test
-    fun theColoursAreTheNightLinePaletteInLightMode() =
+    fun theColoursAreTheChatPaletteInLightMode() =
         assertPalette(
             mapOf(
-                R.color.relay_background to 0xF4F4F5,
+                R.color.relay_background to 0xF2F4F7,
                 R.color.relay_surface to 0xFFFFFF,
-                R.color.relay_border to 0xE4E4E7,
-                R.color.relay_divider to 0xEEEEF0,
-                R.color.relay_line to 0xD4D4D8,
-                R.color.relay_text to 0x18181B,
-                R.color.relay_muted to 0x52525B,
-                R.color.relay_faint to 0x6B6B73,
-                R.color.relay_unknown to 0x8A8A8F,
-                R.color.tone_waiting to 0x8A5A00,
-                R.color.tone_action to 0x1D5FC2,
-                R.color.tone_failed to 0xB3261E,
-                R.color.tone_off to 0x6B6B73,
+                R.color.relay_well to 0xECEFF3,
+                R.color.relay_text to 0x1B1D21,
+                R.color.relay_muted to 0x5A606A,
+                R.color.relay_divider to 0xE1E5EA,
+                R.color.relay_accent to 0x1B62D1,
+                R.color.relay_on_accent to 0xFFFFFF,
+                R.color.relay_soft to 0xDDE8FB,
+                R.color.relay_on_soft to 0x0D2F6B,
+                R.color.relay_failure to 0xB3261E,
+                R.color.relay_failure_card to 0xFCE8E6,
             ),
         )
 
     @Test
     @Config(qualifiers = "night")
-    fun theColoursAreTheNightLinePaletteInDarkMode() =
+    fun theColoursAreTheChatPaletteInDarkMode() =
         assertPalette(
             mapOf(
-                R.color.relay_background to 0x0B0B0C,
-                R.color.relay_surface to 0x141415,
-                R.color.relay_border to 0x262628,
-                R.color.relay_divider to 0x1F1F21,
-                R.color.relay_line to 0x3A3A3D,
-                R.color.relay_text to 0xEDEDED,
-                R.color.relay_muted to 0xA1A1A6,
-                R.color.relay_faint to 0x8A8A8F,
-                R.color.relay_unknown to 0x6E6E73,
-                R.color.tone_waiting to 0xE5B567,
-                R.color.tone_action to 0x8AB4F8,
-                R.color.tone_failed to 0xF28B82,
-                R.color.tone_off to 0x8A8A8F,
+                R.color.relay_background to 0x111316,
+                R.color.relay_surface to 0x1C1F23,
+                R.color.relay_well to 0x282C31,
+                R.color.relay_text to 0xE8EAED,
+                R.color.relay_muted to 0xA4ABB5,
+                R.color.relay_divider to 0x2F343A,
+                R.color.relay_accent to 0xA3C3FA,
+                R.color.relay_on_accent to 0x0B2A5E,
+                R.color.relay_soft to 0x263D66,
+                R.color.relay_on_soft to 0xDBE7FF,
+                R.color.relay_failure to 0xFFB4AB,
+                R.color.relay_failure_card to 0x46201D,
             ),
         )
 }

@@ -1,11 +1,13 @@
 package dev.phonerelay
 
 import android.Manifest
+import android.graphics.Rect
 import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
+import androidx.core.view.ViewCompat
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import org.junit.Assert.assertEquals
@@ -20,6 +22,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** A new install. Camera/lifecycle boundary only; no claim about a real camera, enrollment, or Keystore. */
 @RunWith(RobolectricTestRunner::class)
@@ -44,6 +47,11 @@ class SetupScreenTest {
             block(controller.get(), controller)
         } finally {
             controller.pause().stop().destroy()
+            // A cancelled read still releases its lock on the main looper, which the next test replaces.
+            repeat(10) {
+                Thread.sleep(10)
+                shadowOf(Looper.getMainLooper()).idle()
+            }
         }
     }
 
@@ -80,6 +88,72 @@ class SetupScreenTest {
             assertFalse(guide.shown(R.id.setup_camera))
             controller.resume()
             waitFor("the scan button") { guide.shown(R.id.setup_primary) }
+        }
+
+    @Test
+    fun cancelClosesTheCameraAndBringsTheStepBack() =
+        withGuide { guide, _ ->
+            shadowOf(guide.application).grantPermissions(Manifest.permission.CAMERA)
+            assertFalse(guide.shown(R.id.setup_cancel))
+            guide.findViewById<Button>(R.id.setup_primary).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(guide.shown(R.id.setup_picture))
+            guide.findViewById<Button>(R.id.setup_cancel).performClick()
+            assertFalse(guide.shown(R.id.setup_camera))
+            assertFalse(guide.shown(R.id.setup_cancel))
+            assertTrue(guide.shown(R.id.setup_primary))
+            assertTrue(guide.shown(R.id.setup_picture))
+        }
+
+    @Test
+    fun aScreenReaderHearsEachNewStep() =
+        withGuide { guide, _ ->
+            fun heard() = ViewCompat.getAccessibilityPaneTitle(guide.findViewById(R.id.setup_screen)).toString()
+            assertEquals("Step 1 of 5: Connect to your receiver", heard())
+            guide.show(accessPage(cameBack = false))
+            assertEquals("Step 4 of 5: ${guide.said(R.id.setup_title)}", heard())
+        }
+
+    @Test
+    @Config(qualifiers = "w320dp-h480dp-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun atTheLargestTextSizeOnASmallPhoneEveryPartOfAProblemCanBeReached() {
+        RuntimeEnvironment.setFontScale(2f)
+        withGuide { guide, _ ->
+            guide.show(enrollPage(SetupStatus(SetupPhase.EMPTY), PhoneResetStatus.FAILED))
+            shadowOf(Looper.getMainLooper()).idle()
+            for (id in listOf(R.id.setup_title, R.id.setup_primary, R.id.setup_secondary)) {
+                val view = guide.findViewById<View>(id)
+                view.requestRectangleOnScreen(Rect(0, 0, view.width, view.height), true)
+                shadowOf(Looper.getMainLooper()).idle()
+                val visible = Rect()
+                view.getGlobalVisibleRect(visible)
+                val name = guide.resources.getResourceEntryName(id)
+                assertTrue("$name: ${view.height}", view.height >= 48)
+                assertEquals(name, view.height, visible.height())
+            }
+        }
+    }
+
+    @Test
+    fun aProblemMovesNothingAboveItAndThePictureIsHiddenFromScreenReaders() =
+        withGuide { guide, _ ->
+            fun top(id: Int): Int {
+                shadowOf(Looper.getMainLooper()).idle()
+                return IntArray(2).also(guide.findViewById<View>(id)::getLocationInWindow)[1]
+            }
+            val places = listOf(R.id.setup_count, R.id.setup_picture, R.id.setup_title, R.id.setup_text)
+            guide.show(enrollPage(SetupStatus(SetupPhase.EMPTY), PhoneResetStatus.NONE))
+            val before = places.map(::top)
+            val expired = SetupFailure(refusal = ScanRefusal.EXPIRED)
+            guide.show(enrollPage(SetupStatus(SetupPhase.EMPTY, failure = expired), PhoneResetStatus.NONE))
+            assertTrue(guide.shown(R.id.setup_problem))
+            assertEquals(before, places.map(::top))
+            assertTrue(top(R.id.setup_problem) < top(R.id.setup_primary))
+            assertEquals(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+                guide.findViewById<View>(R.id.setup_picture).importantForAccessibility,
+            )
         }
 }
 

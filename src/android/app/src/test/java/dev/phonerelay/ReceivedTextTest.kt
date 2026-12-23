@@ -368,22 +368,22 @@ class ReceivedTextTest {
 
     private fun PushTextActivity.row(index: Int) = rows.getChildAt(index)
 
-    private fun View.title() = findViewById<TextView>(R.id.setting_title)
+    private fun View.title() = findViewById<TextView>(R.id.text_body)
 
     @Test
-    fun theScreenListsBothDirectionsNewestFirst() {
+    fun theChatShowsBothDirectionsWithTheNewestAtTheBottom() {
         val now = System.currentTimeMillis()
         receive("old", "Older", sentAt = now - 60_000)
         platform.pushText("From here")
         receive("new", "Newer", "desktop", now + 60_000)
         val screen = open()
-        assertEquals(listOf("Newer", "From here", "Older"), (0..2).map { screen.row(it).title().text.toString() })
-        val subtitle = screen.row(2).findViewById<TextView>(R.id.setting_subtitle).text.toString()
+        assertEquals(listOf("Older", "From here", "Newer"), (0..2).map { screen.row(it).title().text.toString() })
+        val subtitle = screen.row(0).findViewById<TextView>(R.id.text_state).text.toString()
         assertTrue(subtitle, subtitle.endsWith(" · From Work laptop (laptop)"))
         assertEquals(View.GONE, screen.row(1).findViewById<View>(R.id.text_copy).visibility)
-        screen.row(2).findViewById<Button>(R.id.text_copy).performClick()
+        screen.row(0).findViewById<Button>(R.id.text_copy).performClick()
         assertEquals("Older", context.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString())
-        screen.row(0).findViewById<Button>(R.id.text_remove).performClick()
+        screen.row(2).findViewById<Button>(R.id.text_remove).performClick()
         settle()
         assertEquals(listOf("Older"), listed())
         assertEquals(setOf("old"), notified())
@@ -391,31 +391,66 @@ class ReceivedTextTest {
 
     @Test
     fun theTappedNotificationOpensItsTextInFull() {
-        receive("a", "A\nB\nC\nD")
-        receive("b", "1\n2\n3\n4")
+        receive("a", "A\nB\nC\nD\nE\nF\nG")
+        receive("b", "1\n2\n3\n4\n5\n6\n7")
         val screen = open(shadowOf(notification("a").contentIntent).savedIntent)
         val lines = (0..1).associate { screen.row(it).title().text.toString() to screen.row(it).title().maxLines }
-        assertEquals(Int.MAX_VALUE, lines["A\nB\nC\nD"])
-        assertEquals(2, lines["1\n2\n3\n4"])
+        assertEquals(Int.MAX_VALUE, lines["A\nB\nC\nD\nE\nF\nG"])
+        assertEquals(6, lines["1\n2\n3\n4\n5\n6\n7"])
+    }
+
+    private val PushTextActivity.thread get() = findViewById<View>(R.id.chat_thread)
+
+    /** Long texts around a short one, "4", in the middle. */
+    private fun receiveNine() {
+        val now = System.currentTimeMillis()
+        for (index in 0..8) receive("$index", if (index == 4) "Here" else "word ".repeat(400), sentAt = now - 10_000 + index)
+    }
+
+    @Test
+    fun theTappedTextIsAtTheTopOfTheChatBelowCutOffOnes() {
+        receiveNine()
+        val screen = open(shadowOf(notification("4").contentIntent).savedIntent)
+        assertEquals("Here", screen.row(4).title().text.toString())
+        assertEquals(screen.row(4).top, screen.thread.scrollY)
+    }
+
+    @Test
+    fun readingJustAboveTheNewestTextIsNotInterruptedWhenTheTextsAreReadAgain() {
+        receiveNine()
+        val screen = open()
+        assertFalse(screen.thread.canScrollVertically(1))
+        val place = screen.thread.scrollY - 20
+        screen.thread.scrollTo(0, place)
+        opened.last().pause().stop().start().resume()
+        settle()
+        assertEquals(place, screen.thread.scrollY)
+    }
+
+    @Test
+    fun theChatOpensOutsideTheAppsOwnTaskSoBackReturnsToTheOtherApp() {
+        fun affinity(screen: Class<*>) =
+            context.packageManager.getActivityInfo(android.content.ComponentName(context, screen), 0).taskAffinity
+        assertNotEquals(affinity(MainActivity::class.java), affinity(PushTextActivity::class.java))
     }
 
     @Test
     fun aTextThatIsCutOffOffersToShowTheRestAndAShortOneDoesNot() {
-        receive("long", "word ".repeat(200), sentAt = System.currentTimeMillis() - 1_000)
+        receive("long", "word ".repeat(400), sentAt = System.currentTimeMillis() - 1_000)
         receive("short", "Milk")
         val screen = open()
 
         fun more(index: Int) = screen.row(index).findViewById<Button>(R.id.text_more)
-        assertEquals(View.GONE, more(0).visibility)
-        assertEquals("Show more", more(1).text.toString())
-        assertTrue(more(1).isShown)
-        more(1).performClick()
+        assertEquals(View.GONE, more(1).visibility)
+        assertEquals("Show more", more(0).text.toString())
+        assertTrue(more(0).isShown)
+        more(0).performClick()
         settle()
-        assertEquals(Int.MAX_VALUE, screen.row(1).title().maxLines)
-        assertEquals("Show less", more(1).text.toString())
-        more(1).performClick()
+        assertEquals(Int.MAX_VALUE, screen.row(0).title().maxLines)
+        assertEquals("Show less", more(0).text.toString())
+        more(0).performClick()
         settle()
-        assertEquals("Show more", more(1).text.toString())
+        assertEquals("Show more", more(0).text.toString())
     }
 
     @Test

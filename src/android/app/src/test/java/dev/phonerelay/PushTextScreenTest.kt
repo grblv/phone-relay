@@ -12,12 +12,10 @@ import android.widget.EditText
 import android.widget.TextView
 import androidx.work.Configuration
 import androidx.work.WorkManager
-import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -89,7 +87,8 @@ class PushTextScreenTest {
 
     private val PushTextActivity.field get() = findViewById<EditText>(R.id.push_text_field)
     private val PushTextActivity.push get() = findViewById<Button>(R.id.push_text_action)
-    private val PushTextActivity.card get() = findViewById<StatusCard>(R.id.push_text_status)
+    private val PushTextActivity.card get() = findViewById<View>(R.id.chat_problem)
+    private val PushTextActivity.cardHeadline get() = findViewById<TextView>(R.id.chat_problem_headline).text.toString()
     private val PushTextActivity.rows get() = findViewById<ViewGroup>(R.id.push_text_rows)
 
     private fun saved() = runBlocking { platform.pushedTexts().map { it.text } }
@@ -98,7 +97,7 @@ class PushTextScreenTest {
     fun pushingSavesTheTextClearsTheFieldAndListsItAsWaiting() {
         val screen = open()
         assertFalse(screen.push.isEnabled)
-        assertEquals(View.GONE, screen.rows.visibility)
+        assertEquals(0, screen.rows.childCount)
         screen.field.setText(" Buy milk\n")
         assertTrue(screen.push.isEnabled)
         screen.push.performClick()
@@ -106,7 +105,7 @@ class PushTextScreenTest {
         assertEquals(listOf(" Buy milk\n"), saved())
         assertEquals("", screen.field.text.toString())
         assertEquals(1, screen.rows.childCount)
-        assertEquals("Buy milk", screen.rows.getChildAt(0).findViewById<TextView>(R.id.setting_title).text.toString())
+        assertEquals("Buy milk", screen.rows.getChildAt(0).findViewById<TextView>(R.id.text_body).text.toString())
         assertEquals(listOf("Waiting to sync · All browsers"), screen.subtitles())
     }
 
@@ -121,11 +120,11 @@ class PushTextScreenTest {
         assertTrue(screen.field.isEnabled)
     }
 
-    private val PushTextActivity.picker get() = findViewById<TextInputLayout>(R.id.push_text_target_input)
+    private val PushTextActivity.picker get() = findViewById<View>(R.id.push_text_target_row)
     private val PushTextActivity.target get() = findViewById<AutoCompleteTextView>(R.id.push_text_target)
 
     private fun PushTextActivity.subtitles() =
-        (0 until rows.childCount).map { rows.getChildAt(it).findViewById<TextView>(R.id.setting_subtitle).text.toString() }
+        (0 until rows.childCount).map { rows.getChildAt(it).findViewById<TextView>(R.id.text_state).text.toString() }
 
     private fun pair(vararg browsers: Pair<String, String?>) {
         pairBrowsers(context, mapOf(*browsers))
@@ -172,7 +171,7 @@ class PushTextScreenTest {
     fun whilePushingCannotWorkThereIsNothingToChoose() {
         pair("laptop" to null, "desktop" to null)
         allowAccess(false)
-        assertEquals(View.GONE, open().picker.visibility)
+        assertFalse(open().picker.isShown)
     }
 
     @Test
@@ -197,7 +196,42 @@ class PushTextScreenTest {
         remove.performClick()
         settle()
         assertEquals(emptyList<String>(), saved())
-        assertEquals(View.GONE, screen.rows.visibility)
+        assertEquals(0, screen.rows.childCount)
+    }
+
+    @Test
+    fun aRemovalThatFailedCanBeTriedAgainAndItsErrorGoesOnceItWorks() {
+        runBlocking { platform.pushText("Buy milk") }
+        val screen = open()
+        val key = "phone-relay-notification-checkpoint"
+        val real = SoftwareKeyStore.entries.getValue(key)
+        val remove = screen.rows.getChildAt(0).findViewById<Button>(R.id.text_remove)
+        SoftwareKeyStore.entries[key] = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        remove.performClick()
+        settle()
+        assertTrue(screen.findViewById<View>(R.id.push_text_error).isShown)
+        assertTrue(remove.isEnabled)
+        SoftwareKeyStore.entries[key] = real
+        remove.performClick()
+        settle()
+        assertEquals(emptyList<String>(), saved())
+        assertFalse(screen.findViewById<View>(R.id.push_text_error).isShown)
+    }
+
+    @Test
+    fun aHiddenBoxHasItsReasonUnlessTheBrowsersStillNeedTheOwnerOrAreBeingCleared() {
+        val off = MirroringReadiness.STOPPED
+        assertEquals(off, chatReadiness(off, MirroringReadiness.SYNCED))
+        assertEquals(off, chatReadiness(off, MirroringReadiness.FAILED))
+        assertEquals(MirroringReadiness.SYNCED, chatReadiness(null, MirroringReadiness.SYNCED))
+        val kept =
+            listOf(
+                MirroringReadiness.CLEANUP_PENDING,
+                MirroringReadiness.RESETTING,
+                MirroringReadiness.CREDENTIALS_REJECTED,
+                MirroringReadiness.UNAPPROVED_RECIPIENT,
+            )
+        for (readiness in kept) assertEquals(readiness, chatReadiness(off, readiness))
     }
 
     @Test
@@ -205,10 +239,10 @@ class PushTextScreenTest {
         val screen = open()
         screen.field.setText("😀".repeat(16_001))
         assertFalse(screen.push.isEnabled)
-        assertEquals("16,001 characters. The limit is 16,000.", screen.findViewById<TextInputLayout>(R.id.push_text_input).error.toString())
+        assertEquals("16,001 characters. The limit is 16,000.", screen.findViewById<TextView>(R.id.push_text_error).text.toString())
         screen.field.setText("😀".repeat(16_000))
         assertTrue(screen.push.isEnabled)
-        assertNull(screen.findViewById<TextInputLayout>(R.id.push_text_input).error)
+        assertFalse(screen.findViewById<View>(R.id.push_text_error).isShown)
     }
 
     @Test
@@ -224,10 +258,10 @@ class PushTextScreenTest {
     fun beforeTheFirstBrowserIsPairedPushAsksForOne() {
         context.getSharedPreferences("notification-mirroring", Context.MODE_PRIVATE).edit().remove("enabled").commit()
         val screen = share("https://example.com")
-        assertEquals(View.GONE, screen.push.visibility)
+        assertFalse(screen.push.isShown)
         assertEquals(
             context.getString(R.string.home_mirroring_pair),
-            screen.card.findViewById<TextView>(R.id.status_headline).text.toString(),
+            screen.cardHeadline,
         )
     }
 
@@ -235,11 +269,11 @@ class PushTextScreenTest {
     fun withMirroringOffTheReasonReplacesPushAndTheTextStays() {
         platform.enabled = false
         val screen = share("https://example.com")
-        assertEquals(View.GONE, screen.push.visibility)
+        assertFalse(screen.push.isShown)
         assertEquals(View.VISIBLE, screen.card.visibility)
         assertEquals(
             context.getString(R.string.home_mirroring_off),
-            screen.card.findViewById<TextView>(R.id.status_headline).text.toString(),
+            screen.cardHeadline,
         )
         assertEquals("https://example.com", screen.field.text.toString())
     }
@@ -249,10 +283,10 @@ class PushTextScreenTest {
         runBlocking { platform.pushText("Buy milk") }
         allowAccess(false)
         val screen = open()
-        assertEquals(View.GONE, screen.push.visibility)
+        assertFalse(screen.push.isShown)
         assertEquals(
             context.getString(R.string.home_mirroring_access),
-            screen.card.findViewById<TextView>(R.id.status_headline).text.toString(),
+            screen.cardHeadline,
         )
         assertEquals(1, screen.rows.childCount)
     }
@@ -278,7 +312,7 @@ class PushTextScreenTest {
         settle()
         assertEquals(listOf("Buy milk"), saved())
         val rows = screen.findViewById<ViewGroup>(R.id.push_text_rows)
-        assertEquals("Buy milk", rows.getChildAt(0).findViewById<TextView>(R.id.setting_title).text.toString())
+        assertEquals("Buy milk", rows.getChildAt(0).findViewById<TextView>(R.id.text_body).text.toString())
         platform.enabled = false
         assertFalse(home().findViewById<View>(R.id.push_text_field).isShown)
     }
@@ -294,6 +328,41 @@ class PushTextScreenTest {
                 settle()
             }.get()
         assertFalse(screen.findViewById<View>(R.id.push_text_field).isShown)
-        assertFalse(screen.findViewById<View>(R.id.home_push_text_heading).isShown)
+        assertTrue(screen.findViewById<View>(R.id.chat_problem).isShown)
+    }
+
+    @Test
+    fun withoutTextsTheStatusAndPairedBrowsersFillTheMiddleAndTheFirstTextOpensTheChat() {
+        pair("laptop" to "Work laptop", "desktop" to null)
+        val screen = open()
+
+        fun shown(id: Int) = screen.findViewById<View>(id).isShown
+        assertTrue(shown(R.id.chat_rest))
+        assertFalse(shown(R.id.chat_status))
+        assertEquals("2 paired browsers", screen.findViewById<TextView>(R.id.chat_rest_browsers).text.toString())
+        screen.field.setText("Buy milk")
+        screen.push.performClick()
+        settle()
+        assertFalse(shown(R.id.chat_rest))
+        assertTrue(shown(R.id.chat_status))
+        assertEquals(
+            screen.findViewById<TextView>(R.id.chat_rest_headline).text.toString(),
+            screen.findViewById<TextView>(R.id.chat_status).text.toString(),
+        )
+    }
+
+    @Test
+    fun aRevokedChoiceReturnsToAllBrowsers() {
+        pair("laptop" to "Work laptop", "desktop" to "Desktop", "tablet" to "Tablet")
+        val screen = open()
+        screen.choose(2)
+        pair("laptop" to "Work laptop", "desktop" to "Desktop")
+        opened.last().pause().stop().start().resume()
+        settle()
+        assertEquals("All browsers", screen.target.text.toString())
+        screen.field.setText("Buy milk")
+        screen.push.performClick()
+        settle()
+        assertEquals(listOf(null), runBlocking { platform.pushedTexts().map { it.browserId } })
     }
 }

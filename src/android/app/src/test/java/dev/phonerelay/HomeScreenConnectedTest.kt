@@ -2,10 +2,11 @@ package dev.phonerelay
 
 import android.os.Looper
 import android.view.View
+import android.widget.TextView
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -24,7 +25,7 @@ class HomeScreenConnectedTest {
     private val context = RuntimeEnvironment.getApplication()
 
     @Test
-    fun aConnectedPhoneShowsNoPhoneRowAndTheMirroringSettingsRowOpensMirroringSettings() {
+    fun aConnectedPhoneShowsOnlyWhatMirroringNeeds() {
         WorkManager.initialize(context, Configuration.Builder().build())
         shadowOf(context).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
         saveIdentity(context, enrolled = false)
@@ -33,12 +34,12 @@ class HomeScreenConnectedTest {
         try {
             shadowOf(Looper.getMainLooper()).idle()
             val activity = controller.get()
-            assertEquals(View.GONE, activity.findViewById<View>(R.id.home_phone_status).visibility)
-            assertEquals(View.GONE, activity.findViewById<View>(R.id.home_phone_heading).visibility)
-            val row = activity.findViewById<SettingItem>(R.id.home_mirroring_settings)
-            assertTrue(row.isShown)
-            row.performClick()
-            assertEquals(MirroringActivity::class.java.name, shadowOf(activity).nextStartedActivity.component!!.className)
+            // Only mirroring is left to need the owner.
+            assertEquals(
+                activity.getString(R.string.home_mirroring_pair),
+                activity.findViewById<TextView>(R.id.chat_problem_headline).text.toString(),
+            )
+            assertFalse(activity.findViewById<View>(R.id.chat_problem_settings).isShown)
         } finally {
             controller.stop().destroy()
         }

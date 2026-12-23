@@ -119,8 +119,8 @@ class PairingStatusTest {
     @Test
     fun revokingSaysWhatTheBrowserKeeps() {
         assertEquals(
-            "Revoke Laptop? It stops getting new notifications, but it can’t erase what it already showed or copied.",
-            context.getString(R.string.browsers_confirm, "Laptop"),
+            "It stops getting new notifications, but it can’t erase what it already showed or copied.",
+            context.getString(R.string.browsers_confirm),
         )
     }
 }

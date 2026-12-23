@@ -1,7 +1,5 @@
 package dev.phonerelay
 
-import android.app.AlertDialog
-import android.content.DialogInterface
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
@@ -48,7 +46,7 @@ class ConfirmedRevokeTest {
                     it.findViewById<TextView>(R.id.setting_title).text.toString() == "Work laptop"
                 }
             laptop.findViewById<Button>(R.id.browser_revoke).performClick()
-            (ShadowDialog.getLatestDialog() as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            ShadowDialog.getLatestDialog().findViewById<Button>(R.id.confirm_yes).performClick()
             shadowOf(android.os.Looper.getMainLooper()).idle()
         } finally {
             controller.pause().stop().destroy()

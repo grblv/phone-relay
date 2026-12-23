@@ -35,24 +35,19 @@
             <TextView
                 android:id="@+id/phone_connection_state"
                 style="@style/RelayText"
-                android:lineSpacingMultiplier="1.5"
-                android:textColor="@color/relay_muted"
-                android:textSize="13sp" />
+                android:textColor="@color/relay_muted" />
             <TextView
                 android:id="@+id/phone_connection_old_receiver"
                 style="@style/RelayText"
                 android:layout_marginTop="8dp"
-                android:lineSpacingMultiplier="1.5"
                 android:textColor="@color/relay_muted"
-                android:textSize="13sp"
                 android:visibility="gone" />
             <TextView
                 android:id="@+id/phone_connection_failure"
                 style="@style/RelayText"
                 android:layout_marginTop="8dp"
                 android:accessibilityLiveRegion="polite"
-                android:textColor="@color/tone_failed"
-                android:textSize="13sp"
+                android:textColor="@color/relay_failure"
                 android:visibility="gone" />
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/disconnect"

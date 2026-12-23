@@ -1,7 +1,6 @@
 package dev.phonerelay
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,19 +53,30 @@ class HomeStatusTest {
     }
 
     @Test
-    fun theHomeShowsThePhoneCardOnlyForAProblemAndAPlainRowOtherwise() {
-        val failure = ConnectionProblem("Server unreachable", requiresSetup = false, retryable = true)
-        val problems =
-            listOf(
-                phone(ConnectionStatus.Unregistered),
-                phone(ConnectionStatus.NotEnrolled),
-                phone(ConnectionStatus.Failed(failure)),
-                phone(ConnectionStatus.Registered, checkFailure = "Connection check failed: offline"),
-            )
-        for (status in problems) assertTrue(context.getString(status.headline), showsPhoneCard(status, PhoneResetStatus.NONE))
+    fun theHomeShowsAProblemBeforeAWaitAndAResetThenThePhoneConnectionThenMirroring() {
+        fun mirroring(
+            readiness: MirroringReadiness,
+            reset: PhoneResetStatus = PhoneResetStatus.NONE,
+        ) = mirroringHomeStatus(MirroringStatus(readiness), reset)
         val connected = phone(ConnectionStatus.Registered)
-        assertFalse(showsPhoneCard(connected, PhoneResetStatus.NONE))
-        for (reset in PhoneResetStatus.entries - PhoneResetStatus.NONE) assertTrue("$reset", showsPhoneCard(connected, reset))
+        val checking = phone(ConnectionStatus.Unregistered)
+        val offline = phone(ConnectionStatus.Registered, checkFailure = "offline")
+        val synced = mirroring(MirroringReadiness.SYNCED)
+        val syncing = mirroring(MirroringReadiness.AWAITING_SYNC)
+        val off = mirroring(MirroringReadiness.STOPPED)
+        val none = PhoneResetStatus.NONE
+
+        assertEquals(synced, homeStatus(connected, synced, none))
+        assertEquals(syncing, homeStatus(connected, syncing, none))
+        assertEquals(checking, homeStatus(checking, synced, none))
+        assertEquals(off, homeStatus(checking, off, none))
+        assertEquals(offline, homeStatus(offline, off, none))
+        // The screen that sharing opens follows only mirroring.
+        assertEquals(synced, homeStatus(null, synced, none))
+        for (reset in PhoneResetStatus.entries - PhoneResetStatus.NONE - PhoneResetStatus.PENDING) {
+            val resetting = mirroring(MirroringReadiness.SYNCED, reset)
+            assertEquals("$reset", resetting, homeStatus(offline, resetting, reset))
+        }
     }
 
     @Test

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- A faint outline in the failed tone for buttons that delete or revoke. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:alpha="0.12" android:color="@color/tone_failed" android:state_enabled="false" />
-    <item android:alpha="0.3" android:color="@color/tone_failed" />
+    <item android:alpha="0.12" android:color="@color/relay_failure" android:state_enabled="false" />
+    <item android:alpha="0.3" android:color="@color/relay_failure" />
 </selector>

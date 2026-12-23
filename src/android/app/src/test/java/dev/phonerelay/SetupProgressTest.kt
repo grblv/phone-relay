@@ -58,7 +58,7 @@ class SetupProgressTest {
         val apps = Robolectric.buildActivity(MirroringAppsActivity::class.java, next).setup()
         val go = apps.get().findViewById<Button>(R.id.mirroring_apps_continue)
         waitFor("the app list") { go.isEnabled }
-        assertEquals("Step 3 of 5", apps.get().findViewById<TextView>(R.id.mirroring_apps_step).text.toString())
+        assertEquals("Step 3 of 5", apps.get().findViewById<TextView>(R.id.setup_count).text.toString())
         assertFalse("looking at the list is not a choice", platform.appsReviewed)
         go.performClick()
         assertTrue(platform.appsReviewed)
@@ -76,7 +76,7 @@ class SetupProgressTest {
         platform.settingUp = false
         val another = Robolectric.buildActivity(SetupActivity::class.java, SetupActivity.pairBrowser(context)).setup()
         waitFor("the browser step") { another.get().said(R.id.setup_title) == "Pair a browser" }
-        assertEquals(View.GONE, another.get().findViewById<View>(R.id.setup_count).visibility)
+        assertEquals(View.GONE, another.get().findViewById<View>(R.id.setup_progress).visibility)
         another.pause().stop().destroy()
     }
 }

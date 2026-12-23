@@ -50,7 +50,7 @@ class StatusCardTest {
                 assertEquals(tone.icon, resource)
                 icons.add(resource)
                 assertEquals(ContextCompat.getColor(activity, tone.color), icon.imageTintList!!.defaultColor)
-                // The headline takes the tone too; fine is the text colour, so only a problem stands out.
+                // The headline takes the tone too, so only a failure is red.
                 assertEquals(ContextCompat.getColor(activity, tone.color), headline.currentTextColor)
                 val label = activity.getString(tone.label)
                 assertEquals("$label: Synced", headline.contentDescription)
@@ -61,20 +61,25 @@ class StatusCardTest {
         }
 
     @Test
-    fun theCardIsAQuietPanelWithA15spHeadlineAndOneSmallMetaLine() =
+    fun theCardIsAPlainPanelAndRedOnlyWhenSomethingFailed() =
         withActivity { activity ->
             val card = StatusCard(activity)
             card.show(StatusContent("Synced · 14:37", StatusTone.OK, subtitle = "2 browsers"))
             val sp = { value: Float -> value * activity.resources.displayMetrics.scaledDensity }
             val dp = { value: Int -> (value * activity.resources.displayMetrics.density).toInt() }
-            assertEquals(sp(15f), card.findViewById<TextView>(R.id.status_headline).textSize)
+            // Sizes are whole pixels on screen.
+            assertEquals(sp(16.5f), card.findViewById<TextView>(R.id.status_headline).textSize, 0.5f)
             val meta = card.findViewById<TextView>(R.id.status_meta)
-            assertEquals(sp(12f), meta.textSize)
-            assertEquals(ContextCompat.getColor(activity, R.color.relay_faint), meta.currentTextColor)
-            assertEquals(dp(18), card.findViewById<ImageView>(R.id.status_icon).layoutParams.width)
+            assertEquals(sp(13.5f), meta.textSize, 0.5f)
+            assertEquals(ContextCompat.getColor(activity, R.color.relay_muted), meta.currentTextColor)
+            assertEquals(dp(24), card.findViewById<ImageView>(R.id.status_icon).layoutParams.width)
             assertEquals(ContextCompat.getColor(activity, R.color.relay_surface), card.cardBackgroundColor.defaultColor)
-            assertEquals(ContextCompat.getColor(activity, R.color.relay_border), card.strokeColorStateList!!.defaultColor)
-            assertEquals(dp(14).toFloat(), card.radius)
+            assertEquals(dp(20).toFloat(), card.radius)
+            for (tone in StatusTone.entries) {
+                card.show(StatusContent("Status", tone))
+                val background = if (tone == StatusTone.FAILED) R.color.relay_failure_card else R.color.relay_surface
+                assertEquals(tone.name, ContextCompat.getColor(activity, background), card.cardBackgroundColor.defaultColor)
+            }
         }
 
     @Test
@@ -97,10 +102,13 @@ class StatusCardTest {
             val action = sheet.findViewById<com.google.android.material.button.MaterialButton>(R.id.status_details_action)!!
             // A filled button has a solid background in the primary colour; a text button's is transparent.
             assertEquals(ContextCompat.getColor(activity, R.color.relay_accent), action.backgroundTintList!!.defaultColor)
-            val limit = 15 * activity.resources.displayMetrics.scaledDensity
+            val limit = 26 * activity.resources.displayMetrics.scaledDensity
             for (id in listOf(R.id.status_details_title, R.id.status_details_reason, R.id.status_details_action)) {
                 assertTrue(sheet.findViewById<TextView>(id)!!.textSize <= limit)
             }
+            // A long reason stays readable at the largest text size.
+            val reason = sheet.findViewById<TextView>(R.id.status_details_reason)!!
+            assertTrue(generateSequence(reason.parent) { it.parent }.any { it is androidx.core.widget.NestedScrollView })
             sheet.dismiss()
         }
 

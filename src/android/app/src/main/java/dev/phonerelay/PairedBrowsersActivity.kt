@@ -1,6 +1,6 @@
 package dev.phonerelay
 
-import android.app.AlertDialog
+import android.app.Dialog
 import android.app.KeyguardManager
 import android.content.res.ColorStateList
 import android.os.Bundle
@@ -30,7 +30,7 @@ open class PairedBrowsersActivity : ComponentActivity() {
     private lateinit var rows: LinearLayout
     private lateinit var card: StatusCard
     private var operation: Job? = null
-    private var consent: AlertDialog? = null
+    private var consent: Dialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,7 +45,7 @@ open class PairedBrowsersActivity : ComponentActivity() {
         card = findViewById(R.id.browsers_status)
         show(BrowserManagementStatus())
         findViewById<ImageButton>(R.id.browsers_info).apply {
-            imageTintList = ColorStateList.valueOf(getColor(R.color.relay_faint))
+            imageTintList = ColorStateList.valueOf(getColor(R.color.relay_muted))
             setOnClickListener {
                 StatusDetailsSheet.show(
                     this@PairedBrowsersActivity,
@@ -111,22 +111,21 @@ open class PairedBrowsersActivity : ComponentActivity() {
     }
 
     private fun rename(row: BrowserRow) {
-        val field = BrowserNameField(this, row.details.name)
         consent =
-            field.show(
-                AlertDialog.Builder(this).setTitle(R.string.browsers_rename_title)
-                    .setMessage(R.string.browsers_rename_note)
-                    .setView(field.view)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
-                        val name = field.name ?: return@setPositiveButton
-                        val refreshing = operation?.isActive == true
-                        confirmed {
-                            browsers.rename(row.id, name)
-                            if (refreshing) browsers.refresh()
-                        }
-                    }.create(),
-            )
+            confirmSheet(
+                getString(R.string.browsers_rename_title),
+                getString(R.string.browsers_rename_note),
+                R.string.browsers_rename_action,
+                browserName = row.details.name.orEmpty(),
+            ) { name ->
+                val refreshing = operation?.isActive == true
+                if (name != null) {
+                    confirmed {
+                        browsers.rename(row.id, name)
+                        if (refreshing) browsers.refresh()
+                    }
+                }
+            }
     }
 
     private fun confirmRevoke(
@@ -134,10 +133,11 @@ open class PairedBrowsersActivity : ComponentActivity() {
         label: String,
     ) {
         consent =
-            AlertDialog.Builder(this).setTitle(R.string.browsers_title)
-                .setMessage(getString(R.string.browsers_confirm, label))
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(android.R.string.ok) { _, _ -> confirmed { browsers.revoke(id) } }.show()
+            confirmSheet(
+                getString(R.string.browsers_revoke, label),
+                getString(R.string.browsers_confirm),
+                R.string.browsers_revoke_action,
+            ) { confirmed { browsers.revoke(id) } }
     }
 
     /** Runs what the owner confirmed, ending a refresh that would only delay it. */

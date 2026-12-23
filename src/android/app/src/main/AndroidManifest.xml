@@ -20,7 +20,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".PushTextActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+        <!-- In a task of its own, so Back from a received text returns to the app the owner was in. -->
+        <activity
+            android:name=".PushTextActivity"
+            android:autoRemoveFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

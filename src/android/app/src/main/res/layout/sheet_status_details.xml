@@ -1,39 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:paddingStart="20dp"
-    android:paddingTop="8dp"
-    android:paddingEnd="20dp"
-    android:paddingBottom="24dp">
+    android:layout_height="wrap_content">
 
-    <TextView
-        android:id="@+id/status_details_title"
-        style="@style/RelayText"
-        android:fontFamily="sans-serif-medium"
-        android:textSize="15sp" />
-
-    <TextView
-        android:id="@+id/status_details_reason"
-        style="@style/RelayText"
-        android:layout_marginTop="10dp"
-        android:lineSpacingMultiplier="1.5"
-        android:textColor="@color/relay_muted" />
-
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/status_details_action"
-        style="@style/Widget.PhoneRelay.Button"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="20dp"
-        android:visibility="gone" />
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="24dp">
 
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/status_details_settings"
-        style="@style/Widget.PhoneRelay.Button.Text"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:visibility="gone" />
-</LinearLayout>
+        <TextView
+            android:id="@+id/status_details_title"
+            style="@style/RelayText"
+            android:fontFamily="sans-serif-medium"
+            android:textSize="22sp" />
+
+        <TextView
+            android:id="@+id/status_details_reason"
+            style="@style/RelayText"
+            android:layout_marginTop="10dp"
+            android:textColor="@color/relay_muted" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/status_details_action"
+            style="@style/Widget.PhoneRelay.Button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/status_details_settings"
+            style="@style/Widget.PhoneRelay.Button.Text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:visibility="gone" />
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>

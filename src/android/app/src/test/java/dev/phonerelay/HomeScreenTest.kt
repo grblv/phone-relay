@@ -2,14 +2,13 @@ package dev.phonerelay
 
 import android.os.Looper
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
-import androidx.core.view.ViewCompat
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -37,95 +36,91 @@ class HomeScreenTest {
         saveIdentity(context, enrolled = false)
     }
 
-    private fun headline(card: StatusCard) = card.findViewById<TextView>(R.id.status_headline).text.toString()
-
-    private fun tone(card: StatusCard) = ViewCompat.getStateDescription(card).toString()
-
-    @Test
-    fun aPhoneNotSetUpOpensToTwoStatusCardsAndSetUpIsTheConnectionFix() {
+    /** The texts are read on real background threads; each settles before the main looper shows its result. */
+    private fun home(block: (MainActivity) -> Unit) {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
-            shadowOf(Looper.getMainLooper()).idle()
-            val activity = controller.get()
-            val phone = activity.findViewById<StatusCard>(R.id.home_phone_status)
-            assertEquals(activity.getString(R.string.home_phone_set_up), headline(phone))
-            assertEquals(activity.getString(R.string.status_tone_action), tone(phone))
-            assertEquals(View.VISIBLE, phone.visibility)
-            assertEquals(View.VISIBLE, activity.findViewById<StatusCard>(R.id.home_mirroring_status).visibility)
-            // The relay row shows the break on this phone; it cannot see a receiver or browsers yet.
-            val relay = activity.findViewById<RelayLine>(R.id.home_relay)
-            assertEquals(View.VISIBLE, relay.visibility)
-            assertEquals("This phone Action needed, receiver unknown, browsers unknown", relay.contentDescription)
-
-            phone.performClick()
-            shadowOf(Looper.getMainLooper()).idle()
-            val sheet = ShadowDialog.getLatestDialog() as BottomSheetDialog
-            assertEquals(
-                activity.getString(R.string.set_up_prompt),
-                sheet.findViewById<TextView>(R.id.status_details_reason)!!.text.toString(),
-            )
-            assertEquals(
-                activity.getString(R.string.home_action_set_up),
-                sheet.findViewById<Button>(R.id.status_details_action)!!.text.toString(),
-            )
-            sheet.dismiss()
-        } finally {
-            controller.pause().stop().destroy()
-        }
-    }
-
-    @Test
-    fun homeOffersMirroringSettings() {
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        try {
-            val texts = mutableListOf<String>()
-
-            fun collect(view: View) {
-                if (view is TextView && view.visibility == View.VISIBLE) texts.add(view.text.toString())
-                if (view is ViewGroup) for (child in 0 until view.childCount) collect(view.getChildAt(child))
+            repeat(20) {
+                Thread.sleep(10)
+                shadowOf(Looper.getMainLooper()).idle()
             }
-            collect(controller.get().findViewById(R.id.screen))
-            assertTrue(texts.toString(), texts.containsAll(listOf("Phone Relay", "Notification mirroring", "Mirroring settings")))
+            block(controller.get())
         } finally {
             controller.pause().stop().destroy()
         }
     }
 
-    @Test
-    fun theMirroringCardsSettingsActionOpensMirroringSettings() {
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        try {
-            val activity = controller.get()
-            activity.findViewById<StatusCard>(R.id.home_mirroring_status).performClick()
-            shadowOf(Looper.getMainLooper()).idle()
-            val sheet = ShadowDialog.getLatestDialog() as BottomSheetDialog
-            val action = sheet.findViewById<Button>(R.id.status_details_settings)!!
-            assertEquals(activity.getString(R.string.home_action_open_mirroring), action.text.toString())
-            action.performClick()
-            assertEquals(MirroringActivity::class.java.name, shadowOf(activity).nextStartedActivity.component!!.className)
-        } finally {
-            controller.pause().stop().destroy()
-        }
-    }
+    private fun MainActivity.text(id: Int) = findViewById<TextView>(id).text.toString()
+
+    private fun MainActivity.shown(id: Int) = findViewById<View>(id).isShown
 
     @Test
-    fun aPhoneCardWithAFixStillOffersThePhoneConnectionSettings() {
-        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        try {
-            val activity = controller.get()
-            activity.findViewById<StatusCard>(R.id.home_phone_status).performClick()
-            shadowOf(Looper.getMainLooper()).idle()
-            val sheet = ShadowDialog.getLatestDialog() as BottomSheetDialog
-            assertEquals(
-                activity.getString(R.string.home_action_set_up),
-                sheet.findViewById<Button>(R.id.status_details_action)!!.text.toString(),
-            )
-            val settings = sheet.findViewById<Button>(R.id.status_details_settings)!!
+    fun aPhoneNotSetUpShowsOneCardWithTheReasonTheFixAndThePhoneConnectionSettings() =
+        home { activity ->
+            assertTrue(activity.shown(R.id.chat_problem))
+            assertEquals(activity.getString(R.string.home_phone_set_up), activity.text(R.id.chat_problem_headline))
+            assertEquals(activity.getString(R.string.set_up_prompt), activity.text(R.id.chat_problem_reason))
+            assertEquals(activity.getString(R.string.home_action_set_up), activity.text(R.id.chat_problem_action))
+            assertFalse(activity.shown(R.id.chat_rest))
+            assertFalse(activity.shown(R.id.chat_box))
+            val settings = activity.findViewById<Button>(R.id.chat_problem_settings)
             assertEquals("Open phone connection settings", settings.text.toString())
             settings.performClick()
             assertEquals(PhoneConnectionActivity::class.java.name, shadowOf(activity).nextStartedActivity.component!!.className)
-        } finally {
-            controller.pause().stop().destroy()
         }
-    }
+
+    @Test
+    fun theHeaderIconOpensMirroringSettings() =
+        home { activity ->
+            val settings = activity.findViewById<View>(R.id.home_mirroring_settings)
+            assertTrue(settings.isShown)
+            assertEquals("Mirroring settings", settings.contentDescription.toString())
+            settings.performClick()
+            assertEquals(MirroringActivity::class.java.name, shadowOf(activity).nextStartedActivity.component!!.className)
+        }
+
+    @Test
+    fun everyMirroringStatusShowsAsACardOrAsAStatusThatOpensItsReason() =
+        home { activity ->
+            for (readiness in MirroringReadiness.entries) {
+                val status = mirroringHomeStatus(MirroringStatus(readiness), PhoneResetStatus.NONE)
+                activity.chat.showStatus(status, null)
+                val problem = status.tone in setOf(StatusTone.ACTION, StatusTone.FAILED, StatusTone.OFF)
+                assertEquals("$readiness card", problem, activity.shown(R.id.chat_problem))
+                assertEquals("$readiness middle", !problem, activity.shown(R.id.chat_rest))
+                if (problem) {
+                    assertEquals(status.headline(activity), activity.text(R.id.chat_problem_headline))
+                    val reason = activity.text(R.id.chat_problem_reason)
+                    assertTrue("$readiness: $reason", status.reason(activity).endsWith(reason))
+                    assertFalse("$readiness: $reason", reason.startsWith(status.headline(activity) + "."))
+                    assertEquals("$readiness fix", status.action != null, activity.shown(R.id.chat_problem_action))
+                    status.action?.let { assertEquals(activity.getString(it.label), activity.text(R.id.chat_problem_action)) }
+                } else {
+                    assertEquals(status.headline(activity), activity.text(R.id.chat_rest_headline))
+                    activity.findViewById<View>(R.id.chat_rest).performClick()
+                    val sheet = ShadowDialog.getLatestDialog() as BottomSheetDialog
+                    assertEquals(status.reason(activity), sheet.findViewById<TextView>(R.id.status_details_reason)!!.text.toString())
+                    sheet.dismiss()
+                }
+            }
+        }
+
+    @Test
+    fun aScreenReaderHearsThatTheStatusOpensItsDetails() =
+        home { activity ->
+            activity.chat.showStatus(mirroringHomeStatus(MirroringStatus(MirroringReadiness.SYNCED), PhoneResetStatus.NONE), null)
+            val actions = activity.findViewById<View>(R.id.chat_rest).createAccessibilityNodeInfo().actionList
+            assertTrue(actions.any { it.label == activity.getString(R.string.status_details) })
+        }
+
+    @Test
+    fun aFailureShowsWhereTheRelayBreaks() =
+        home { activity ->
+            val failed = mirroringHomeStatus(MirroringStatus(MirroringReadiness.FAILED), PhoneResetStatus.NONE)
+            val hops = relayHops(ConnectionStatus.Registered, null, MirroringReadiness.FAILED, PhoneResetStatus.NONE)
+            activity.chat.showStatus(failed, hops)
+            assertTrue(activity.shown(R.id.home_relay))
+            activity.chat.showStatus(mirroringHomeStatus(MirroringStatus(MirroringReadiness.STOPPED), PhoneResetStatus.NONE), hops)
+            assertFalse(activity.shown(R.id.home_relay))
+        }
 }

@@ -1,12 +1,9 @@
 package dev.phonerelay
 
-import android.app.AlertDialog
-import android.content.DialogInterface
 import android.os.Looper
 import android.widget.Button
 import androidx.work.Configuration
 import androidx.work.WorkManager
-import com.google.android.material.bottomsheet.BottomSheetDialog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -38,15 +35,13 @@ class SetUpAgainTest {
         try {
             idle()
             val home = controller.get()
-            home.findViewById<StatusCard>(R.id.home_phone_status).performClick()
-            idle()
-            val fix = (ShadowDialog.getLatestDialog() as BottomSheetDialog).findViewById<Button>(R.id.status_details_action)!!
+            val fix = home.findViewById<Button>(R.id.chat_problem_action)
             assertEquals("Set up again", fix.text.toString())
             fix.performClick()
             idle()
             // Nothing is deleted before the owner confirms.
             assertTrue(PairingIdentityStore(context).saved)
-            (ShadowDialog.getLatestDialog() as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            ShadowDialog.getLatestDialog().findViewById<Button>(R.id.confirm_yes).performClick()
             waitFor("the reset") { !PairingIdentityStore(context).saved }
             waitFor("the guide") {
                 shadowOf(home).nextStartedActivity?.component?.className == SetupActivity::class.java.name

@@ -97,7 +97,7 @@ class RelayLineTest {
     fun aFinePartIsAFilledNeutralDotAndAFineLinkIsASolidLine() {
         val relay = render(RelayHops(OK, OK, OK, OK, OK))
         for (hop in 0..2) assertPainted("dot $hop", colour(R.color.relay_text), relay.dot(hop))
-        for (link in 0..1) assertSolid("link $link", colour(R.color.relay_line), relay.link(link))
+        for (link in 0..1) assertSolid("link $link", colour(R.color.relay_muted), relay.link(link))
     }
 
     @Test
@@ -108,7 +108,7 @@ class RelayLineTest {
             assertPainted("$state phone", tone, relay.dot(0))
             assertDashed("$state link", tone, relay.link(0))
             assertPainted("$state receiver", colour(R.color.relay_text), relay.dot(1))
-            assertSolid("$state browser link", colour(R.color.relay_line), relay.link(1))
+            assertSolid("$state browser link", colour(R.color.relay_muted), relay.link(1))
         }
     }
 
@@ -116,25 +116,25 @@ class RelayLineTest {
     fun aPartThePhoneCannotSeeIsAHollowRingBesideAFaintDashedLine() {
         val relay = render(RelayHops(OK, OK, OK, UNKNOWN, UNKNOWN))
         assertEquals("hollow", 0, Color.alpha(relay.dot(2)))
-        assertPainted("ring", colour(R.color.relay_unknown), relay.ring(2))
-        assertDashed("unknown link", colour(R.color.relay_line), relay.link(1))
+        assertPainted("ring", colour(R.color.relay_muted), relay.ring(2))
+        assertDashed("unknown link", colour(R.color.relay_muted), relay.link(1))
     }
 
     @Test
-    fun theDotsUseTheNightLineColoursInLightMode() {
+    fun theDotsUseThePaletteInLightMode() {
         val relay = render(RelayHops(OK, WAITING, WAITING, UNKNOWN, UNKNOWN))
-        assertPainted("fine", 0x18181B, relay.dot(0))
-        assertPainted("waiting", 0x8A5A00, relay.dot(1))
-        assertPainted("unknown", 0x8A8A8F, relay.ring(2))
+        assertPainted("fine", 0x1B1D21, relay.dot(0))
+        assertPainted("waiting", 0x5A606A, relay.dot(1))
+        assertPainted("unknown", 0x5A606A, relay.ring(2))
     }
 
     @Test
     @Config(qualifiers = "+night")
-    fun theDotsUseTheNightLineColoursInDarkMode() {
+    fun theDotsUseThePaletteInDarkMode() {
         val relay = render(RelayHops(OK, WAITING, WAITING, UNKNOWN, UNKNOWN))
-        assertPainted("fine", 0xEDEDED, relay.dot(0))
-        assertPainted("waiting", 0xE5B567, relay.dot(1))
-        assertPainted("unknown", 0x6E6E73, relay.ring(2))
+        assertPainted("fine", 0xE8EAED, relay.dot(0))
+        assertPainted("waiting", 0xA4ABB5, relay.dot(1))
+        assertPainted("unknown", 0xA4ABB5, relay.ring(2))
     }
 
     @Test
@@ -168,9 +168,9 @@ class RelayLineTest {
         for (width in listOf(1080, 600)) {
             val relay = render(RelayHops(WAITING, WAITING, OK, OK, OK), width, View.LAYOUT_DIRECTION_RTL)
             assertTrue(relay.view.hopCentres[0] > relay.view.hopCentres[1] && relay.view.hopCentres[1] > relay.view.hopCentres[2])
-            assertPainted("$width phone", colour(R.color.tone_waiting), relay.dot(0))
-            assertDashed("$width link", colour(R.color.tone_waiting), relay.link(0))
-            assertSolid("$width browser link", colour(R.color.relay_line), relay.link(1))
+            assertPainted("$width phone", colour(R.color.relay_muted), relay.dot(0))
+            assertDashed("$width link", colour(R.color.relay_muted), relay.link(0))
+            assertSolid("$width browser link", colour(R.color.relay_muted), relay.link(1))
         }
     }
 
@@ -181,7 +181,7 @@ class RelayLineTest {
         val narrow = render(RelayHops(OK, WAITING, OK, OK, OK), width = 600)
         assertTrue(narrow.view.height > wide.view.height)
         assertPainted("narrow phone", colour(R.color.relay_text), narrow.dot(0))
-        assertDashed("narrow link", colour(R.color.tone_waiting), narrow.link(0))
+        assertDashed("narrow link", colour(R.color.relay_muted), narrow.link(0))
         // The dots still run the full width, in order.
         assertTrue(narrow.view.hopCentres[0] < narrow.view.hopCentres[1] && narrow.view.hopCentres[1] < narrow.view.hopCentres[2])
         assertTrue(narrow.view.linkEnds[1] - narrow.view.linkStarts[1] > 30)

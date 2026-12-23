@@ -106,9 +106,9 @@ class PairedBrowsersLifecycleTest {
             assertEquals(false, rows.getChildAt(1).isClickable)
 
             rows.getChildAt(0).performClick()
-            val dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
-            val field = findEditText(dialog.window!!.decorView)!!
-            val ok = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+            val sheet = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+            val field = sheet.findViewById<android.widget.EditText>(R.id.confirm_name)
+            val ok = sheet.findViewById<android.widget.Button>(R.id.confirm_yes)
             assertEquals("Laptop Chromium", field.text.toString())
             assertEquals(true, ok.isEnabled)
             field.setText("   ")
@@ -119,10 +119,4 @@ class PairedBrowsersLifecycleTest {
             controller.pause().stop().destroy()
         }
     }
-
-    private fun findEditText(view: View): android.widget.EditText? =
-        view as? android.widget.EditText
-            ?: (view as? android.view.ViewGroup)?.let { group ->
-                (0 until group.childCount).firstNotNullOfOrNull { findEditText(group.getChildAt(it)) }
-            }
 }
