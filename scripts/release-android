@@ -5,6 +5,7 @@
 set -euo pipefail
 
 repository=grblv/phone-relay
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 key=${XDG_DATA_HOME:-$HOME/.local/share}/phone-relay/release.jks
 
 refuse() {
@@ -17,6 +18,20 @@ work=$(mktemp -d "${TMPDIR:-/var/tmp}/phone-relay-release.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 git clone --quiet "https://github.com/$repository.git" "$work/source"
 cd "$work/source"
+
+# GitHub stays behind when publishing a push is refused. What belongs there is everything
+# but the paths that scripts/publish-github, where there is one, lists as private.
+origin=(env GIT_INDEX_FILE="$work/index" git -C "$root")
+"${origin[@]}" fetch --quiet origin master
+"${origin[@]}" read-tree FETCH_HEAD
+read -ra private < <("${origin[@]}" show FETCH_HEAD:scripts/publish-github 2>/dev/null |
+  sed -n 's/^private=(\(.*\))$/\1/p') || true
+if ((${#private[@]})); then
+  "${origin[@]}" rm -rqf --cached --ignore-unmatch -- "${private[@]}"
+fi
+[[ $("${origin[@]}" write-tree) == "$(git rev-parse 'HEAD^{tree}')" ]] ||
+  refuse "GitHub's master is not the public part of origin/master; the last push may not have been published"
+
 gradle_file=src/android/app/build.gradle.kts
 version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' "$gradle_file")
 [[ $version ]] || refuse "no versionName in $gradle_file"

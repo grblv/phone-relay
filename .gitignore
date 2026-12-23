@@ -13,21 +13,16 @@ dist/
 lib/
 coverage/
 *-debug.log
-.firebase/
-.firebaserc
 src/android/.gradle/
 src/android/.kotlin/
 src/android/**/build/
 src/android/local.properties
-src/android/app/google-services.json
 *.jks
 *.keystore
-service-account*.json
 
 # Private tailnet receiver state and operator enrollment material
 src/tailnet/runtime/
 src/tailnet/config.json
-push-key.json
 enrollment-code.json
 enrollment-code.png
 *.sqlite*

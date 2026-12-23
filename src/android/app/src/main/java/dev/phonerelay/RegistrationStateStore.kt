@@ -33,10 +33,6 @@ internal class RegistrationStateStore(context: Context) : RegistrationCheckStore
                 .putBoolean("requiresSetup", state.problem?.requiresSetup == true)
                 .putBoolean("retryable", state.problem?.retryable == true)
                 .putBoolean("notified", state.notified)
-        // Sign-in and push era fields. The owner ID kept its value, so the expected owner carries over, but
-        // "receiptUser" acknowledged the Firebase backend: the receiver starts empty and needs a check.
-        editor.remove("validatedAt").remove("requiresSignIn").remove("receiptUser").remove("receiptRevision")
-            .remove("receiverReceiptRevision")
         check(editor.commit()) { "Could not save connection check state" }
         return state
     }

@@ -2,8 +2,7 @@
 
 Android uses its offline system `sans-serif` family (Roboto on standard Android;
 OEM devices may substitute their own font) for text, with `sans-serif-medium` for
-titles and headlines, and the offline system `monospace` family only for the
-receiver address field. No custom font files, font downloads, or font dependencies
+titles and headlines. No custom font files, font downloads, or font dependencies
 are needed.
 
 The web dashboard uses the system sans (`system-ui`, then `-apple-system`,

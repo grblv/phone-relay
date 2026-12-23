@@ -78,13 +78,6 @@ export const Muted = styled.p({
   color: 'var(--muted-foreground)',
   fontSize: '0.8125rem',
 });
-/** A small label above a group, such as "Latest successful reading". */
-export const Overline = styled.p({
-  margin: 0,
-  fontSize: '0.75rem',
-  fontWeight: 500,
-  color: 'var(--faint-foreground)',
-});
 export const Actions = styled.div({
   display: 'flex',
   alignItems: 'center',

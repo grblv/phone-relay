@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   chmod,
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -10,14 +11,15 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 
-// Runs the script against a local repository standing in for GitHub, with stand-ins
-// for Gradle, apksigner and gh that record what reaches them.
-const script = resolve('scripts/release-android');
+// Runs the script from a checkout against local repositories standing in for its origin
+// and for GitHub, with stand-ins for Gradle, apksigner and gh that record what reaches them.
 let directory = '';
 let github = '';
+/** The checkout the script runs in. Its origin is GitHub itself unless a test gives it another. */
+let checkout = '';
 
 const environment = () => ({
   PATH: `${join(directory, 'bin')}:${process.env.PATH}`,
@@ -26,9 +28,10 @@ const environment = () => ({
   GIT_CONFIG_NOSYSTEM: '1',
 });
 
-function git(...args: string[]) {
+const git = (...args: string[]) => gitIn(github, ...args);
+function gitIn(cwd: string, ...args: string[]) {
   const result = spawnSync('git', args, {
-    cwd: github,
+    cwd,
     encoding: 'utf8',
     env: environment(),
   });
@@ -56,7 +59,25 @@ const changelog = (content: string) =>
   write(join(github, 'CHANGELOG.md'), `# Changelog\n\n${content}`);
 
 const release = () =>
-  spawnSync(script, { cwd: directory, encoding: 'utf8', env: environment() });
+  spawnSync(join(checkout, 'scripts/release-android'), {
+    cwd: directory,
+    encoding: 'utf8',
+    env: environment(),
+  });
+/** Gives the checkout an origin of its own: GitHub's files plus the private ones. */
+async function privateOrigin(files: Record<string, string> = {}) {
+  const origin = join(directory, 'origin');
+  gitIn(directory, 'clone', '-q', github, origin);
+  for (const [path, content] of Object.entries({
+    'scripts/publish-github': 'private=(docs scripts/publish-github)\n',
+    'docs/setup.md': 'private',
+    ...files,
+  }))
+    await write(join(origin, path), content);
+  gitIn(origin, 'add', '-A');
+  gitIn(origin, 'commit', '-q', '-m', 'Private files');
+  gitIn(checkout, 'remote', 'set-url', 'origin', origin);
+}
 const recorded = (name: string) =>
   readFile(join(directory, 'recorded', name), 'utf8');
 const built = () => existsSync(join(directory, 'recorded/built'));
@@ -110,6 +131,14 @@ git rev-parse HEAD >app/build/outputs/apk/release/app-release-unsigned.apk
   );
   await changelog('## 0.1.0 (2026-12-17)\n\n### Features\n- First release\n');
   await commit('Initial commit');
+  checkout = join(directory, 'checkout');
+  await mkdir(join(checkout, 'scripts'), { recursive: true });
+  await copyFile(
+    'scripts/release-android',
+    join(checkout, 'scripts/release-android'),
+  );
+  gitIn(checkout, 'init', '-q');
+  gitIn(checkout, 'remote', 'add', 'origin', github);
 });
 
 afterEach(() => rm(directory, { recursive: true, force: true }));
@@ -133,6 +162,27 @@ test('drafts a release of the signed APK built from GitHub master', async () => 
   expect(await recorded('notes')).toContain(
     createHash('sha256').update(apk).digest('hex'),
   );
+});
+
+test('releases when GitHub holds the public part of what was pushed', async () => {
+  await privateOrigin();
+
+  const result = release();
+
+  expect(result.stderr).toBe('');
+  expect(drafted()).toBe(true);
+});
+
+test('refuses when GitHub is behind what was pushed', async () => {
+  await privateOrigin({ 'src/app.kt': 'not published' });
+
+  const result = release();
+
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(
+    "GitHub's master is not the public part of origin/master",
+  );
+  expect(built()).toBe(false);
 });
 
 test("uses the version's changelog entry as the notes", async () => {

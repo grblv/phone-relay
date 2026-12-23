@@ -3,8 +3,8 @@
 The receiver serves the private
 dashboard and implements trusted phone enrollment, browser pairing and
 revocation, encrypted notification publication with bounded atomic staging,
-24-hour expiry and maintenance, encrypted text from browsers to the phone, and
-destruction-only phone reset.
+24-hour expiry and maintenance, encrypted text and dismissals from browsers to the
+phone, and destruction-only phone reset.
 
 ## How content is protected
 
@@ -33,12 +33,17 @@ self-reviewed, not externally audited. Its wire contracts are in `contracts.ts`.
   encrypted notifications (compact JWE, `dir` with `A256GCM`). The receiver holds at most
   20 texts per browser, each for up to 24 hours, until the phone collects them with a
   signed command.
+- **Dismissals.** A browser that dismisses a notification encrypts which one, and at which
+  revision, with the same key. The receiver sees the notification's opaque identity and
+  revision, and holds the dismissal for up to 24 hours, until the phone collects it with a
+  signed command.
 - **Reset.** A phone can destroy its own receiver state with a signature from its pinned
   key and nothing else. That signature cannot read, enroll, pair or publish.
 
 ## Phone command validation
 
-`phoneCommands.ts` owns signed Phone command acceptance behind five entry points:
+`phoneCommands.ts` owns signed Phone command acceptance and the checks on what browsers
+leave for the phone behind eight entry points:
 
 - `validateEnrollment(data, context)` discovers the initially untrusted embedded
   key, verifies the signature and enrollment context, and returns the command with
@@ -52,13 +57,17 @@ self-reviewed, not externally audited. Its wire contracts are in `contracts.ts`.
 - `validateRevocation(data, context, phone)` verifies the enrolled phone signature,
   exact recipient-change context and bounded sequence/epoch, returning the command
   and original JWS. Recipient authority and exact retry receipts remain transactional.
+- `validateCollection(data, context, phone)` verifies the enrolled phone signature on
+  the list of texts and dismissals it has collected.
+- `validateText(data)` and `validateDismissal(data)` check the form and size of what a
+  browser leaves for the phone. No phone signature is involved.
 - `validateReset(data, context)` accepts only `{jws}`, discovers the embedded key,
   verifies the self-signature, reset context and destruction-only field set, and
   returns the command. The self-signature is not authority: `PairingStore.reset`
   compares the key with the installation's pinned key.
 
 The context contains the trusted receiver origin and owner. Approval,
-notification and revocation validation also receive the current phone
+collection, notification and revocation validation also receive the current phone
 installation/public key from the caller; a missing phone retains the existing
 rejection. The module has
 no HTTP or SQLite dependency. It preserves validation order and throws existing
@@ -137,7 +146,8 @@ lacks (`paired_at`, `last_seen_at`), leaving existing rows without times, and dr
 the `battery_*` tables a database from before the battery split still holds; there
 is no other migration. A `pushKeyFile` left in an older configuration is ignored.
 A browser-scoped session read writes the browser's
-`last_seen_at` at most once a minute, the only write a dashboard's waiting causes. The
+`last_seen_at` at most once a minute, and its waiting causes no other
+write than deleting expired texts and dismissals. The
 dashboard enables pairing controls only when opened on private tailnet HTTPS (or
 loopback for development).
 

@@ -116,7 +116,6 @@ async function createFixture() {
       },
     ],
     server: { host: '127.0.0.1', port: 0 },
-    esbuild: { jsx: 'automatic' },
   });
   await vite.listen();
   const address = vite.httpServer!.address();

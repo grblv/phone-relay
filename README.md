@@ -94,8 +94,9 @@ app, tap the **Notification mirroring** card to change it:
 ### Read notifications in the dashboard
 
 The status at the top says whether everything is working; click it for the reason when it
-isn't. Point at a notification to copy or dismiss it. Dismissing hides it in that browser
-only, not on the phone.
+isn't. Point at a notification to copy or dismiss it. Dismissing removes it
+from the phone too. What the phone can't remove, such as music or navigation, offers only a
+copy.
 
 **Desktop notifications** are on by default and need the dashboard open in a tab. Turn
 them off in **Settings**.

@@ -248,8 +248,8 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
 
     /**
      * Whether to keep a request waiting at the receiver for what browsers send: whenever the phone may sync, locked
-     * too (ADR 0009). With **Sync only while unlocked** on, only while the screen is on and unlocked, since the screen
-     * goes off before the phone locks.
+     * too, so a text or a dismissal doesn't wait for the next sync. With **Sync only while unlocked** on, only while
+     * the screen is on and unlocked, since the screen goes off before the phone locks.
      */
     fun waitsForBrowsers() =
         collectsTexts() &&

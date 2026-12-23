@@ -133,7 +133,7 @@ export const dismissalLimits = {
   /** Fits the content's identifiers with room to spare. */
   jweCharacters: 2_000,
 } as const;
-/** What a text's JWE holds. `sentAt` is the browser's clock. */
+/** What a text's JWE holds. `sentAt` is the receiver's time, as the browser last read it. */
 export type TextToPhoneContent = {
   protocol: typeof protocol;
   type: 'text-to-phone';
@@ -191,7 +191,7 @@ export const notificationLimits = {
   stagingLifetimeMs: 60 * 60_000,
   snapshotLifetimeMs: 24 * 60 * 60_000,
 } as const;
-/** The phone's `/texts?after=` wait, held whenever it may sync (ADR 0009). */
+/** The phone's `/texts?after=` wait, held whenever it may sync, locked too, so a text or a dismissal arrives at once. */
 export const phoneWait = {
   /** Longest time the receiver holds an unchanged listing; the phone's read timeout adds a margin. */
   holdMs: 10 * 60_000,

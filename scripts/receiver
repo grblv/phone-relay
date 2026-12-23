@@ -180,7 +180,7 @@ Host prepared. Next steps, each a separate owner-approved action:
      configuration; never print or share them):
        ssh -t $RECEIVER_SSH 'podman run --rm --read-only --cap-drop=all \\
          --security-opt no-new-privileges --userns=keep-id \\
-         -v $RECEIVER_DATA_DIR:/config -v $RECEIVER_DATA_DIR/state:/data \\
+         -v $RECEIVER_DATA_DIR:/config:z -v $RECEIVER_DATA_DIR/state:/data:z \\
          --entrypoint node localhost/$image_name:<tag> \\
          /app/provision.mjs /config/container-config.json'
 EOF

@@ -6,6 +6,8 @@
 
 - Web links in notifications and in texts waiting for the phone open in a new tab, like
   links in pushed text.
+- Dismissing a notification in the dashboard removes it from the phone too.
+- Pushed texts and dismissals reach the phone while it is locked.
 
 ### Bug fixes
 

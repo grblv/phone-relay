@@ -2497,7 +2497,6 @@ for (const nativeFixture of [
       configFile: false,
       root: process.cwd(),
       logLevel: 'silent',
-      esbuild: { jsx: 'automatic' },
       plugins: [
         {
           name: 'native-notification-fixture',
@@ -2963,7 +2962,6 @@ test.skipIf(!process.env.BOUNDED_INTEROP_DIRECTORY)(
       configFile: false,
       root: process.cwd(),
       logLevel: 'silent',
-      esbuild: { jsx: 'automatic' },
       server: { host: '127.0.0.1', port: 0 },
     });
     await vite.listen();

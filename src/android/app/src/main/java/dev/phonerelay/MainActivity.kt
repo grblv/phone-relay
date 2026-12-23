@@ -1,6 +1,5 @@
 package dev.phonerelay
 
-import android.app.NotificationManager
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -66,8 +65,6 @@ class MainActivity : ComponentActivity() {
                     .collect { (status, reset) -> renderMirroring(status, reset) }
             }
         }
-        // Battery requests moved to their own app; drop the channel an earlier install created.
-        getSystemService(NotificationManager::class.java).deleteNotificationChannel("battery-requests")
     }
 
     /** The setup guide stands in for this screen until setup is finished. */
