@@ -171,7 +171,6 @@ async function createFixture() {
           epoch: active ? 1 : 0,
         },
         recipients,
-        captureAvailable: true,
         texts: [...texts].map(([id, { sentAt }]) => ({
           id,
           sentAt,

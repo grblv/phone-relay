@@ -430,6 +430,37 @@ class SnapshotPublicationTest {
 
     @Test
     @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun aSyncThatWaitsOutALongOutageRunsAsSoonAsTheReceiverAnswersAgain() {
+        runCatching { WorkManager.initialize(context, Configuration.Builder().build()) }
+        shadowOf(context).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        val listener = platform.listener
+        val runtime = MirroringRuntime.get(context)
+        platform = runtime.platform
+        platform.listener = listener
+        platform.enabled = true
+
+        fun passUntil(done: () -> Boolean) =
+            repeat(200) {
+                if (!done()) {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                    Thread.sleep(20)
+                }
+            }
+        receiver.online = false
+        platform.retryState = MirroringRetryState(failures = 11, notBefore = System.currentTimeMillis() + 18_000_000)
+        runtime.changed()
+        passUntil { receiver.requests.size > 1 }
+        assertEquals(setOf("/api/mirroring/texts"), receiver.requests.toSet())
+        assertEquals(MirroringReadiness.FAILED, runtime.mirror.status.value.readiness)
+
+        receiver.online = true
+        passUntil { runtime.mirror.status.value.readiness == MirroringReadiness.SYNCED }
+        assertEquals(1, receiver.snapshots.size)
+        platform.enabled = false
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
     fun dismissingTheLastNotificationOfAGroupAlsoDismissesItsSummary() {
         platform.enabled = true
         post(1) { setContentTitle("Ana").setGroup("chats").setWhen(2_000) }
@@ -716,6 +747,7 @@ private class PublicationReceiver(
     var onApproval: () -> Unit = {}
     var onSnapshot: () -> Unit = {}
     var refused = 0
+    var online = true
 
     @Synchronized
     fun answer(
@@ -723,6 +755,7 @@ private class PublicationReceiver(
         body: String,
     ): JSONObject {
         requests.add(path)
+        if (!online) throw IOException("Synthetic offline receiver")
         return when (path) {
             "/api/mirroring/session" ->
                 JSONObject().put("protocol", PairingProtocol.VERSION).put("owner", "owner").put("origin", "https://$RECEIVER_HOST")

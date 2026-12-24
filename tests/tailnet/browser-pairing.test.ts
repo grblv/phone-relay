@@ -282,7 +282,6 @@ test('a future database upgrade invalidates a live owner instead of leaving its 
             origin: location.origin,
             phone: null,
             recipients: [],
-            captureAvailable: true,
           } as T;
         },
         () => true,
@@ -334,7 +333,6 @@ test('site-data loss retires old connections and unsupported crypto never regene
           protocol: 'phone-relay-pairing/1',
           owner: 'owner',
           origin: location.origin,
-          captureAvailable: true,
           recipients: [],
           phone: {
             installation: 'phone',

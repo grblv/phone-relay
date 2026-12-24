@@ -11,7 +11,6 @@ import {
   type PublicKey,
   type NotificationRecord,
   type NotificationManifest,
-  type NotificationCleanup,
   type BrowserRevocation,
   type PhoneReset,
   type TextCollection,
@@ -27,10 +26,7 @@ import {
 
 type ReceiverContext = { origin: string; owner: string };
 type PhoneContext = Pick<PhoneIdentity, 'installation' | 'publicKey'> | null;
-type NotificationCommand =
-  | NotificationRecord
-  | NotificationManifest
-  | NotificationCleanup;
+type NotificationCommand = NotificationRecord | NotificationManifest;
 
 // Signature and shape validation only; authorization remains transactional.
 // Preserve validation order and original signed bytes, including exact retries.
@@ -369,7 +365,6 @@ function notificationCommand(
   installation: string,
 ): NotificationCommand {
   const record = expectedType === 'notification-record';
-  const cleanup = expectedType === 'notification-cleanup';
   requireValue(
     value.protocol === protocol &&
       value.origin === context.origin &&
@@ -387,11 +382,7 @@ function notificationCommand(
     'epoch',
     'revision',
     'type',
-    ...(record
-      ? ['id', 'envelopes']
-      : cleanup
-        ? ['before']
-        : ['state', 'records', 'details']),
+    ...(record ? ['id', 'envelopes'] : ['state', 'records', 'details']),
   ];
   requireValue(
     Object.keys(value).every((key) => allowed.includes(key)) &&
@@ -402,14 +393,6 @@ function notificationCommand(
     400,
     'Bounded notification context required',
   );
-  if (cleanup) {
-    requireValue(
-      Number.isSafeInteger(value.before) && Number(value.before) >= 0,
-      400,
-      'Server-time cleanup cutoff required',
-    );
-    return value as NotificationCleanup;
-  }
   if (record) {
     identifier(value.id);
     encryptedEnvelopes(value.envelopes);

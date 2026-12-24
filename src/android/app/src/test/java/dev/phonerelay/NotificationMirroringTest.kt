@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -552,6 +553,55 @@ class NotificationMirroringTest {
             mirror.sourceObserved()
             mirror.sourceChanged()
             assertEquals(3, platform.attempts)
+        }
+
+    @Test
+    fun theFirstAnswerAfterAnOutageLiftsTheWaitButNoneDoesWhileOnlyTheSyncFails() =
+        runBlocking {
+            val platform = Platform()
+            platform.enabled = true
+            platform.failure = ReceiverOperationRejected(500)
+            val mirror = NotificationMirroring(platform)
+            assertFalse("nothing waits", mirror.receiverAnswered(true))
+            mirror.sourceChanged()
+            repeat(3) { assertFalse(mirror.receiverAnswered(true)) }
+            assertEquals(30_000L, mirror.retryDelayMillis)
+
+            assertFalse(mirror.receiverAnswered(false))
+            assertEquals(30_000L, mirror.retryDelayMillis)
+            assertTrue(mirror.receiverAnswered(true))
+            mirror.sourceChanged()
+            assertEquals(2, platform.attempts)
+            // The failure still counts, and the next answer changes nothing.
+            assertFalse(mirror.receiverAnswered(true))
+            assertEquals(60_000L, mirror.retryDelayMillis)
+        }
+
+    @Test
+    fun aFailedSyncSaysWhatWentWrongUntilOneSucceedsWithoutQuotingContent() =
+        runBlocking {
+            val reasons =
+                mapOf(
+                    java.io.IOException("timeout") to "timeout",
+                    ReceiverOperationRejected(500) to "Receiver rejected the operation [HTTP 500]",
+                    org.json.JSONException("Value Private body cannot be converted") to "JSONException",
+                )
+            for ((failure, reason) in reasons) {
+                val platform = Platform()
+                platform.enabled = true
+                platform.failure = failure
+                NotificationMirroring(platform).sourceChanged()
+                // A restarted app still waits, and still knows why.
+                val mirror = NotificationMirroring(platform)
+                mirror.sourceChanged()
+                assertEquals(MirroringReadiness.FAILED, mirror.status.value.readiness)
+                assertEquals(reason, mirror.status.value.failure)
+                platform.failure = null
+                mirror.syncNow()
+                mirror.sourceChanged()
+                assertEquals(MirroringReadiness.SYNCED, mirror.status.value.readiness)
+                assertEquals(null, mirror.status.value.failure)
+            }
         }
 
     @Test

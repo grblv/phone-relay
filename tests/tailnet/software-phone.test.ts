@@ -250,7 +250,7 @@ test('only a paired browser leaves a text, and only the enrolled phone collects 
       .status,
   ).toBe(401);
   for (const overrides of [
-    { type: 'notification-cleanup' },
+    { type: 'notification-snapshot' },
     { installation: 'another' },
     { ids: 'all' },
     { ids: ['../x'] },

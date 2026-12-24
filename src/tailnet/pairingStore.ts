@@ -19,7 +19,6 @@ import {
   type NotificationRecord,
   type NotificationManifest,
   type AcceptedSnapshot,
-  type NotificationCleanup,
   type BrowserRevocation,
   type PhoneReset,
   type TextCollection,
@@ -247,9 +246,7 @@ export class PairingStore {
           this.db
             .prepare('UPDATE phones SET active=0, last_jws=NULL WHERE id=?')
             .run(command.installation);
-          this.db.exec(
-            'DELETE FROM recipients; DELETE FROM pairings; DELETE FROM revocations; DELETE FROM notification_records; DELETE FROM notification_snapshot; DELETE FROM notification_publication; DELETE FROM phone_texts; DELETE FROM phone_dismissals; DELETE FROM phone_mutes;',
-          );
+          this.forgetPhoneData();
           this.db
             .prepare('DELETE FROM enrollment WHERE expected=?')
             .run(command.installation);
@@ -257,6 +254,13 @@ export class PairingStore {
       }
       return { installation: command.installation, reset: true };
     });
+  }
+
+  /** Empties every table that belongs to the enrolled phone, so the next one inherits nothing. */
+  private forgetPhoneData() {
+    this.db.exec(
+      'DELETE FROM recipients; DELETE FROM pairings; DELETE FROM revocations; DELETE FROM notification_records; DELETE FROM notification_snapshot; DELETE FROM notification_publication; DELETE FROM phone_texts; DELETE FROM phone_dismissals; DELETE FROM phone_mutes;',
+    );
   }
 
   // Operator-only operation: deliberately not reachable from the HTTP interface.
@@ -320,9 +324,8 @@ export class PairingStore {
         409,
         'Installation identity already used',
       );
-      this.db.exec(
-        'UPDATE phones SET active=0, last_jws=NULL; DELETE FROM recipients; DELETE FROM pairings; DELETE FROM revocations; DELETE FROM notification_records; DELETE FROM notification_snapshot; DELETE FROM notification_publication; DELETE FROM phone_texts; DELETE FROM phone_dismissals; DELETE FROM phone_mutes;',
-      );
+      this.db.exec('UPDATE phones SET active=0, last_jws=NULL');
+      this.forgetPhoneData();
       this.db
         .prepare('INSERT INTO phones(id, key, active) VALUES(?, ?, 1)')
         .run(command.installation, JSON.stringify(command.publicKey));
@@ -1008,7 +1011,7 @@ export class PairingStore {
   }
 
   private publicationContext(
-    command: NotificationRecord | NotificationManifest | NotificationCleanup,
+    command: NotificationRecord | NotificationManifest,
   ) {
     const phone = this.phoneRow();
     requireValue(
@@ -1019,10 +1022,9 @@ export class PairingStore {
       'Phone or recipient generation changed',
     );
     const stopping =
-      command.type === 'notification-cleanup' ||
-      (command.type === 'notification-snapshot' &&
-        command.state !== 'synced' &&
-        command.records.length === 0);
+      command.type === 'notification-snapshot' &&
+      command.state !== 'synced' &&
+      command.records.length === 0;
     requireValue(
       stopping ||
         !this.db
@@ -1128,33 +1130,6 @@ export class PairingStore {
     });
   }
 
-  cleanupNotifications(command: NotificationCleanup) {
-    return this.transaction(() => {
-      this.publicationContext(command);
-      requireValue(
-        command.revision === this.publicationRevision(),
-        409,
-        'Cleanup publication generation changed',
-      );
-      requireValue(
-        command.before <= this.now() - notificationLimits.stagingLifetimeMs,
-        400,
-        'Staging retention interval required',
-      );
-      const control = this.db
-        .prepare('SELECT * FROM notification_publication WHERE id=1')
-        .get();
-      if (!control?.open || Number(control.started_at) > command.before)
-        return { deleted: 0 };
-      const deleted = this.deleteUnreferenced();
-      // Closing, not rewinding, prevents delayed retries from resurrecting swept work.
-      this.db
-        .prepare('UPDATE notification_publication SET open=0 WHERE id=1')
-        .run();
-      return { deleted };
-    });
-  }
-
   private requireRecipient(browserId: string) {
     requireValue(
       this.recipients().some((entry) => entry.browserId === browserId),
@@ -1197,6 +1172,7 @@ export class PairingStore {
           this.now() - notificationLimits.stagingLifetimeMs
       ) {
         deleted += this.deleteUnreferenced();
+        // Closing, not rewinding, prevents delayed retries from resurrecting swept work.
         this.db
           .prepare('UPDATE notification_publication SET open=0 WHERE id=1')
           .run();

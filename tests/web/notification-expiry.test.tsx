@@ -153,7 +153,6 @@ async function fixture(
               publicKey: browser.profile.publicKey,
             },
           ],
-          captureAvailable: true,
           ...(legacyReceiver ? {} : { snapshotRevision: revision }),
           ...(longPollReceiver ? { version: `v${revision}` } : {}),
         } as T;

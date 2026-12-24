@@ -46,6 +46,7 @@
     <string name="mirroring_pending">Waiting for this phone to sync.</string>
     <string name="mirroring_synced">Your notifications reached your receiver.</string>
     <string name="mirroring_failed">Sync failed. Check Tailscale on this phone; Phone Relay retries automatically.</string>
+    <string name="mirroring_failed_reason">Sync failed. Error: %1$s. Phone Relay retries automatically; if it can’t connect, check Tailscale on this phone.</string>
     <string name="mirroring_guidance">Sends notifications from the apps you select to your paired browsers. It needs this phone set up, a paired browser and notification access.\n\nIf Android restricts access for a sideloaded app, open Settings → Apps → Phone Relay → the overflow menu → Allow restricted settings, then return to Notification access.</string>
     <string name="setup_step">Step %1$d of %2$d</string>
     <string name="setup_enroll_title">Connect to your receiver</string>

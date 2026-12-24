@@ -80,7 +80,6 @@ function onHost(args: string[]) {
       RECEIVER_PORT: '3000',
       RECEIVER_SMOKE_PORT: '3100',
       RECEIVER_UNIT: 'phone-relay-image-test',
-      RECEIVER_LEGACY_UNIT: 'phone-relay-image-test-legacy',
     },
   });
 }

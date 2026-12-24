@@ -35,6 +35,10 @@
 - An open dashboard no longer says **Paired & synced** while the receiver is down. It gives the
   reason after ten seconds of failed requests, and recovers by itself.
 - The Push text heading no longer leaves a gap above the field.
+- The phone syncs as soon as the receiver is back after an outage. It could take up to five
+  hours.
+- A failed sync shows its cause on the phone.
+- Notifications from apps that are turned off no longer make the phone sync.
 
 ### Changes
 

@@ -180,7 +180,14 @@ internal fun mirroringHomeStatus(
         MirroringReadiness.ACCESS_REQUIRED -> status(R.string.home_mirroring_access, StatusTone.ACTION, HomeAction.OPEN_NOTIFICATION_ACCESS)
         MirroringReadiness.PAIRING_REQUIRED -> status(R.string.home_mirroring_pair, StatusTone.ACTION, HomeAction.PAIR_BROWSER)
         MirroringReadiness.UNAPPROVED_RECIPIENT -> status(R.string.home_mirroring_unapproved, StatusTone.ACTION, HomeAction.REVIEW_BROWSERS)
-        MirroringReadiness.FAILED -> status(R.string.home_mirroring_failed, StatusTone.FAILED, HomeAction.SYNC_NOW)
+        MirroringReadiness.FAILED ->
+            HomeStatus(
+                R.string.home_mirroring_failed,
+                StatusTone.FAILED,
+                HomeAction.SYNC_NOW,
+                if (status.failure == null) reason else R.string.mirroring_failed_reason,
+                reasonArgument = status.failure,
+            )
         MirroringReadiness.PAYLOAD_TOO_LARGE -> status(R.string.home_mirroring_too_large, StatusTone.FAILED, HomeAction.OPEN_MIRRORING)
         MirroringReadiness.STOPPED -> status(R.string.home_mirroring_off, StatusTone.OFF, HomeAction.OPEN_MIRRORING)
     }

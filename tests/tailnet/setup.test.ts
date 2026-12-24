@@ -36,7 +36,6 @@ async function fixture() {
       epoch: 0,
     },
     recipients: [],
-    captureAvailable: false,
     pairing: null,
     version: 'v1',
   };

@@ -159,6 +159,10 @@ class HomeStatusTest {
         assertEquals("Too many notifications to sync. Leave out some apps in Select apps.", reason(MirroringReadiness.PAYLOAD_TOO_LARGE))
         assertEquals("Sync failed. Check Tailscale on this phone; Phone Relay retries automatically.", reason(MirroringReadiness.FAILED))
         assertEquals(
+            "Sync failed. Error: timeout. Phone Relay retries automatically; if it can’t connect, check Tailscale on this phone.",
+            mirroringHomeStatus(MirroringStatus(MirroringReadiness.FAILED, failure = "timeout"), PhoneResetStatus.NONE).reason(context),
+        )
+        assertEquals(
             "This phone’s mirroring keys were deleted, but Phone Relay couldn’t reach your receiver to finish the reset. " +
                 "Replace this phone’s entry on your receiver, then set the phone up again.",
             reason(MirroringReadiness.SYNCED, PhoneResetStatus.UNAVAILABLE),

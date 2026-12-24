@@ -54,7 +54,6 @@ test('hidden tabs expire QR authority without network polling and disposal stops
         protocol,
         origin,
         owner: 'owner',
-        captureAvailable: true,
         recipients: [],
         phone: {
           installation: 'phone',

@@ -176,7 +176,17 @@ class MirroringRuntime private constructor(private val context: Context) {
                     synced = synced,
                     elapsed = SystemClock::elapsedRealtime,
                 ) { after ->
-                    platform.collectTexts(after, changed = ::browserAsked, mute = ::mute) { mutableReceivedTextVersion.update { it + 1 } }
+                    val collected =
+                        try {
+                            platform.collectTexts(after, changed = ::browserAsked, mute = ::mute) {
+                                mutableReceivedTextVersion.update { it + 1 }
+                            }
+                        } catch (exception: Exception) {
+                            if (exception !is CancellationException) mirror.receiverAnswered(false)
+                            throw exception
+                        }
+                    if (mirror.receiverAnswered(true)) changed()
+                    collected
                 }
             }
     }

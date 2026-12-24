@@ -88,11 +88,13 @@ open class MirroringPairing(
     val paired: Boolean,
 )
 
+/** [failure] is what went wrong, while [readiness] is [MirroringReadiness.FAILED]. */
 data class MirroringStatus(
     val readiness: MirroringReadiness,
     val acceptedAt: Long? = null,
     val cleanupPending: Boolean = false,
     val appsReviewed: Boolean = true,
+    val failure: String? = null,
 )
 
 enum class TestNotificationStage {
@@ -113,12 +115,13 @@ enum class TestNotificationStage {
 
 data class TestNotificationStatus(val stage: TestNotificationStage, val blocker: MirroringReadiness? = null)
 
-/** [reason] is the failure state shown while waiting for [notBefore]. */
+/** [reason] is the failure state shown while waiting for [notBefore], and [failure] what went wrong. */
 data class MirroringRetryState(
     val failures: Int = 0,
     val notBefore: Long = 0,
     val credentialsRejected: Boolean = false,
     val reason: MirroringReadiness = MirroringReadiness.FAILED,
+    val failure: String? = null,
 )
 
 /** Content-free durable control state. Acknowledgement is retained until capture can safely resume. */
@@ -231,7 +234,11 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
         readiness: MirroringReadiness,
         acceptedAt: Long? = null,
     ) {
-        mutableStatus.value = MirroringStatus(readiness, acceptedAt, platform.cleanup?.pending == true, platform.appsReviewed)
+        mutableStatus.value =
+            MirroringStatus(
+                readiness, acceptedAt, platform.cleanup?.pending == true, platform.appsReviewed,
+                platform.retryState.failure.takeIf { readiness == MirroringReadiness.FAILED },
+            )
         refreshTestStatus()
     }
 
@@ -356,6 +363,21 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
     /** The owner did something that needs a sync, so it skips the wait. Failures still count toward the next backoff. */
     fun retryNow() {
         if (platform.retryState.notBefore != 0L) platform.retryState = platform.retryState.copy(notBefore = 0)
+    }
+
+    /** Whether the receiver [answered] the last request for what browsers sent; a new process doesn't know yet. */
+    private var reachable = false
+
+    /**
+     * Follows the phone's other requests to the receiver. The first one [answered] after an outage lifts the wait, which may
+     * have hours left. Later ones don't: then only the sync fails, and it keeps backing off. True when it lifted a wait.
+     */
+    fun receiverAnswered(answered: Boolean): Boolean {
+        val back = answered && !reachable
+        reachable = answered
+        if (!back || retryDelayMillis == 0L) return false
+        retryNow()
+        return true
     }
 
     fun settingsChanged(enabled: Boolean) {
@@ -525,7 +547,8 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
                     if (readiness in BACKOFF_READINESS) {
                         val failures = (platform.retryState.failures + 1).coerceIn(1, 16)
                         val delay = minOf(18_000_000L, 30_000L shl minOf(failures - 1, 10))
-                        platform.retryState = MirroringRetryState(failures, platform.now() + delay, reason = readiness)
+                        val failure = syncFailure(exception).takeIf { readiness == MirroringReadiness.FAILED }
+                        platform.retryState = MirroringRetryState(failures, platform.now() + delay, reason = readiness, failure = failure)
                     } else if (readiness == MirroringReadiness.CREDENTIALS_REJECTED) {
                         platform.retryState = MirroringRetryState(credentialsRejected = true)
                     }

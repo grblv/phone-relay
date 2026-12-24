@@ -163,6 +163,8 @@ class SetupGuideTest {
             assertEquals("$readiness", SetupButton.RETRY, page.primary)
             assertEquals("$readiness", SetupButton.GO_HOME, page.secondary)
         }
+        val failed = syncPage(MirroringStatus(MirroringReadiness.FAILED, failure = "timeout"), slow = false)
+        assertTrue(failed.problem()!!.contains("timeout"))
     }
 
     @Test

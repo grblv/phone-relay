@@ -510,8 +510,7 @@ export class MirroringLifetime {
     if (
       session.protocol !== protocol ||
       session.owner !== this.owner ||
-      session.origin !== this.origin ||
-      typeof session.captureAvailable !== 'boolean'
+      session.origin !== this.origin
     )
       throw new Error('Wrong receiver context.');
     // A check that consumed this session has observed its version.

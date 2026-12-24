@@ -167,7 +167,7 @@ internal fun syncPage(
     return SetupPage(
         SetupStep.SYNC,
         if (failed) null else text(R.string.setup_sync_text),
-        if (failed) text(status.readiness.messageResource) else null,
+        if (failed) mirroringHomeStatus(status, PhoneResetStatus.NONE)::reason else null,
         if (failed) SetupButton.RETRY else null,
         if (failed || slow) SetupButton.GO_HOME else null,
     )

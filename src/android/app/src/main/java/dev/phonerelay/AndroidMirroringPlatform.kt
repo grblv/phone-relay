@@ -155,11 +155,13 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                 settings.getBoolean("credentials-rejected", false),
                 MirroringReadiness.entries.firstOrNull { it.name == settings.getString("retry-reason", null) }
                     ?: MirroringReadiness.FAILED,
+                settings.getString("retry-failure", null),
             )
         set(value) {
             check(
                 settings.edit().putInt("retry-failures", value.failures).putLong("retry-at", value.notBefore)
-                    .putBoolean("credentials-rejected", value.credentialsRejected).putString("retry-reason", value.reason.name).commit(),
+                    .putBoolean("credentials-rejected", value.credentialsRejected).putString("retry-reason", value.reason.name)
+                    .putString("retry-failure", value.failure).commit(),
             )
         }
 

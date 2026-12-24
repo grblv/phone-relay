@@ -25,7 +25,6 @@ import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -88,11 +87,7 @@ class SetupActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(R.layout.activity_setup)
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.setup_screen)) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
-        }
+        findViewById<View>(R.id.setup_screen).padForSystemBars()
         // The browser step alone needs a phone that is set up.
         pairOnly = intent.getBooleanExtra(PAIR_ONLY, false) && PairingIdentityStore(applicationContext).saved
         openedAccess = savedInstanceState?.getBoolean(OPENED_ACCESS) == true

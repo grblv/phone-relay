@@ -81,7 +81,6 @@ test('forget clears both views immediately and fences a late setup response in t
     origin: 'https://receiver.example.ts.net',
     phone: null,
     recipients: [],
-    captureAvailable: true,
   });
   await pending;
   expect(lifetime.getSnapshot().pairing.status).toBe('unpaired');

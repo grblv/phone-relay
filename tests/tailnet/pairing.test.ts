@@ -1,4 +1,11 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from 'vitest';
 import {
   chmod,
   mkdir,
@@ -54,16 +61,14 @@ const ownerLogin = 'owner@example.com';
 const artifactDirectory =
   process.env.INTEROP_ARTIFACT_DIRECTORY ?? '/tmp/opencode';
 
-test('private receiver CSP allows only its own origin and fonts, without arbitrary scripts', async () => {
+test('private receiver CSP allows only its own origin, without arbitrary scripts', async () => {
   const response = await fetch(endpoint, {
     headers: { Host: new URL(origin).host },
   });
   const policy = response.headers.get('Content-Security-Policy')!;
   expect(policy).toContain("script-src 'self';");
   expect(policy).toContain("connect-src 'self';");
-  expect(policy).not.toMatch(
-    /googleapis\.com\/|apis\.google\.com|cloudfunctions|firebase|accounts\.google/,
-  );
+  expect(policy).not.toMatch(/https?:/);
   expect(policy).not.toContain("'unsafe-inline'");
   expect(policy).not.toContain("'unsafe-eval'");
 });
@@ -135,10 +140,12 @@ test('an unreadable dashboard file returns a server error and the receiver keeps
   await chmod(join(web, 'locked.js'), 0o000);
   await stop();
   await start({}, web);
+  const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
+  onTestFinished(() => diagnostic.mockRestore());
   const locked = await new Promise<{ status: number; body: string }>(
     (resolve, reject) => {
       const request = httpRequest(
-        `${endpoint}/locked.js`,
+        `${endpoint}/locked.js?browserId=private`,
         { headers: { Host: new URL(origin).host } },
         (response) => {
           const chunks: Buffer[] = [];
@@ -160,7 +167,36 @@ test('an unreadable dashboard file returns a server error and the receiver keeps
   expect(JSON.parse(locked.body)).toEqual({
     error: 'Mirroring operation failed',
   });
+  expect(diagnostic).toHaveBeenCalledExactlyOnceWith(
+    expect.stringMatching(/^GET \/locked\.js failed: EACCES/),
+  );
+  // A refusal is an answer, not a failure.
+  expect((await call('/session?browserId=', undefined, null)).status).toBe(401);
+  expect(diagnostic).toHaveBeenCalledOnce();
   expect((await call('/session?browserId=')).status).toBe(200);
+});
+
+test('an upload cut off by its phone is not logged as a failure', async () => {
+  const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
+  onTestFinished(() => diagnostic.mockRestore());
+  const upload = httpRequest(`${endpoint}/api/mirroring/records`, {
+    method: 'POST',
+    headers: {
+      host: new URL(origin).host,
+      'tailscale-user-login': token,
+      'content-type': 'application/json',
+      'content-length': '1000',
+    },
+  });
+  upload.on('error', () => {});
+  const received = once(receiver.server, 'request');
+  upload.flushHeaders();
+  const [, response] = await received;
+  const closed = once(response, 'close');
+  upload.destroy();
+  await closed;
+  await new Promise((settle) => setTimeout(settle, 50));
+  expect(diagnostic).not.toHaveBeenCalled();
 });
 
 test('the page and the session name the same dashboard, which changes only with its files', async () => {
@@ -602,7 +638,6 @@ test('signed destruction works without account credentials, survives retries and
     '/revocations',
     '/records',
     '/snapshots',
-    '/cleanup',
     '/pairings',
     '/confirmations',
   ]) {
@@ -760,7 +795,6 @@ test('the owner’s Tailscale login is required on every owner route and any oth
     owner,
     phone: null,
     recipients: [],
-    captureAvailable: true,
   });
   expect(JSON.stringify(valid.body)).not.toContain(ownerLogin);
 });
@@ -933,7 +967,7 @@ test('Phone command enrollment preserves shape, key, signature and context rejec
 });
 
 test('Phone commands distinguish missing enrollment from invalid signatures and collapse signed-payload errors', async () => {
-  const paths = ['/approvals', '/records', '/snapshots', '/cleanup'];
+  const paths = ['/approvals', '/records', '/snapshots'];
   const invalid = { jws: 'invalid' };
   for (const path of paths)
     expect(await call(path, invalid)).toMatchObject({
@@ -1079,7 +1113,6 @@ test('Phone command notifications preserve context, metadata and encrypted-envel
     state: 'synced',
     records: [],
   };
-  const cleanup = { ...context, type: 'notification-cleanup', before: 0 };
   const reference = { id: record.id, hash: 'a'.repeat(64) };
   const cases: [string, unknown, number, string][] = [
     [
@@ -1171,24 +1204,6 @@ test('Phone command notifications preserve context, metadata and encrypted-envel
       { ...snapshot, records: [{ ...reference, revision: 2 }] },
       400,
       'Unique encrypted record reference required',
-    ],
-    [
-      '/cleanup',
-      { ...cleanup, before: -1 },
-      400,
-      'Server-time cleanup cutoff required',
-    ],
-    [
-      '/cleanup',
-      { ...cleanup, extra: true, before: -1 },
-      400,
-      'Bounded notification context required',
-    ],
-    [
-      '/cleanup',
-      { ...cleanup, type: 'notification-snapshot' },
-      409,
-      'Wrong notification context',
     ],
   ];
   for (const [path, command, status, error] of cases)
@@ -1912,20 +1927,9 @@ test('incremental manifests reuse immutable records without writes and expose on
     (await call('/snapshots', { jws: replacementManifest })).body.acceptedAt,
   ).toBe(now - 1000);
   await record('orphan', 6);
-  const startedAt = now;
   now += 60 * 60_000;
-  const cleanup = await phone.sign({
-    ...context,
-    revision: 6,
-    type: 'notification-cleanup',
-    before: startedAt,
-  });
-  expect((await call('/cleanup', { jws: cleanup }, null)).status).toBe(401);
-  expect(
-    (await call('/cleanup', { jws: cleanup }, 'someone@example.com')).status,
-  ).toBe(403);
-  expect((await call('/cleanup', { jws: cleanup })).body.deleted).toBe(1);
-  expect((await call('/cleanup', { jws: cleanup })).body.deleted).toBe(0);
+  expect(receiver.store.maintainNotifications()).toEqual({ deleted: 1 });
+  expect(receiver.store.maintainNotifications()).toEqual({ deleted: 0 });
   const inspection = new DatabaseSync(join(directory, 'receiver.sqlite'), {
     readOnly: true,
   });
@@ -1954,7 +1958,7 @@ test('incremental manifests reuse immutable records without writes and expose on
     ).status,
   ).toBe(409);
   await record('new-orphan', 7);
-  expect((await call('/cleanup', { jws: cleanup })).status).toBe(409);
+  expect(receiver.store.maintainNotifications()).toEqual({ deleted: 0 });
   for (let index = 0; index < 199; index++) await record(`bounded-${index}`, 7);
   const overLimit = await phone.sign({
     ...context,
@@ -1964,18 +1968,6 @@ test('incremental manifests reuse immutable records without writes and expose on
     envelopes: [{ browserId: code.browserId, jwe: encrypted }],
   });
   expect((await call('/records', { jws: overLimit })).status).toBe(413);
-  expect(
-    (
-      await call('/cleanup', {
-        jws: await phone.sign({
-          ...context,
-          revision: 7,
-          type: 'notification-cleanup',
-          before: now,
-        }),
-      })
-    ).status,
-  ).toBe(400);
   const boundedInspection = new DatabaseSync(
     join(directory, 'receiver.sqlite'),
     { readOnly: true },
@@ -2001,7 +1993,6 @@ test('incremental manifests reuse immutable records without writes and expose on
       )
     ).status,
   ).toBe(200);
-  expect((await call('/cleanup', { jws: cleanup })).status).toBe(401);
   const replacedInspection = new DatabaseSync(
     join(directory, 'receiver.sqlite'),
     { readOnly: true },
@@ -3537,8 +3528,8 @@ test('HTTP origin/host/content-type defenses, no-store headers and absent debug/
   expect(valid.headers.get('content-security-policy')).toContain(
     "frame-ancestors 'none'",
   );
-  expect((await call('/cleanup', {})).status).toBe(401);
-  for (const path of ['/publish', '/bootstrap', '/expire'])
+  expect((await call('/snapshots', {})).status).toBe(401);
+  for (const path of ['/publish', '/bootstrap', '/expire', '/cleanup'])
     expect((await call(path, {})).status).toBe(404);
 });
 
@@ -3563,7 +3554,6 @@ test("browser-scoped sessions expose only that browser's recipient entry and pai
     protocol,
     origin,
     owner,
-    captureAvailable: true,
     phone: { installation: phone.installation },
     recipients: [{ browserId: first.browserId }],
     pairing: { requestId: first.requestId, status: 'paired' },

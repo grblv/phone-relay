@@ -16,8 +16,6 @@ import android.widget.ImageView
 import android.widget.ListView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
@@ -51,11 +49,7 @@ class MirroringAppsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_mirroring_apps)
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.mirroring_apps_screen)) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
-        }
+        findViewById<View>(R.id.mirroring_apps_screen).padForSystemBars()
         findViewById<ImageButton>(R.id.mirroring_apps_info).apply {
             imageTintList = ColorStateList.valueOf(getColor(R.color.relay_muted))
             setOnClickListener {

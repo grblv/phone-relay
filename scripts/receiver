@@ -43,7 +43,6 @@ load_settings() {
   RECEIVER_PORT=${RECEIVER_PORT:-3000}
   RECEIVER_SMOKE_PORT=${RECEIVER_SMOKE_PORT:-3100}
   RECEIVER_UNIT=${RECEIVER_UNIT:-phone-relay-receiver-container}
-  RECEIVER_LEGACY_UNIT=${RECEIVER_LEGACY_UNIT:-phone-relay-receiver}
   [[ $RECEIVER_ORIGIN =~ ^https://[a-z0-9.-]+\.ts\.net$ ]] ||
     die "RECEIVER_ORIGIN must be https://<host>.ts.net"
   [[ $RECEIVER_DATA_DIR == /* ]] || die "RECEIVER_DATA_DIR must be absolute"
@@ -54,8 +53,8 @@ load_settings() {
 payload() {
   printf 'export RECEIVER_DATA_DIR=%q RECEIVER_ORIGIN=%q RECEIVER_PORT=%q\n' \
     "$RECEIVER_DATA_DIR" "$RECEIVER_ORIGIN" "$RECEIVER_PORT"
-  printf 'export RECEIVER_SMOKE_PORT=%q RECEIVER_UNIT=%q RECEIVER_LEGACY_UNIT=%q\n' \
-    "$RECEIVER_SMOKE_PORT" "$RECEIVER_UNIT" "$RECEIVER_LEGACY_UNIT"
+  printf 'export RECEIVER_SMOKE_PORT=%q RECEIVER_UNIT=%q\n' \
+    "$RECEIVER_SMOKE_PORT" "$RECEIVER_UNIT"
   if [[ ${1:-} == install ]]; then
     printf 'export RECEIVER_OWNER_ID=%q RECEIVER_OWNER_LOGIN=%q\n' \
       "${RECEIVER_OWNER_ID:-}" "${RECEIVER_OWNER_LOGIN:-}"
@@ -97,8 +96,6 @@ guard_host() {
   [[ $(field podman "$pre") != missing ]] || die "Podman is missing on the host; run install"
   [[ $(field container_config "$pre") != missing ]] ||
     die "container-config.json is missing on the host; run install"
-  [[ $(field legacy_active "$pre") != active && $(field legacy_enabled "$pre") != enabled ]] ||
-    die "$RECEIVER_LEGACY_UNIT.service is active or enabled; it shares port $RECEIVER_PORT and the database"
 }
 
 # Compares two database snapshots: integrity, identity and monotonic counters.

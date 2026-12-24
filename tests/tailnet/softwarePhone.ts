@@ -235,19 +235,6 @@ export async function softwarePhone(
       return { records, snapshot };
     },
 
-    async cleanup(before: number, overrides: Overrides = {}) {
-      return {
-        jws: await sign({
-          ...scope,
-          type: 'notification-cleanup',
-          epoch: receiver().phone()?.epoch ?? 0,
-          revision: receiver().publicationRevision(),
-          before,
-          ...overrides,
-        }),
-      };
-    },
-
     /** Acknowledges texts from browsers that this phone has saved. */
     async collected(ids: string[], overrides: Overrides = {}) {
       return {

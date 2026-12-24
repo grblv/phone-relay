@@ -27,12 +27,14 @@ class MirroringNotificationListener : NotificationListenerService() {
         super.onListenerDisconnected()
     }
 
-    override fun onNotificationPosted(notification: StatusBarNotification) {
-        MirroringRuntime.get(applicationContext).changed()
-    }
+    override fun onNotificationPosted(notification: StatusBarNotification) = changed(notification)
 
-    override fun onNotificationRemoved(notification: StatusBarNotification) {
-        MirroringRuntime.get(applicationContext).changed()
+    override fun onNotificationRemoved(notification: StatusBarNotification) = changed(notification)
+
+    /** An app that is turned off sends nothing, so its notifications don't start a sync either. */
+    private fun changed(notification: StatusBarNotification) {
+        val runtime = MirroringRuntime.get(applicationContext)
+        if (notification.packageName !in runtime.platform.excludedPackages) runtime.changed()
     }
 
     override fun onNotificationRankingUpdate(rankingMap: RankingMap) {

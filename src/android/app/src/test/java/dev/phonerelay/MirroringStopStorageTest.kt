@@ -79,6 +79,9 @@ class MirroringStopStorageTest {
         val waiting = MirroringRetryState(2, 91_000, reason = MirroringReadiness.UNAPPROVED_RECIPIENT)
         AndroidMirroringPlatform(context).retryState = waiting
         assertEquals(waiting, AndroidMirroringPlatform(context).retryState)
+        val failed = MirroringRetryState(3, 92_000, failure = "timeout")
+        AndroidMirroringPlatform(context).retryState = failed
+        assertEquals(failed, AndroidMirroringPlatform(context).retryState)
         context.getSharedPreferences(
             "notification-mirroring",
             Context.MODE_PRIVATE,

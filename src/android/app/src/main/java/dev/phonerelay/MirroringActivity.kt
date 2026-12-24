@@ -2,9 +2,8 @@ package dev.phonerelay
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -24,11 +23,7 @@ class MirroringActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_mirroring)
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.mirroring_screen)) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
-        }
+        findViewById<View>(R.id.mirroring_screen).padForSystemBars()
         runtime = MirroringRuntime.get(applicationContext)
         master =
             findViewById<SettingItem>(R.id.mirroring_master).apply {

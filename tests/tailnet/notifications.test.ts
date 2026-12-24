@@ -87,7 +87,6 @@ test('a late first-sync result cannot show pending after another tab accepted an
         if (path.startsWith('/session'))
           return {
             ...scope,
-            captureAvailable: true,
             phone: {
               installation: phone.installation,
               publicKey: profile.phoneKey,
@@ -181,7 +180,6 @@ test('a newly paired browser awaits its first eligible snapshot instead of faili
       if (path.startsWith('/session'))
         return {
           ...scope,
-          captureAvailable: true,
           phone: {
             installation: phone.installation,
             publicKey: profile.phoneKey,
@@ -327,7 +325,6 @@ test('observed pinned-browser revocation fences an already-running real decrypti
             publicKey: profile.phoneKey,
           },
           recipients,
-          captureAvailable: true,
         } as T;
       return (
         path.startsWith('/snapshots')
@@ -405,7 +402,6 @@ test('verified browser snapshots replace updates, remove records and persist rep
           protocol,
           origin: identity.origin,
           owner: 'owner',
-          captureAvailable: true,
           phone: {
             installation: phone.installation,
             publicKey: profile.phoneKey,

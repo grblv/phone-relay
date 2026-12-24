@@ -55,7 +55,7 @@ leave for the phone behind nine entry points:
   original JWS.
 - `validateNotification(data, context, phone, expectedType)` verifies the enrolled
   phone signature, expected command type, bounded metadata and compact-JWE
-  envelopes, returning the record/snapshot/cleanup command and original JWS.
+  envelopes, returning the record/snapshot command and original JWS.
 - `validateRevocation(data, context, phone)` verifies the enrolled phone signature,
   exact recipient-change context and bounded sequence/epoch, returning the command
   and original JWS. Recipient authority and exact retry receipts remain transactional.
@@ -274,9 +274,8 @@ already has the base, and the unit diff.
 Without `--yes`, every changing command asks for confirmation. Deploying, rolling
 back and pruning change the live receiver.
 
-`deploy` refuses a dirty working tree, an unpushed commit, a missing host
-configuration, and an active or enabled legacy Node unit, which would share port
-3000 and the database. Its steps are:
+`deploy` refuses a dirty working tree, an unpushed commit and a missing host
+configuration. Its steps are:
 
 1. Build the app package from `git archive HEAD` with rootless Podman under
    `nice`/`ionice`, and hash it.
@@ -296,10 +295,9 @@ configuration, and an active or enabled legacy Node unit, which would share port
    loopback and private HTTPS, then compare a second snapshot. A session request
    over loopback carries no login and must get 401. Over private HTTPS, Serve
    attaches the host's own Tailscale login, so it must get the owner's session
-   (200): a 403 means `ownerLogin` is not the host's login. Only a receiver from
-   before Tailscale identity, such as a rollback target, may answer 401. Configuration and
-   phone fingerprints and the file identity must not change and counters must
-   not go backwards; a changed recipient set only warns.
+   (200): a 401 means the login didn't arrive, a 403 that `ownerLogin` is not the
+   host's login. Configuration and phone fingerprints and the file identity must not
+   change and counters must not go backwards; a changed recipient set only warns.
 6. Record the tag in `releases/deployments.log` and print a Markdown evidence
    block for your deployment records: the package's size and
    hash, the base, the host's image ID, file hashes and Node version, and the
@@ -340,9 +338,7 @@ podman run --rm --read-only --cap-drop=all --security-opt no-new-privileges \
 
 The template's unit, installed as
 `~/.config/containers/systemd/phone-relay-receiver-container.container`, generates
-`phone-relay-receiver-container.service`. Its name must differ from the legacy
-Node unit's, because a unit file in `~/.config/systemd/user` overrides a generated
-unit of the same name. Quadlet runs the container inside the service's control
+`phone-relay-receiver-container.service`. Quadlet runs the container inside the service's control
 group, so `MemoryMax=256M` and `CPUQuota=50%` bound the receiver with Podman's
 helpers. `Restart=on-failure` restarts it five seconds after a crash, at most five
 starts in five minutes; a clean stop exits 0 and stays stopped. Generated units

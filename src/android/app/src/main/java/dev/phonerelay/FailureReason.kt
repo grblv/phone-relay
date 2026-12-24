@@ -1,5 +1,6 @@
 package dev.phonerelay
 
+import java.io.IOException
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.CompletionException
@@ -21,6 +22,10 @@ fun failureReason(error: Throwable): String {
     }
     return reasons.distinct().joinToString("\nCaused by: ")
 }
+
+/** What went wrong with a sync, to keep and to show. Any other exception may quote a notification, so only its type is told. */
+internal fun syncFailure(error: Exception): String =
+    if (error is IOException || error is ReceiverOperationRejected) failureReason(error) else error.javaClass.simpleName
 
 internal fun failureCauses(error: Throwable): List<Throwable> {
     val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())

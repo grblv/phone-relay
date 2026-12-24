@@ -4,7 +4,7 @@
 # counters and hashes only: never configuration values, keys or payloads.
 #
 # Environment (set by scripts/receiver): RECEIVER_DATA_DIR, RECEIVER_ORIGIN,
-# RECEIVER_PORT, RECEIVER_SMOKE_PORT, RECEIVER_UNIT, RECEIVER_LEGACY_UNIT.
+# RECEIVER_PORT, RECEIVER_SMOKE_PORT, RECEIVER_UNIT.
 set -euo pipefail
 
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -13,7 +13,6 @@ origin=${RECEIVER_ORIGIN:?}
 port=${RECEIVER_PORT:?}
 smoke_port=${RECEIVER_SMOKE_PORT:?}
 unit=${RECEIVER_UNIT:?}
-legacy=${RECEIVER_LEGACY_UNIT:?}
 host=${origin#https://}
 image_name=localhost/phone-relay-receiver
 container=phone-relay-receiver
@@ -119,9 +118,8 @@ http_checks() {
   code=$(curl -s -m 10 -H "Host: $host" -o /dev/null \
     -w '%{http_code}' "$base/api/mirroring/session?browserId=deploy-check" || true)
   # Loopback carries no Tailscale login, so the session is refused. Through Serve this
-  # host's own login is attached: the owner's receiver answers 200 and the Firebase-era
-  # one 401, while 403 means ownerLogin is not this host's login.
-  if [[ $base == "$origin" && $code != 401 ]]; then
+  # host's own login is attached: 401 means it didn't arrive, 403 that ownerLogin is another.
+  if [[ $base == "$origin" ]]; then
     check owner-session 200 "$code"
   else
     check anonymous-session 401 "$code"
@@ -171,8 +169,6 @@ seed_history() {
 cmd_preflight() {
   local tag=${1:-}
   echo "podman=$(podman --version 2>/dev/null | awk '{print $3}' || echo missing)"
-  echo "legacy_active=$(systemctl --user is-active "$legacy.service" 2>/dev/null || true)"
-  echo "legacy_enabled=$(systemctl --user is-enabled "$legacy.service" 2>/dev/null || true)"
   echo "linger=$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || echo unknown)"
   echo "data_dir=$([[ -d $data ]] && stat -c %a "$data" || echo missing)"
   echo "container_config=$([[ -f $data/container-config.json ]] &&

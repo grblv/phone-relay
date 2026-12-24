@@ -129,7 +129,6 @@ async function fixture() {
     if (path.startsWith('/session'))
       return {
         ...scope,
-        captureAvailable: true,
         phone: {
           installation: phone.installation,
           publicKey: state.profile.phoneKey,

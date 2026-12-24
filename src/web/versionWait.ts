@@ -47,27 +47,20 @@ export function waitForChanges(options: {
   tick?: () => void;
   /** Runs every 3 s and on each resume while visible; true (receiver time was lost) forces a check. */
   lost?: () => boolean;
-  /** A failed check or wait; false stops waiting until the next resume. */
-  failed?: (error: unknown) => boolean | undefined;
   event?: (event: WaitEvent) => void;
   /** Whether to hold no request now; by default while the tab is hidden. */
   paused?: () => boolean;
 }) {
   const paused = options.paused ?? (() => document.hidden);
   let live = true;
-  let halted = false;
   let loop: AbortController | undefined;
-  const fail = (error: unknown) => {
-    if (options.failed?.(error) === false) halted = true;
-    return !halted;
-  };
   const run = async (signal: AbortSignal) => {
     while (!signal.aborted) {
       const startedAt = performance.now();
       try {
         await options.wait(signal);
-      } catch (error) {
-        if (signal.aborted || !fail(error)) break;
+      } catch {
+        // Retried below, unless this wait was ended.
       }
       // Early unchanged answers, errors and bursts of changes never loop faster than this.
       await pause(
@@ -77,7 +70,7 @@ export function waitForChanges(options: {
     }
   };
   const start = () => {
-    if (!live || halted || loop || paused()) return;
+    if (!live || loop || paused()) return;
     const controller = new AbortController();
     loop = controller;
     void run(controller.signal).finally(() => {
@@ -92,14 +85,11 @@ export function waitForChanges(options: {
       return;
     }
     const lost = options.lost?.() ?? false;
-    if (resume) halted = false;
-    if (halted) return;
     if (resume || lost)
       try {
         await options.check();
-      } catch (error) {
+      } catch {
         // The next 3 s beat starts waiting again.
-        if (live) fail(error);
         return;
       }
     start();

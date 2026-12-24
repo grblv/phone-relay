@@ -93,7 +93,6 @@ export type PairingSession = {
   owner: string;
   phone: PhoneIdentity | null;
   recipients: { browserId: string; publicKey: PublicKey }[];
-  captureAvailable: boolean;
   /** Committed snapshot revision; absent from older receivers. */
   snapshotRevision?: number;
   /** The dashboard this receiver serves, as its page's `dashboard-version`; absent from older receivers. */
@@ -250,10 +249,6 @@ export type NotificationDetails = NotificationContext & {
   textKey?: string;
   /** True when the phone can mute an app for a browser; absent from older phones, which can't. */
   mutes?: boolean;
-};
-export type NotificationCleanup = NotificationContext & {
-  type: 'notification-cleanup';
-  before: number;
 };
 export type NotificationContent = NotificationContext & {
   id: string;

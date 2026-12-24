@@ -161,7 +161,6 @@ export function createPairingReceiver(
       owner: config.ownerId,
       phone: store.phone(),
       ...store.browserView(browserId),
-      captureAvailable: true,
       snapshotRevision: store.snapshotRevision(),
       ...(dashboard ? { dashboard } : {}),
       ...(options.build ? { build: options.build } : {}),
@@ -183,7 +182,7 @@ export function createPairingReceiver(
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader(
       'Content-Security-Policy',
-      `default-src 'self'; script-src 'self'; style-src 'self' 'nonce-${styleNonce}' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`,
+      `default-src 'self'; script-src 'self'; style-src 'self' 'nonce-${styleNonce}'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`,
     );
     const json = (value: unknown, status = 200) => {
       response.writeHead(status, { 'Content-Type': 'application/json' });
@@ -242,7 +241,6 @@ export function createPairingReceiver(
             phone: store.phone(),
             recipients: store.recipients(),
             recipientTimes: store.recipientTimes(),
-            captureAvailable: true,
             notificationRevision: store.publicationRevision(),
             snapshotRevision: store.snapshotRevision(),
             serverNow: now(),
@@ -294,27 +292,19 @@ export function createPairingReceiver(
         );
         if (reset)
           return json(store.reset(await validateReset(data, commandContext)));
-        if (
-          route === '/records' ||
-          route === '/snapshots' ||
-          route === '/cleanup'
-        ) {
+        if (route === '/records' || route === '/snapshots') {
           const { command, jws } = await validateNotification(
             data,
             commandContext,
             store.phone(),
             route === '/records'
               ? 'notification-record'
-              : route === '/cleanup'
-                ? 'notification-cleanup'
-                : 'notification-snapshot',
+              : 'notification-snapshot',
           );
           return json(
             command.type === 'notification-record'
               ? store.stageRecord(command, jws)
-              : command.type === 'notification-cleanup'
-                ? store.cleanupNotifications(command)
-                : store.commitSnapshot(command, jws),
+              : store.commitSnapshot(command, jws),
           );
         }
         if (route === '/texts')
@@ -340,7 +330,6 @@ export function createPairingReceiver(
           );
           return json({
             phone: store.enroll(command, token, jws),
-            captureAvailable: true,
             serverNow: now(),
           });
         }
@@ -436,6 +425,12 @@ export function createPairingReceiver(
           : content,
       );
     } catch (error) {
+      // Unexpected, so the answer hides it. No query, headers or body: they may hold private data.
+      // A client that hung up has no answer to wait for, and caused the error itself.
+      if (!(error instanceof PairingError) && !response.destroyed)
+        console.error(
+          `${request.method} ${request.url!.split('?')[0]} failed: ${error instanceof Error ? error.message : error}`,
+        );
       json(
         {
           error:

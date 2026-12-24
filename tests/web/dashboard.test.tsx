@@ -197,7 +197,6 @@ async function openDashboard(loaded: string | null) {
         phone: null,
         recipients: [],
         pairing: null,
-        captureAvailable: true,
         version: `session-${dashboard}`,
         dashboard,
         ...extra,

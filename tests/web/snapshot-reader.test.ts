@@ -31,7 +31,6 @@ function sessionOf(receiver: Receiver): PairingSession {
       publicKey: receiver.browser.profile.phoneKey,
     },
     recipients: [],
-    captureAvailable: true,
     snapshotRevision: receiver.response().revision,
     pairing: null,
     version: 'v1',
