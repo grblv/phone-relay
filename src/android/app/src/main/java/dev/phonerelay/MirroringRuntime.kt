@@ -255,18 +255,23 @@ class MirroringRuntime private constructor(private val context: Context) {
         changed()
     }
 
-    /** The owner is waiting for it, so a push or removal skips the wait between retries. */
+    /** The owner is waiting for a push or removal, so it skips the wait between retries. The last result stays until the next. */
+    private fun ownerAsked() {
+        mirror.ownerAsked()
+        changed()
+    }
+
     suspend fun pushText(
         text: String,
         browserId: String?,
     ) {
         withContext(Dispatchers.IO) { platform.pushText(text, browserId) }
-        syncNow()
+        ownerAsked()
     }
 
     suspend fun removePushedText(id: String) {
         withContext(Dispatchers.IO) { platform.removePushedText(id) }
-        syncNow()
+        ownerAsked()
     }
 
     suspend fun removeReceivedText(id: String) = withContext(Dispatchers.IO) { platform.removeReceivedText(id) }

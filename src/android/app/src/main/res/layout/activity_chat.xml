@@ -60,7 +60,7 @@
             style="@style/Widget.PhoneRelay.Button.Icon"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:contentDescription="@string/home_mirroring_settings"
+            android:contentDescription="@string/mirroring_title"
             android:visibility="gone"
             app:icon="@drawable/ic_settings" />
     </LinearLayout>

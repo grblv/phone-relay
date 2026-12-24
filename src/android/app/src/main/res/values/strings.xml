@@ -32,7 +32,7 @@
     <string name="mirroring_skip_silent_guidance">Leaves out notifications that Android marks Low or Min importance. Changes apply at the next sync.</string>
     <string name="mirroring_unapproved_recipient">Syncing is paused: your receiver lists a browser this phone didn’t approve. Revoke it in Paired browsers.</string>
     <string name="mirroring_payload_too_large">Too many notifications to sync. Leave out some apps in Select apps.</string>
-    <string name="mirroring_title">Notification mirroring</string>
+    <string name="mirroring_title">Settings</string>
     <string name="mirroring_apps">Select apps</string>
     <string name="mirroring_apps_guidance">Apps you turn off are never mirrored, and their notifications leave your browsers at the next sync. New apps start turned on.</string>
     <string name="mirroring_apps_first">Every app starts selected. Turn off the ones you don’t want in your browsers, then allow notification access.</string>
@@ -110,7 +110,7 @@
     <string name="browsers_revoke">Revoke %1$s</string>
     <string name="browsers_unapproved">Your receiver lists a browser this phone didn’t approve. Syncing is paused until you revoke it.</string>
     <string name="browsers_confirm">It stops getting new notifications, but it can’t erase what it already showed or copied.</string>
-    <string name="browsers_guidance">Each browser shows the name you gave it and the start of its browser ID, which its dashboard also shows. Tap a browser to rename it. Add one with Pair a browser in the mirroring settings.</string>
+    <string name="browsers_guidance">Each browser shows the name you gave it and the start of its browser ID, which its dashboard also shows. Tap a browser to rename it. Add one with Pair a browser in Settings.</string>
     <string name="browsers_refresh">Refresh</string>
     <string name="status_tone_ok">OK</string>
     <string name="status_tone_waiting">Waiting</string>
@@ -122,7 +122,6 @@
     <string name="status_spoken">%1$s: %2$s</string>
     <string name="status_details">Show details</string>
     <string name="home_phone_title">Phone connection</string>
-    <string name="home_mirroring_settings">Mirroring settings</string>
     <string name="relay_phone">this phone</string>
     <string name="relay_receiver">receiver</string>
     <string name="relay_browsers">browsers</string>
@@ -160,7 +159,7 @@
     <string name="home_action_open_access">Open notification access</string>
     <string name="home_action_pair">Pair a browser</string>
     <string name="home_action_review_browsers">Review paired browsers</string>
-    <string name="home_action_open_mirroring">Open mirroring settings</string>
+    <string name="home_action_open_mirroring">Open settings</string>
     <string name="home_action_open_phone_connection">Open phone connection settings</string>
     <string name="home_action_sync_now">Sync now</string>
     <string name="phone_connection_not_set_up">Not set up. Set this phone up from the home screen.</string>

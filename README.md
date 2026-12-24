@@ -83,7 +83,7 @@ each step in more detail.
 ### Choose what is sent
 
 Mirroring starts once a browser is paired and the phone has notification access. In the
-app, tap the **Notification mirroring** card to change it:
+app, open **Settings** to change it:
 
 - **Mirror notifications** pauses everything. It clears the dashboard, keeps your browsers
   paired, and stays off until you turn it back on.
@@ -116,7 +116,7 @@ day.
 ### Remove a browser or the phone
 
 **Paired browsers** in the app removes one browser. **Disconnect this phone**, under
-**Mirroring settings** › **Phone connection**, deletes the phone's keys and removes every
+**Settings** › **Phone connection**, deletes the phone's keys and removes every
 browser; to use Phone Relay again, set the phone up again.
 
 ### When nothing arrives
@@ -126,7 +126,7 @@ browser; to use Phone Relay again, set the phone up again.
 - If you force-stopped the app, open it again.
 - If Android won't let you allow notification access, open **Settings → Apps → Phone
   Relay**, then **Allow restricted settings** in the overflow menu.
-- **Send test notification**, in the mirroring settings, shows how far a notification gets.
+- **Send test notification**, in **Settings**, shows how far a notification gets.
 
 Reinstalling the app or clearing its data means setting the phone up again.
 

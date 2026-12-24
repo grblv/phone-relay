@@ -16,6 +16,7 @@
         android:paddingEnd="16dp"
         android:paddingBottom="24dp">
         <TextView
+            android:id="@+id/mirroring_heading"
             style="@style/RelayTitle"
             android:accessibilityHeading="true"
             android:paddingStart="4dp"
@@ -27,7 +28,8 @@
             android:id="@+id/mirroring_status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp" />
+            android:layout_marginTop="18dp"
+            android:visibility="gone" />
 
         <LinearLayout
             style="@style/RelayPanel"
@@ -85,12 +87,14 @@
                 app:settingKind="link"
                 app:settingSubtitle="@string/mirroring_browsers_subtitle"
                 app:settingTitle="@string/browsers_title" />
+            <!-- The blank subtitle holds the row's height until the apps are counted. -->
             <dev.phonerelay.SettingItem
                 style="@style/RelayRow"
                 android:id="@+id/mirroring_apps"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:settingKind="link"
+                app:settingSubtitle="\u0020"
                 app:settingTitle="@string/mirroring_apps" />
         </LinearLayout>
 

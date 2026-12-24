@@ -1,10 +1,13 @@
 package dev.phonerelay
 
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
 import android.provider.Settings
 import android.view.View
@@ -21,6 +24,7 @@ import androidx.work.WorkManager
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.materialswitch.MaterialSwitch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -34,6 +38,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
@@ -53,6 +58,23 @@ class MirroringScreenTest {
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun install(
+        name: String,
+        label: String,
+    ) = shadowOf(context.packageManager).installPackage(
+        PackageInfo().apply {
+            packageName = name
+            applicationInfo =
+                ApplicationInfo().apply {
+                    packageName = name
+                    nonLocalizedLabel = label
+                }
+        },
+    )
+
+    private fun MirroringActivity.appsSubtitle() =
+        findViewById<View>(R.id.mirroring_apps).findViewById<TextView>(R.id.setting_subtitle).text.toString()
 
     private fun sheetReason(): String {
         idle()
@@ -76,7 +98,178 @@ class MirroringScreenTest {
     }
 
     @Test
-    fun theMirroringScreenLeadsWithTheSharedStatusCard() =
+    fun theScreenIsTitledSettings() =
+        withScreen(MirroringActivity::class.java) { activity ->
+            assertEquals("Settings", activity.findViewById<TextView>(R.id.mirroring_heading).text.toString())
+        }
+
+    @Test
+    fun theSettingsShowACardOnlyForAProblemOrAnUnfinishedCleanupOrReset() =
+        withScreen(MirroringActivity::class.java) { activity ->
+            val card = activity.findViewById<View>(R.id.mirroring_status)
+            val quiet =
+                setOf(
+                    MirroringReadiness.SYNCED,
+                    MirroringReadiness.AWAITING_SYNC,
+                    MirroringReadiness.AWAITING_LISTENER,
+                    MirroringReadiness.UNLOCK_REQUIRED,
+                    MirroringReadiness.RECIPIENT_CHANGE_PENDING,
+                    MirroringReadiness.RESETTING,
+                )
+
+            fun cardAfterASync(
+                status: MirroringStatus,
+                reset: PhoneResetStatus = PhoneResetStatus.NONE,
+            ): Boolean {
+                activity.showStatus(MirroringStatus(MirroringReadiness.SYNCED), PhoneResetStatus.NONE)
+                activity.showStatus(status, reset)
+                return card.isShown
+            }
+            for (readiness in MirroringReadiness.entries) {
+                val status = MirroringStatus(readiness, cleanupPending = readiness == MirroringReadiness.CLEANUP_PENDING)
+                assertEquals("$readiness", readiness !in quiet, cardAfterASync(status))
+            }
+            assertTrue(cardAfterASync(MirroringStatus(MirroringReadiness.UNLOCK_REQUIRED, cleanupPending = true)))
+            assertTrue(cardAfterASync(MirroringStatus(MirroringReadiness.RESETTING), PhoneResetStatus.PENDING))
+        }
+
+    @Test
+    fun aCardStaysWhileItsProblemIsRetriedSoTheSettingsDoNotJump() =
+        withScreen(MirroringActivity::class.java) { activity ->
+            val card = activity.findViewById<View>(R.id.mirroring_status)
+
+            fun cardAt(readiness: MirroringReadiness): Boolean {
+                activity.showStatus(MirroringStatus(readiness), PhoneResetStatus.NONE)
+                return card.isShown
+            }
+            assertTrue(cardAt(MirroringReadiness.FAILED))
+            assertTrue(cardAt(MirroringReadiness.AWAITING_SYNC))
+            assertEquals("Syncing…", card.findViewById<TextView>(R.id.status_headline).text.toString())
+            assertFalse(cardAt(MirroringReadiness.SYNCED))
+            assertFalse(cardAt(MirroringReadiness.AWAITING_SYNC))
+        }
+
+    /** Runs [test] with a runtime of this test's own application, which gets its package broadcasts and notification access. */
+    private fun withOwnRuntime(test: (MirroringRuntime) -> Unit) {
+        val instance = MirroringRuntime::class.java.getDeclaredField("instance").apply { isAccessible = true }
+        val shared = instance.get(null)
+        instance.set(null, null)
+        try {
+            test(MirroringRuntime.get(context))
+        } finally {
+            instance.set(null, shared)
+        }
+    }
+
+    /** The settings during a sync that doesn't end: no other pass gets the lock. */
+    private fun whileSyncing(test: (ActivityController<MirroringActivity>) -> Unit) =
+        withOwnRuntime { runtime ->
+            fun allow(listener: String) = Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", listener)
+            allow("${context.packageName}/dev.phonerelay.MirroringNotificationListener")
+            val mutex = NotificationMirroring::class.java.getDeclaredField("mutex").apply { isAccessible = true }
+            val passes = mutex.get(runtime.mirror) as Mutex
+            assertTrue(passes.tryLock())
+            runtime.setEnabled(true)
+            val controller = Robolectric.buildActivity(MirroringActivity::class.java).setup()
+            try {
+                idle()
+                test(controller)
+            } finally {
+                controller.pause().stop().destroy()
+                runtime.setEnabled(false)
+                passes.unlock()
+                allow("")
+                // AndroidX keeps the last list it read for the next test.
+                assertFalse(runtime.platform.hasAccess())
+            }
+        }
+
+    private val MirroringActivity.syncRow get() = findViewById<View>(R.id.mirroring_sync)
+    private val MirroringActivity.syncSubtitle get() = syncRow.findViewById<TextView>(R.id.setting_subtitle)
+
+    private fun MirroringActivity.syncTextAt(
+        readiness: MirroringReadiness,
+        acceptedAt: Long? = null,
+    ): String {
+        showStatus(MirroringStatus(readiness, acceptedAt), PhoneResetStatus.NONE)
+        return syncSubtitle.text.toString()
+    }
+
+    private val syncDescription = "Sends the current notifications again"
+
+    @Test
+    fun syncNowReportsThatSyncInItsOwnRowAndSpeaksIt() =
+        whileSyncing { controller ->
+            val activity = controller.get()
+            assertEquals(syncDescription, activity.syncTextAt(MirroringReadiness.SYNCED))
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, activity.syncSubtitle.accessibilityLiveRegion)
+
+            assertTrue(activity.syncRow.performClick())
+            assertEquals("Syncing…", activity.syncSubtitle.text.toString())
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, activity.syncSubtitle.accessibilityLiveRegion)
+            // Without the time: a sync that found nothing new keeps the earlier one.
+            assertEquals("Synced", activity.syncTextAt(MirroringReadiness.SYNCED, acceptedAt = 1_000))
+            // A later sync is not the one asked for.
+            assertEquals("Synced", activity.syncTextAt(MirroringReadiness.AWAITING_SYNC))
+        }
+
+    @Test
+    fun aFailedSyncNowIsReportedOnTheCardAndALaterSyncIsNotItsAnswer() =
+        whileSyncing { controller ->
+            val activity = controller.get()
+            val card = activity.findViewById<View>(R.id.mirroring_status)
+            activity.syncTextAt(MirroringReadiness.SYNCED)
+            assertTrue(activity.syncRow.performClick())
+            assertEquals(syncDescription, activity.syncTextAt(MirroringReadiness.FAILED))
+            assertTrue(card.isShown)
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, activity.syncSubtitle.accessibilityLiveRegion)
+            assertEquals(syncDescription, activity.syncTextAt(MirroringReadiness.SYNCED))
+
+            // Asked for while the card is there, the sync shows on the card, and its success in the row.
+            activity.syncTextAt(MirroringReadiness.FAILED)
+            assertTrue(activity.syncRow.performClick())
+            assertTrue(card.isShown)
+            assertEquals("Syncing…", card.findViewById<TextView>(R.id.status_headline).text.toString())
+            assertEquals(syncDescription, activity.syncSubtitle.text.toString())
+            assertEquals("Synced", activity.syncTextAt(MirroringReadiness.SYNCED))
+            assertFalse(card.isShown)
+        }
+
+    @Test
+    fun settingsThatAndroidClosedAndRestoredDoNotReportAnEarlierSyncNow() =
+        whileSyncing { controller ->
+            controller.get().syncTextAt(MirroringReadiness.SYNCED)
+            assertTrue(controller.get().syncRow.performClick())
+            // Android 8 saves the state before it stops the screen.
+            val state = Bundle()
+            controller.saveInstanceState(state)
+            val restored = Robolectric.buildActivity(MirroringActivity::class.java).setup(state)
+            try {
+                idle()
+                assertEquals(syncDescription, restored.get().syncSubtitle.text.toString())
+            } finally {
+                restored.pause().stop().destroy()
+            }
+        }
+
+    @Test
+    fun rotatingThePhoneKeepsTheSyncRequestAndLeavingTheSettingsClearsIt() =
+        whileSyncing { controller ->
+            controller.get().syncTextAt(MirroringReadiness.SYNCED)
+            assertTrue(controller.get().syncRow.performClick())
+            controller.recreate()
+            idle()
+            assertEquals("Syncing…", controller.get().syncSubtitle.text.toString())
+
+            controller.pause().stop()
+            assertEquals(syncDescription, controller.get().syncSubtitle.text.toString())
+            controller.start().resume()
+            idle()
+            assertEquals(syncDescription, controller.get().syncSubtitle.text.toString())
+        }
+
+    @Test
+    fun anUnpairedPhoneShowsItsCardAboveTheSettings() =
         withScreen(MirroringActivity::class.java) { activity ->
             val card = activity.findViewById<StatusCard>(R.id.mirroring_status)
             assertEquals(
@@ -191,20 +384,85 @@ class MirroringScreenTest {
         withScreen(MirroringActivity::class.java) { activity ->
             val runtime = MirroringRuntime.get(context)
             val apps = listOf("com.example.a", "com.example.b", "com.example.c")
+            apps.forEach { install(it, it) }
 
-            fun subtitle(): String {
-                idle()
-                return activity.findViewById<View>(R.id.mirroring_apps).findViewById<TextView>(R.id.setting_subtitle).text.toString()
-            }
+            fun awaitSubtitle(expected: String) = waitFor(expected) { activity.appsSubtitle() == expected }
             try {
-                assertEquals("All apps selected", subtitle())
+                awaitSubtitle("All apps selected")
                 runBlocking { runtime.mute(apps[0]) }
-                assertEquals("1 app muted", subtitle())
+                awaitSubtitle("1 app muted")
                 runBlocking { apps.forEach { runtime.mute(it) } }
-                assertEquals("3 apps muted", subtitle())
+                awaitSubtitle("3 apps muted")
             } finally {
                 runtime.setAppsSelected(apps, true)
             }
+        }
+
+    @Test
+    fun theAppsRowLeavesOutMutedAppsThatAreNoLongerInstalled() {
+        val runtime = MirroringRuntime.get(context)
+        val apps = listOf("com.example.a", "com.example.gone")
+        install(apps[0], "A")
+        runtime.setAppsSelected(apps, false)
+        try {
+            withScreen(MirroringActivity::class.java) { activity ->
+                waitFor("the muted apps") { activity.appsSubtitle() == "1 app muted" }
+            }
+        } finally {
+            runtime.setAppsSelected(apps, true)
+        }
+    }
+
+    @Test
+    fun mutedAppsLeadTheListAndAppsKeepTheirPlaceUntilTheScreenIsOpenedAgain() {
+        val names = listOf("Alpha", "Bravo", "Charlie", "Delta", "Echo")
+        names.forEach { install("com.example.$it", it) }
+        val runtime = MirroringRuntime.get(context)
+
+        fun MirroringAppsActivity.names(): List<String> {
+            val list = findViewById<ListView>(R.id.mirroring_apps_list)
+            waitFor("the app list") { list.isEnabled }
+            return (0 until list.adapter.count).map { list.adapter.getItem(it).toString().substringBefore('\n') }.filter { it in names }
+        }
+        runtime.setAppSelected("com.example.Delta", false)
+        val screen = Robolectric.buildActivity(MirroringAppsActivity::class.java).setup()
+        try {
+            val opened = listOf("Delta", "Alpha", "Bravo", "Charlie", "Echo")
+            assertEquals(opened, screen.get().names())
+            runtime.setAppSelected("com.example.Charlie", false)
+            runtime.setAppSelected("com.example.Delta", true)
+            screen.pause().resume()
+            assertEquals(opened, screen.get().names())
+            screen.recreate()
+            assertEquals(opened, screen.get().names())
+            withScreen(MirroringAppsActivity::class.java) { again ->
+                assertEquals(listOf("Charlie", "Alpha", "Bravo", "Delta", "Echo"), again.names())
+            }
+        } finally {
+            screen.pause().stop().destroy()
+            runtime.setAppsSelected(names.map { "com.example.$it" }, true)
+        }
+    }
+
+    @Test
+    fun theAppsRowFollowsAnUninstallWhileTheSettingsAreOpen() =
+        withOwnRuntime { runtime ->
+            val apps = listOf("com.example.a", "com.example.b")
+            apps.forEach { install(it, it) }
+            runtime.setAppsSelected(apps, false)
+            withScreen(MirroringActivity::class.java) { activity ->
+                waitFor("both apps") { activity.appsSubtitle() == "2 apps muted" }
+                shadowOf(context.packageManager).deletePackage(apps[0])
+                context.sendBroadcast(Intent(Intent.ACTION_PACKAGE_REMOVED, Uri.parse("package:${apps[0]}")))
+                waitFor("the app that is left") { activity.appsSubtitle() == "1 app muted" }
+            }
+        }
+
+    @Test
+    fun theAppsRowHasItsFullHeightBeforeTheAppsAreCounted() =
+        withScreen(MirroringActivity::class.java) { activity ->
+            val row = activity.layoutInflater.inflate(R.layout.activity_mirroring, null).findViewById<View>(R.id.mirroring_apps)
+            assertEquals(View.VISIBLE, row.findViewById<View>(R.id.setting_subtitle).visibility)
         }
 
     @Test
@@ -239,18 +497,7 @@ class MirroringScreenTest {
     @Test
     fun appSelectionSearchesAndSelectsOrDeselectsOnlyTheShownApps() {
         val synthetic = mapOf("com.example.camera" to "Camera", "com.example.calendar" to "Calendar", "com.example.maps" to "Maps")
-        for ((name, label) in synthetic) {
-            shadowOf(context.packageManager).installPackage(
-                PackageInfo().apply {
-                    packageName = name
-                    applicationInfo =
-                        ApplicationInfo().apply {
-                            packageName = name
-                            nonLocalizedLabel = label
-                        }
-                },
-            )
-        }
+        for ((name, label) in synthetic) install(name, label)
         shadowOf(context.packageManager).setApplicationIcon("com.example.camera", ColorDrawable(Color.GREEN))
         val runtime = MirroringRuntime.get(context)
         withScreen(MirroringAppsActivity::class.java) { activity ->

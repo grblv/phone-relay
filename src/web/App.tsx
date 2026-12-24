@@ -222,7 +222,9 @@ const Centre = styled.main({
 });
 const SettingsPanel = styled(DialogPanel)({
   display: 'block',
-  width: 540,
+  // Chromium applies the dialog's centring to a block's children too.
+  justifyItems: 'normal',
+  width: 'min(640px, calc(100vw - 32px))',
   maxHeight: 'calc(100vh - 48px)',
   overflowY: 'auto',
   padding: '12px 10px 14px',

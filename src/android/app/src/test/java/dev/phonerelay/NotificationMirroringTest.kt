@@ -531,6 +531,69 @@ class NotificationMirroringTest {
         }
 
     @Test
+    fun syncNowReplacesEveryResultAndLiftedWaitWithSyncingAtOnce() =
+        runBlocking {
+            val answers =
+                mapOf<MirroringReadiness, Platform.() -> Unit>(
+                    MirroringReadiness.SYNCED to {},
+                    MirroringReadiness.FAILED to { failure = ReceiverOperationRejected(500) },
+                    MirroringReadiness.CREDENTIALS_REJECTED to { failure = ReceiverOperationRejected(401, loginRefused = true) },
+                    MirroringReadiness.PAYLOAD_TOO_LARGE to { failure = NotificationCapacityException() },
+                    MirroringReadiness.UNAPPROVED_RECIPIENT to { failure = UnapprovedRecipientException() },
+                    MirroringReadiness.UNLOCK_REQUIRED to { storageAvailable = false },
+                    MirroringReadiness.AWAITING_LISTENER to { connected = false },
+                )
+            for ((readiness, cause) in answers) {
+                val platform = Platform()
+                platform.enabled = true
+                platform.cause()
+                val mirror = NotificationMirroring(platform)
+                mirror.sourceChanged()
+                assertEquals(readiness, mirror.status.value.readiness)
+                mirror.syncNow()
+                assertEquals("$readiness", MirroringReadiness.AWAITING_SYNC, mirror.status.value.readiness)
+                // What still applies comes back.
+                mirror.sourceChanged()
+                assertEquals(readiness, mirror.status.value.readiness)
+            }
+        }
+
+    @Test
+    fun syncNowDoesNotClaimToSyncWhatCannotSync() =
+        runBlocking {
+            val blocked =
+                mapOf<MirroringReadiness, Platform.() -> Unit>(
+                    MirroringReadiness.STOPPED to { enabled = false },
+                    MirroringReadiness.ACCESS_REQUIRED to { access = false },
+                    MirroringReadiness.PAIRING_REQUIRED to { paired = false },
+                    MirroringReadiness.RESETTING to { resetFinished = false },
+                    MirroringReadiness.UNLOCK_REQUIRED to {
+                        enabled = false
+                        storageAvailable = false
+                    },
+                )
+            for ((readiness, cause) in blocked) {
+                val platform = Platform()
+                platform.enabled = true
+                platform.cause()
+                val mirror = NotificationMirroring(platform)
+                mirror.sourceChanged()
+                assertEquals(readiness, mirror.status.value.readiness)
+                mirror.syncNow()
+                assertEquals(readiness, mirror.status.value.readiness)
+            }
+        }
+
+    @Test
+    fun aRestartedAppSaysThatMirroringIsOffOnlyWhenItIs() {
+        val platform = Platform()
+        platform.enabled = true
+        assertEquals(MirroringReadiness.AWAITING_SYNC, NotificationMirroring(platform).status.value.readiness)
+        platform.enabled = false
+        assertEquals(MirroringReadiness.STOPPED, NotificationMirroring(platform).status.value.readiness)
+    }
+
+    @Test
     fun syncNowAndRecipientChangesLiftTheBackoffWait() =
         runBlocking {
             val platform = Platform()

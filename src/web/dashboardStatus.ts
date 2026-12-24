@@ -7,7 +7,7 @@ import { clockTime } from './RelativeTime.js';
 import { type Status, type Tone, toneNames } from './StatusLine.js';
 
 const about =
-  'This shows what is on your phone now. Choose apps in Notification mirroring on the phone. It clears 24 hours after the last successful phone sync.';
+  'This shows what is on your phone now. Choose what is sent in Select apps on the phone. It clears 24 hours after the last successful phone sync.';
 
 function status(headline: string, tone: Tone, reason: string): Status {
   return { headline, tone, details: { reason } };
@@ -66,7 +66,7 @@ export function notificationStatus(
       return status(
         'Waiting for the phone’s first sync',
         'waiting',
-        'Turn on Notification mirroring on the phone and allow notification access.',
+        'Turn on Mirror notifications in Phone Relay’s settings on the phone and allow notification access.',
       );
     case 'stopped':
       return status(

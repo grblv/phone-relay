@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.annotation.StringRes
 
 /**
- * The **Notification mirroring** settings status: the home card's, without an action that opens this screen,
+ * The **Settings** status: the home card's, without an action that opens this screen,
  * and with pending browser cleanup as a note beside any other status.
  */
 internal fun mirroringSettingsStatus(
@@ -19,6 +19,12 @@ internal fun mirroringSettingsStatus(
     } else {
         home.copy(action = action)
     }
+}
+
+/** The muted apps, or the selected ones if those are fewer: a few among hundreds can only be found at the top of the list. */
+internal fun leadingApps(apps: List<MirroringAppSelection>): Set<String> {
+    val (selected, muted) = apps.partition { it.selected }
+    return (if (selected.size < muted.size) selected else muted).map { it.packageName }.toSet()
 }
 
 /** The apps whose name or package contains [query], ignoring case and surrounding spaces; all apps for a blank query. */

@@ -82,7 +82,7 @@ class MirroringSettingsTest {
             val settings = mirroringSettingsStatus(status, PhoneResetStatus.NONE)
             assertEquals(readiness.name, home.headline(context), settings.headline(context))
             assertEquals(readiness.name, home.tone, settings.tone)
-            // This screen is the mirroring settings.
+            // This screen is the settings.
             val expected = home.action.takeUnless { it == HomeAction.OPEN_MIRRORING }
             assertEquals(readiness.name, expected, settings.action)
         }
@@ -119,6 +119,19 @@ class MirroringSettingsTest {
             assertTrue(choice.name, context.getString(shown.details).length > subtitle.length)
         }
         assertFalse(unlockedOnlySwitch(UnlockedOnlyChoice.NOT_ENROLLED, stored = false).enabled)
+    }
+
+    @Test
+    fun theFewerOfTheMutedAndTheSelectedAppsLeadTheListAndTheMutedOnesOnATie() {
+        fun leading(
+            muted: String,
+            selected: String,
+        ) = leadingApps((muted + selected).map { MirroringAppSelection("$it", "App $it", it in selected) }).sorted().joinToString("")
+        assertEquals("ab", leading(muted = "ab", selected = "cde"))
+        assertEquals("de", leading(muted = "abc", selected = "de"))
+        assertEquals("ab", leading(muted = "ab", selected = "cd"))
+        assertEquals("", leading(muted = "", selected = "abc"))
+        assertEquals("", leading(muted = "abc", selected = ""))
     }
 
     @Test

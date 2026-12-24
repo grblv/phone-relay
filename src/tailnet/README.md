@@ -384,7 +384,7 @@ cannot be enabled or disabled: the `[Install]` section enables startup at each
 5. Pairing the first browser turns mirroring on, and nothing is captured before
    notification access. Every app starts selected, so the app shows **Select apps**
    before it asks for access. To add a browser later, use **Pair a browser** in the
-   **Notification mirroring** settings. Publication encrypts to every
+   app's **Settings**. Publication encrypts to every
    approved recipient key, including profiles that were only forgotten locally;
    revoke those under **Paired browsers**. Publication continues while the phone is
    locked unless **Sync only while unlocked** is on or the phone was paired before

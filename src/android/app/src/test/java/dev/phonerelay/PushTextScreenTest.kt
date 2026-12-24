@@ -26,6 +26,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import java.time.Duration
 import javax.crypto.KeyGenerator
 
 @RunWith(RobolectricTestRunner::class)
@@ -107,6 +108,34 @@ class PushTextScreenTest {
         assertEquals(1, screen.rows.childCount)
         assertEquals("Buy milk", screen.rows.getChildAt(0).findViewById<TextView>(R.id.text_body).text.toString())
         assertEquals(listOf("Waiting to sync · All browsers"), screen.subtitles())
+    }
+
+    @Test
+    fun pushingAndRemovingATextRetryAtOnceButKeepTheProblemShownUntilTheNextResult() {
+        val runtime = MirroringRuntime.get(context)
+        val later = System.currentTimeMillis() + 3_600_000
+        val problems =
+            mapOf(
+                MirroringReadiness.FAILED to MirroringRetryState(failures = 3, notBefore = later, failure = "Synthetic failure"),
+                MirroringReadiness.CREDENTIALS_REJECTED to MirroringRetryState(credentialsRejected = true),
+            )
+        for ((readiness, retry) in problems) {
+            fun keepsTheProblem(ask: suspend () -> Unit) {
+                platform.retryState = retry
+                runtime.changed()
+                waitFor("$readiness") {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                    runtime.mirror.status.value.readiness == readiness
+                }
+                val problem = runtime.mirror.status.value
+                runBlocking { ask() }
+                assertEquals(0L, platform.retryState.notBefore)
+                assertFalse(platform.retryState.credentialsRejected)
+                assertEquals(problem, runtime.mirror.status.value)
+            }
+            keepsTheProblem { runtime.pushText("Buy milk", null) }
+            keepsTheProblem { runtime.removePushedText(platform.pushedTexts().single().id) }
+        }
     }
 
     @Test

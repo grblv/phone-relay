@@ -162,6 +162,8 @@
         <item name="android:insetRight">0dp</item>
         <item name="iconTint">@color/relay_muted</item>
         <item name="iconSize">22dp</item>
+        <!-- Centred: the default draws the icon at the start padding. -->
+        <item name="iconGravity">textStart</item>
     </style>
     <style name="Widget.PhoneRelay.Button.Icon.Filled" parent="Widget.Material3.Button.IconButton.Filled">
         <item name="android:insetTop">0dp</item>
@@ -169,6 +171,7 @@
         <item name="android:insetLeft">0dp</item>
         <item name="android:insetRight">0dp</item>
         <item name="iconSize">22dp</item>
+        <item name="iconGravity">textStart</item>
     </style>
     <!-- A drop-down list as a borderless pill, labelled beside it. -->
     <style name="Widget.PhoneRelay.Choice" parent="Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu">

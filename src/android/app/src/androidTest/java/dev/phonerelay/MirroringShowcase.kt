@@ -11,7 +11,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Screenshots of the **Notification mirroring** and **Select apps** screens for review. Runs only on an emulator
+ * Screenshots of the **Settings** and **Select apps** screens for review. Runs only on an emulator
  * and only when asked with `-e mirroringShowcase <name>`. The first captures are the real screen,
  * top and bottom; the others show states through the same mapping functions the app uses. Writes PNGs to the
  * app's files directory and changes no setting.
@@ -50,8 +50,7 @@ class MirroringShowcase {
                 )
             for ((state, shown) in states) {
                 instrumentation.runOnMainSync {
-                    activity.findViewById<StatusCard>(R.id.mirroring_status)
-                        .show(mirroringSettingsStatus(shown.first, PhoneResetStatus.NONE).content(activity) {})
+                    (activity as MirroringActivity).showStatus(shown.first, PhoneResetStatus.NONE)
                     activity.findViewById<TestProgressView>(R.id.mirroring_test_progress).show(testNotificationProgress(shown.second))
                 }
                 scroll(activity, bottom = state != "synced")

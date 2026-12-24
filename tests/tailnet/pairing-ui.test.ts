@@ -164,6 +164,10 @@ async function createFixture() {
         protocol,
         owner: 'test-owner',
         origin,
+        build: {
+          commit: 'c0ffee1'.padEnd(40, '0'),
+          builtAt: '2026-12-24T01:18:00Z',
+        },
         phone: {
           installation: phone.installation,
           publicKey: phone.key,
@@ -770,6 +774,24 @@ test('dashboard typography and themes remain accessible at mobile and desktop si
     .waitFor();
   await openSettings(page);
   expect(await themeControl.textContent()).toContain('Dark');
+  expect(errors).toEqual([]);
+});
+
+test('the version and theme rows fill the settings dialog on one line', async () => {
+  const fixture = await createFixture();
+  const { page, errors } = fixture;
+  await pairRendered(fixture);
+  await openSettings(page);
+  const version = page.getByText('Receiver & dashboard version');
+  await version.waitFor();
+  const theme = settings(page).locator('> div', {
+    has: page.getByRole('combobox', { name: 'Theme', exact: true }),
+  });
+  for (const row of [version, theme]) {
+    const box = (await row.boundingBox())!;
+    expect(box.width).toBe(620);
+    expect(box.height).toBeLessThan(60);
+  }
   expect(errors).toEqual([]);
 });
 

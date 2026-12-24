@@ -44,10 +44,14 @@ class MirroringAppsActivity : ComponentActivity() {
     /** Every installed app, and the ones the search shows. */
     private var apps: List<MirroringAppSelection>? = null
     private var shown = emptyList<MirroringAppSelection>()
+
+    /** The apps at the top, chosen once: the list is read again on every return, and an app just switched must not move. */
+    private var leading: Set<String>? = null
     private var query = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        leading = savedInstanceState?.getStringArrayList(LEADING)?.toSet()
         setContentView(R.layout.activity_mirroring_apps)
         findViewById<View>(R.id.mirroring_apps_screen).padForSystemBars()
         findViewById<ImageButton>(R.id.mirroring_apps_info).apply {
@@ -100,7 +104,9 @@ class MirroringAppsActivity : ComponentActivity() {
                     show()
                     status.setText(R.string.mirroring_apps_loading)
                     try {
-                        apps = withContext(Dispatchers.IO) { runtime.mirror.appSelection() }
+                        val byName = withContext(Dispatchers.IO) { runtime.mirror.appSelection() }
+                        val first = leading ?: leadingApps(byName).also { leading = it }
+                        apps = byName.sortedBy { it.packageName !in first }
                         show()
                         if (setup) next.isEnabled = true else runtime.mirror.appsReviewed()
                     } catch (exception: Exception) {
@@ -111,6 +117,11 @@ class MirroringAppsActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        leading?.let { outState.putStringArrayList(LEADING, ArrayList(it)) }
     }
 
     /** Selects or deselects every app the search shows, in one saved change. */
@@ -150,6 +161,7 @@ class MirroringAppsActivity : ComponentActivity() {
 
     companion object {
         const val SETUP = "setup"
+        private const val LEADING = "leading"
     }
 }
 

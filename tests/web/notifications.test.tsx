@@ -333,7 +333,7 @@ test('a browser can mute an app but not turn one on, and offline rendering does 
   );
   await user.click(screen.getByRole('button', { name: /details$/ }));
   expect(
-    screen.getByText(/Choose apps in Notification mirroring on the phone/),
+    screen.getByText(/Choose what is sent in Select apps on the phone/),
   ).toBeInTheDocument();
   expect(apps()).toEqual(['Synthetic non-launcher app', 'Phone Relay']);
   // The phone may have excluded both apps, but no verified snapshot reached this browser.

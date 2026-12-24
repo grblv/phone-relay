@@ -42,8 +42,8 @@
 
 ### Changes
 
-- The home screen holds the Push text field, its texts and a Mirroring settings row. The
-  Phone connection row moved into Mirroring settings; its problem card still shows on home.
+- The home screen holds the Push text field and its texts. The icon at its top opens
+  **Settings**, which now has the Phone connection row; its problem card still shows on home.
 
 ## 0.1.0 (2026-12-17)
 

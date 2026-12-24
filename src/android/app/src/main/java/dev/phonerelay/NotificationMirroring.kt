@@ -214,11 +214,23 @@ interface MirroringPlatform {
 private val BACKOFF_READINESS =
     setOf(MirroringReadiness.FAILED, MirroringReadiness.UNAPPROVED_RECIPIENT, MirroringReadiness.RECIPIENT_CHANGE_PENDING)
 
+/** The results and waits that a new sync answers again. */
+private val ANSWERED_BY_SYNC =
+    setOf(
+        MirroringReadiness.SYNCED,
+        MirroringReadiness.FAILED,
+        MirroringReadiness.CREDENTIALS_REJECTED,
+        MirroringReadiness.PAYLOAD_TOO_LARGE,
+        MirroringReadiness.UNAPPROVED_RECIPIENT,
+        MirroringReadiness.UNLOCK_REQUIRED,
+        MirroringReadiness.AWAITING_LISTENER,
+    )
+
 /** Current-state observation and truthful acknowledgement behind one native seam. */
 class NotificationMirroring(private val platform: MirroringPlatform) {
     /** Why mirroring does not run while the switch is not on. */
     private val notRunning get() = if (platform.undecided) MirroringReadiness.PAIRING_REQUIRED else MirroringReadiness.STOPPED
-    private val mutableStatus = MutableStateFlow(MirroringStatus(notRunning))
+    private val mutableStatus = MutableStateFlow(MirroringStatus(if (platform.enabled) MirroringReadiness.AWAITING_SYNC else notRunning))
     val status: StateFlow<MirroringStatus> = mutableStatus
     private val mutableTestStatus = MutableStateFlow(TestNotificationStatus(TestNotificationStage.IDLE))
     val testStatus: StateFlow<TestNotificationStatus> = mutableTestStatus
@@ -354,10 +366,16 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
         if (platform.enabled && !platform.hasAccess()) observationChanged()
     }
 
-    /** The owner's own retry skips the backoff wait and lifts a refused Tailscale login, which only they can fix. */
-    fun syncNow() {
+    /** The owner's own request skips the backoff wait and lifts a refused Tailscale login, which only they can fix. */
+    fun ownerAsked() {
         retryNow()
-        if (status.value.readiness == MirroringReadiness.CREDENTIALS_REJECTED) authorizationChanged()
+        if (platform.retryState.credentialsRejected) platform.retryState = platform.retryState.copy(credentialsRejected = false)
+    }
+
+    /** As [ownerAsked], and says at once that it syncs: the last result is no answer to this request. */
+    fun syncNow() {
+        ownerAsked()
+        if (platform.enabled && status.value.readiness in ANSWERED_BY_SYNC) updateStatus(MirroringReadiness.AWAITING_SYNC)
     }
 
     /** The owner did something that needs a sync, so it skips the wait. Failures still count toward the next backoff. */
@@ -406,8 +424,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
     fun authorizationChanged() {
         generation++
         authorityGeneration++
-        retryNow()
-        if (platform.retryState.credentialsRejected) platform.retryState = platform.retryState.copy(credentialsRejected = false)
+        ownerAsked()
         updateStatus(if (platform.resetFinished()) MirroringReadiness.AWAITING_SYNC else MirroringReadiness.RESETTING)
     }
 

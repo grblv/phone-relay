@@ -38,7 +38,7 @@ internal fun publicationAllowed(
     signsWhileLocked: () -> Boolean,
 ): Boolean = userUnlocked && (!deviceLocked || !syncOnlyWhileUnlocked && signsWhileLocked())
 
-/** Android observation, Keystore and HTTPS are hidden from the mirroring screen. */
+/** Android observation, Keystore and HTTPS are hidden from the screens. */
 class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform {
     private val settings = context.getSharedPreferences("notification-mirroring", Context.MODE_PRIVATE)
     private val reset = PhoneResetStore(context)

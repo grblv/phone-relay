@@ -4,24 +4,29 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** **Notification mirroring** settings: the shared status card, then each setting as a one-line row. */
+/** **Settings**: a card for a problem or something unfinished, then each setting as a one-line row. */
 class MirroringActivity : ComponentActivity() {
     private lateinit var runtime: MirroringRuntime
     private lateinit var master: SettingItem
     private lateinit var unlockedOnly: SettingItem
     private var unlockedOnlyRead: Job? = null
+    private var syncAsked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        syncAsked = savedInstanceState?.getBoolean(SYNC_ASKED) == true
         setContentView(R.layout.activity_mirroring)
         findViewById<View>(R.id.mirroring_screen).padForSystemBars()
         runtime = MirroringRuntime.get(applicationContext)
@@ -48,16 +53,19 @@ class MirroringActivity : ComponentActivity() {
         findViewById<SettingItem>(R.id.mirroring_phone).setOnClickListener {
             startActivity(Intent(this, PhoneConnectionActivity::class.java))
         }
-        findViewById<SettingItem>(R.id.mirroring_sync).setOnClickListener { run(HomeAction.SYNC_NOW) }
+        syncRow().setOnClickListener {
+            syncAsked = true
+            run(HomeAction.SYNC_NOW)
+            showStatus(runtime.mirror.status.value, AndroidPhoneSecurityReset.get(applicationContext).status.value)
+        }
         findViewById<SettingItem>(R.id.mirroring_test).apply {
             setDetails(StatusDetails(getString(R.string.mirroring_test_guidance)))
             setOnClickListener { runtime.sendTestNotification() }
         }
-        val status = findViewById<StatusCard>(R.id.mirroring_status)
         val progress = findViewById<TestProgressView>(R.id.mirroring_test_progress)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch { runtime.muteVersion.collect { showApps() } }
+                launch { combine(runtime.muteVersion, runtime.inventoryVersion) { _, _ -> }.collectLatest { showApps() } }
                 combine(
                     runtime.mirror.status,
                     AndroidPhoneSecurityReset.get(applicationContext).status,
@@ -65,7 +73,7 @@ class MirroringActivity : ComponentActivity() {
                 ) { state, reset, test -> Triple(state, reset, test) }.collect { (state, reset, test) ->
                     master.isEnabled = reset in setOf(PhoneResetStatus.NONE, PhoneResetStatus.UNAVAILABLE)
                     master.setChecked(runtime.platform.switchedOn)
-                    status.show(mirroringSettingsStatus(state, reset).content(this@MirroringActivity, run = ::run))
+                    showStatus(state, reset)
                     progress.show(testNotificationProgress(test))
                 }
             }
@@ -75,22 +83,69 @@ class MirroringActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         runtime.changed()
-        // Access and app selection change on other screens.
+        // Access changes on another screen.
         findViewById<SettingItem>(R.id.mirroring_access)
             .setSubtitle(if (runtime.platform.hasAccess()) R.string.mirroring_access_on else R.string.mirroring_access_off)
-        showApps()
         showUnlockedOnly()
     }
 
-    private fun showApps() {
-        val excluded = runtime.platform.excludedPackages.size
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations) return
+        syncAsked = false
+        syncRow().setSubtitle(R.string.mirroring_sync_subtitle)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // Only for a rotation: Android 8 saves this before onStop clears it.
+        outState.putBoolean(SYNC_ASKED, syncAsked && isChangingConfigurations)
+    }
+
+    private fun syncRow() = findViewById<SettingItem>(R.id.mirroring_sync)
+
+    /** The home already says that all is well or in progress; after **Sync now**, its row says so too. */
+    internal fun showStatus(
+        state: MirroringStatus,
+        reset: PhoneResetStatus,
+    ) {
+        val content = mirroringSettingsStatus(state, reset).content(this, run = ::run)
+        val card = findViewById<StatusCard>(R.id.mirroring_status)
+        val unfinished = state.cleanupPending || reset == PhoneResetStatus.PENDING
+        // A card already there also stays for a wait, so retrying a problem doesn't move the settings.
+        card.isVisible = content.tone.isProblem || unfinished || card.isVisible && content.tone == StatusTone.WAITING
+        card.show(content)
+        // The card says what went wrong, and a later sync is not the one asked for.
+        if (content.tone.isProblem) syncAsked = false
+        when {
+            card.isVisible -> syncRow().setSubtitle(R.string.mirroring_sync_subtitle)
+            // Keeps the last result.
+            !syncAsked -> Unit
+            content.tone == StatusTone.OK -> {
+                syncAsked = false
+                // Without the time, which stays the earlier one when there was nothing new to send.
+                syncRow().setSubtitle(getString(R.string.home_mirroring_synced_untimed), spoken = true)
+            }
+            else -> syncRow().setSubtitle(content.headline, spoken = true)
+        }
+    }
+
+    private suspend fun showApps() {
+        // An uninstalled app stays muted in case it comes back, but isn't in Select apps.
+        val installed =
+            try {
+                withContext(Dispatchers.IO) { packageManager.getInstalledApplications(0).map { it.packageName } }
+            } catch (exception: Exception) {
+                if (exception is CancellationException) throw exception
+                // Select apps shows this error; the row keeps its last count.
+                return
+            }
+        val muted = installed.intersect(runtime.platform.excludedPackages).size
         findViewById<SettingItem>(R.id.mirroring_apps).setSubtitle(
-            if (excluded == 0) {
-                getString(
-                    R.string.mirroring_apps_all,
-                )
+            if (muted == 0) {
+                getString(R.string.mirroring_apps_all)
             } else {
-                resources.getQuantityString(R.plurals.mirroring_apps_excluded, excluded, excluded)
+                resources.getQuantityString(R.plurals.mirroring_apps_excluded, muted, muted)
             },
         )
     }
@@ -123,5 +178,9 @@ class MirroringActivity : ComponentActivity() {
                 unlockedOnly.setDetails(StatusDetails(getString(shown.details)))
                 if (shown.enabled) unlockedOnly.setOnToggle(runtime::setSyncOnlyWhileUnlocked)
             }
+    }
+
+    private companion object {
+        const val SYNC_ASKED = "sync-asked"
     }
 }
