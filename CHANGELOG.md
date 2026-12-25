@@ -2,25 +2,62 @@
 
 ## Unreleased
 
-### Features
+### 📱 App
 
-- Web links in notifications and in texts waiting for the phone open in a new tab, like
-  links in pushed text.
+#### ✨ Features
+
+- The app has a new look, with pushed texts as a chat.
 - Dismissing a notification in the dashboard removes it from the phone too.
+- Muting an app in the dashboard turns it off in **Select apps**.
 - Pushed texts and dismissals reach the phone while it is locked.
-- The dashboard has a new look, with notifications as cards and pushed texts as a chat.
-- Texts sent from the dashboard stay for 24 hours and say when the phone has them.
-- A notification with a one-time code offers to copy just the code.
+- An arrow flies through the status icon while the app loads, checks or syncs.
 
-### Bug fixes
+#### 🐛 Bug fixes
 
 - The phone offers only paired browsers for pushed texts, not a browser the receiver lists
   under an approved ID with another key.
+- The phone picks up a text from a browser it hasn't listed yet.
+- Turning mirroring off no longer leaves a received text's notification behind.
+- The Push text field takes no typing while a push is in flight.
+- The Push text heading no longer leaves a gap above the field.
+- The phone finishes an interrupted pairing by itself.
+- Setup no longer gets stuck on an old receiver that never answers. **Set up anyway** goes on
+  without it.
+- The phone syncs as soon as the receiver is back after an outage. It could take up to five
+  hours.
+- A failed sync shows its cause on the phone.
+- Notifications from apps that are turned off no longer make the phone sync.
+- After Android restarts the app, it no longer says for a moment that mirroring is off.
+- The number of muted apps no longer includes uninstalled ones.
+
+#### 🔧 Changes
+
+- The home screen holds the Push text field and its texts. The icon at its top opens
+  **Settings**, which now has the Phone connection row; its problem card still shows on home.
+- **Settings** shows a status card only for a problem or something unfinished, and
+  **Sync now** shows its progress and result in its own row.
+- **Select apps** lists the muted apps first, or the selected ones if those are fewer.
+
+### 🖥️ Receiver and dashboard
+
+#### ✨ Features
+
+- The dashboard has a new look, with notifications as cards and pushed texts as a chat.
+- Dismissing a notification in the dashboard removes it from the phone too.
+- **Mute** on a notification turns its app off on the phone.
+- Texts sent from the dashboard stay for 24 hours and say when the phone has them.
+- A notification with a one-time code offers to copy just the code.
+- Web links in notifications and in texts waiting for the phone open in a new tab, like
+  links in pushed text.
+- Pushed texts and dismissals reach the phone while it is locked.
+- An arrow flies through the status icon while the dashboard checks or gets a pairing code,
+  and through the push button until the receiver has the text.
+
+#### 🐛 Bug fixes
+
 - The dashboard shows the receiver's own reason when it refuses a request.
 - A pushed text carries the receiver's time, so a wrong browser clock can't make the phone
   refuse it.
-- The phone picks up a text from a browser it hasn't listed yet.
-- Turning mirroring off no longer leaves a received text's notification behind.
 - Text pushed from the dashboard just after the computer wakes is no longer lost. The
   dashboard asks the receiver for the time first, and keeps the text if that fails.
 - A push from the dashboard that fails keeps the text and gives the reason, and **Dashboard updated** waits while the box holds an unsent text.
@@ -31,25 +68,19 @@
 - A notification that the phone couldn't remove shows its row again.
 - Links leave out a closing curly quote or an ellipsis, and two addresses joined by a comma
   are two links. A text full of brackets no longer freezes the dashboard.
-- The Push text field takes no typing while a push is in flight.
 - An open dashboard no longer says **Paired & synced** while the receiver is down. It gives the
   reason after ten seconds of failed requests, and recovers by itself.
-- The Push text heading no longer leaves a gap above the field.
-- The phone syncs as soon as the receiver is back after an outage. It could take up to five
-  hours.
-- A failed sync shows its cause on the phone.
-- Notifications from apps that are turned off no longer make the phone sync.
 
-### Changes
+#### 🔧 Changes
 
-- The home screen holds the Push text field and its texts. The icon at its top opens
-  **Settings**, which now has the Phone connection row; its problem card still shows on home.
+- The dashboard's settings are wider, so their rows fit on one line.
+- The receiver logs unexpected errors.
 
 ## 0.1.0 (2026-12-17)
 
 First release.
 
-### Features
+### ✨ Features
 
 - Shows the phone's notifications in a private web dashboard on your Tailscale network,
   newest first, with each app's icon, the notification's age, and expanded and grouped

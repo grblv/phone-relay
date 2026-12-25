@@ -75,11 +75,13 @@ class SettingItem
 
         val isChecked: Boolean get() = switch.isChecked
 
-        /** [spoken]: the text answers a tap on this row, so screen readers read it out. */
+        /** [spoken]: the text answers a tap on this row, so screen readers read it out. [loading]: what was asked for is under way. */
         fun setSubtitle(
             text: String?,
             spoken: Boolean = false,
+            loading: Boolean = false,
         ) {
+            subtitle.showIcon(if (loading) StatusTone.WAITING.icon(loading = true) else null)
             subtitle.accessibilityLiveRegion = if (spoken) ACCESSIBILITY_LIVE_REGION_POLITE else ACCESSIBILITY_LIVE_REGION_NONE
             subtitle.setTextIfChanged(text)
             subtitle.visibility = if (text.isNullOrEmpty()) View.GONE else View.VISIBLE

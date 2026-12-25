@@ -16,6 +16,9 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     private lateinit var connection: RegistrationChecker
     private var checkInProgress = false
+
+    /** The owner asked for a check, so it shows; the one at every opening runs unseen. */
+    private var retrying = false
     private var checkFailure: String? = null
     private lateinit var reset: PhoneSecurityReset
 
@@ -28,7 +31,10 @@ class MainActivity : ComponentActivity() {
         if (openGuide()) return
         connection = PhoneRegistration.checker(applicationContext)
         reset = AndroidPhoneSecurityReset.get(applicationContext)
-        chat = ChatPanel(this, savedInstanceState, ::run) { PhoneConnection(connection.status.value, checkFailure) }
+        chat =
+            ChatPanel(this, savedInstanceState, ::run) {
+                PhoneConnection(if (retrying) ConnectionStatus.Unregistered else connection.status.value, checkFailure, retrying)
+            }
         findViewById<View>(R.id.home_mirroring_settings).apply {
             isVisible = true
             setOnClickListener { run(HomeAction.OPEN_MIRRORING) }
@@ -82,7 +88,9 @@ class MainActivity : ComponentActivity() {
             HomeAction.SET_UP_AGAIN -> confirmSetUpAgain()
             HomeAction.RETRY_CONNECTION -> {
                 checkFailure = null
+                retrying = true
                 checkConnection()
+                chat.render()
             }
             HomeAction.OPEN_PHONE_CONNECTION -> startActivity(Intent(this, PhoneConnectionActivity::class.java))
             else -> runMirroringAction(action)
@@ -101,6 +109,7 @@ class MainActivity : ComponentActivity() {
                 checkFailure = getString(R.string.connection_failed, failureReason(exception))
             } finally {
                 checkInProgress = false
+                retrying = false
                 chat.render()
             }
         }

@@ -1,3 +1,4 @@
+import { keyframes } from '@emotion/react';
 import styled from '@emotion/styled';
 import * as Select from '@radix-ui/react-select';
 import * as Tooltip from '@radix-ui/react-tooltip';
@@ -62,6 +63,22 @@ export function Icon({ path, size = 18 }: { path: ReactNode; size?: number }) {
     </svg>
   );
 }
+
+export const lessMotion = '@media (prefers-reduced-motion: reduce)';
+
+/** The logo's arrow in flight: in, a short rest, and out on the other side. */
+export const flight = (from: string, to: string) =>
+  keyframes({
+    '0%': {
+      transform: from,
+      animationTimingFunction: 'cubic-bezier(0.1, 0.7, 0.3, 1)',
+    },
+    '45%, 58%': {
+      transform: 'none',
+      animationTimingFunction: 'cubic-bezier(0.6, 0, 0.9, 0.4)',
+    },
+    '100%': { transform: to },
+  });
 
 export const Alert = styled.p({
   margin: 0,

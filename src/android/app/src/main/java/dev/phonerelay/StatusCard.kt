@@ -1,11 +1,14 @@
 package dev.phonerelay
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.ColorStateList
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.Drawable
 import android.text.format.DateFormat
 import android.util.AttributeSet
 import android.view.LayoutInflater
@@ -43,12 +46,16 @@ class StatusAction(val label: String, val run: () -> Unit)
 /** The reason, the fix if there is one, and a way to the section's settings screen when that is not the fix. */
 class StatusDetails(val reason: String, val action: StatusAction? = null, val settings: StatusAction? = null)
 
-/** A headline of at most 40 characters and a subtitle of at most 80; longer text belongs in [details]. */
+/**
+ * A headline of at most 40 characters and a subtitle of at most 80; longer text belongs in [details]. The icon
+ * moves while [loading]: something is under way right now, unlike a wait for the owner or another device.
+ */
 class StatusContent(
     val headline: String,
     val tone: StatusTone,
     val subtitle: String? = null,
     val details: StatusDetails? = null,
+    val loading: Boolean = false,
 )
 
 /**
@@ -87,7 +94,7 @@ class StatusCard
             if (previous == null || previous.headline != content.headline || previous.tone != content.tone) changedAt = clock()
             shown = content
             val color = ContextCompat.getColor(context, content.tone.color)
-            icon.setImageResource(content.tone.icon)
+            icon.showTone(content.tone, content.loading)
             icon.imageTintList = ColorStateList.valueOf(color)
             headline.text = content.headline
             headline.setTextColor(color)
@@ -110,6 +117,41 @@ class StatusCard
             ViewCompat.setStateDescription(this, context.getString(content.tone.label))
         }
     }
+
+/** The tone's icon or, while loading, the arrow in flight. With Android's animations off, the tone's icon stays. */
+@DrawableRes
+internal fun StatusTone.icon(loading: Boolean): Int = if (loading && ValueAnimator.areAnimatorsEnabled()) R.drawable.ic_loading else icon
+
+/** Starts an icon that moves. Tinting an icon copies it once, and an arrow started before that would fly unseen in the original. */
+internal fun Drawable?.startMoving() {
+    (this?.mutate() as? Animatable)?.start()
+}
+
+/** Whether this view still has to show [icon], which then counts as shown. Set again, the arrow would start over. */
+internal fun View.needsIcon(
+    @DrawableRes icon: Int?,
+): Boolean = (tag != icon).also { tag = icon }
+
+internal fun ImageView.showTone(
+    tone: StatusTone,
+    loading: Boolean,
+) {
+    val resource = tone.icon(loading)
+    if (!needsIcon(resource)) return
+    setImageResource(resource)
+    drawable.startMoving()
+}
+
+/** A small icon before the text, or none. */
+internal fun TextView.showIcon(
+    @DrawableRes resource: Int?,
+) {
+    if (!needsIcon(resource)) return
+    val size = (16 * resources.displayMetrics.density).toInt()
+    val icon = resource?.let(context::getDrawable)?.apply { setBounds(0, 0, size, size) }
+    setCompoundDrawablesRelative(icon, null, null, null)
+    icon.startMoving()
+}
 
 /** Screen readers say "Double-tap to show details" instead of a bare "activate". */
 internal fun View.saysDetails(opens: Boolean) =

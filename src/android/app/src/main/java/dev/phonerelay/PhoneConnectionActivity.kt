@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -17,6 +18,9 @@ import kotlinx.coroutines.withContext
 class PhoneConnectionActivity : ComponentActivity() {
     private lateinit var connection: RegistrationChecker
     private var disconnecting = false
+
+    /** The owner asked for a check, and it runs. */
+    private var checking = false
     private var checkFailure: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,6 +42,9 @@ class PhoneConnectionActivity : ComponentActivity() {
             HomeAction.SET_UP_AGAIN -> confirmSetUpAgain()
             HomeAction.RETRY_CONNECTION ->
                 lifecycleScope.launch {
+                    checking = true
+                    checkFailure = null
+                    render()
                     checkFailure =
                         try {
                             PhoneRegistration.checkForeground(applicationContext, ConnectionCheck.APP_OPEN)
@@ -46,6 +53,7 @@ class PhoneConnectionActivity : ComponentActivity() {
                             if (exception is CancellationException) throw exception
                             getString(R.string.connection_failed, failureReason(exception))
                         }
+                    checking = false
                     render()
                 }
             // phoneConnectionStatus never offers these.
@@ -61,8 +69,9 @@ class PhoneConnectionActivity : ComponentActivity() {
     }
 
     private fun render() {
+        val status = if (checking) ConnectionStatus.Unregistered else connection.status.value
         findViewById<StatusCard>(R.id.phone_connection_status)
-            .show(phoneConnectionStatus(connection.status.value, checkFailure).content(this, run = ::run))
+            .show(phoneConnectionStatus(status, checkFailure).content(this, run = ::run))
         val setUp = connection.connected
         findViewById<TextView>(R.id.phone_connection_state).text =
             getString(if (setUp) R.string.phone_connection_set_up else R.string.phone_connection_not_set_up)
@@ -71,10 +80,15 @@ class PhoneConnectionActivity : ComponentActivity() {
             visibility = if (unconfirmed.isEmpty()) View.GONE else View.VISIBLE
             text = getString(R.string.phone_connection_old_receiver, unconfirmed.joinToString())
         }
-        findViewById<Button>(R.id.disconnect).apply {
+        findViewById<MaterialButton>(R.id.disconnect).apply {
             // An enrollment the receiver refused for good is saved but never connected; only a reset clears it.
             visibility = if (setUp || PairingIdentityStore(applicationContext).saved) View.VISIBLE else View.GONE
             isEnabled = !disconnecting
+            val loading = if (disconnecting) StatusTone.WAITING.icon(loading = true) else 0
+            if (needsIcon(loading)) {
+                setIconResource(loading)
+                icon.startMoving()
+            }
         }
     }
 

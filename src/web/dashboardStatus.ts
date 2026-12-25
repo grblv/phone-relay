@@ -12,6 +12,10 @@ const about =
 function status(headline: string, tone: Tone, reason: string): Status {
   return { headline, tone, details: { reason } };
 }
+const checking = (reason: string): Status => ({
+  ...status('Checking…', 'waiting', reason),
+  loading: true,
+});
 
 const failureHeadlines: Record<CheckFailure['kind'], string> = {
   unreachable: 'Can’t reach the receiver',
@@ -28,17 +32,13 @@ export function notificationStatus(
 ): Status {
   switch (view.status) {
     case 'loading':
-      return status('Checking…', 'waiting', 'Checking for notifications…');
+      return checking('Checking for notifications…');
     case 'unpaired':
       if (pairing.status === 'loading')
-        return status(
-          'Checking…',
-          'waiting',
-          'Checking whether this browser is paired…',
-        );
+        return checking('Checking whether this browser is paired…');
       // Approved a moment ago; its first check is on the way.
       if (pairing.status === 'paired')
-        return status('Checking…', 'waiting', 'Checking for notifications…');
+        return checking('Checking for notifications…');
       if (pairing.status === 'pending')
         return status(
           'Approve on the phone',

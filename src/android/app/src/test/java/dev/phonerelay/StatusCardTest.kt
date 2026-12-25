@@ -1,5 +1,10 @@
 package dev.phonerelay
 
+import android.animation.ValueAnimator
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.ColorDrawable
 import android.os.Looper
 import android.view.View
 import android.view.WindowManager
@@ -14,6 +19,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,6 +28,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -58,6 +66,72 @@ class StatusCardTest {
             }
             // Shape, not only colour, tells the tones apart.
             assertEquals(StatusTone.entries.size, icons.size)
+        }
+
+    @Test
+    fun onlyALoadingStatusMovesAndNotWithAnimationsOff() =
+        withActivity { activity ->
+            val card = StatusCard(activity)
+            val icon = card.findViewById<ImageView>(R.id.status_icon)
+
+            fun shown(loading: Boolean): Int {
+                card.show(StatusContent("Syncing…", StatusTone.WAITING, loading = loading))
+                return shadowOf(icon.drawable).createdFromResId
+            }
+            assertEquals(R.drawable.ic_tone_waiting, shown(loading = false))
+            assertEquals(R.drawable.ic_loading, shown(loading = true))
+            // Android starts it with the first frame.
+            icon.drawable.draw(Canvas(Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)))
+            assertTrue((icon.drawable as Animatable).isRunning)
+            // The same status again doesn't start the arrow over.
+            val moving = icon.drawable
+            shown(loading = true)
+            assertSame(moving, icon.drawable)
+
+            // What Android's Remove animations setting does.
+            val setScale = { scale: Float ->
+                val value = ClassParameter.from(Float::class.javaPrimitiveType, scale)
+                ReflectionHelpers.callStaticMethod<Any?>(ValueAnimator::class.java, "setDurationScale", value)
+            }
+            setScale(0f)
+            try {
+                assertEquals(R.drawable.ic_tone_waiting, shown(loading = true))
+            } finally {
+                setScale(1f)
+            }
+        }
+
+    /** Android copies an icon to tint it, and an arrow already flying would stay behind in the original. */
+    @Test
+    fun anIconIsCopiedForItsTintBeforeItStartsMoving() {
+        val calls = mutableListOf<String>()
+        val icon =
+            object : ColorDrawable(), Animatable {
+                override fun mutate() = apply { calls += "mutate" }
+
+                override fun start() {
+                    calls += "start"
+                }
+
+                override fun stop() = Unit
+
+                override fun isRunning() = false
+            }
+        icon.startMoving()
+        assertEquals(listOf("mutate", "start"), calls)
+    }
+
+    @Test
+    fun onlyTheRunningTestStepMoves() =
+        withActivity { activity ->
+            val progress = TestProgressView(activity)
+            progress.show(testNotificationProgress(TestNotificationStatus(TestNotificationStage.POSTED)))
+            assertEquals(
+                listOf(R.drawable.ic_tone_ok, R.drawable.ic_loading, R.drawable.ic_tone_off),
+                listOf(R.id.test_step_posted, R.id.test_step_observed, R.id.test_step_uploaded).map {
+                    shadowOf(progress.findViewById<TextView>(it).compoundDrawablesRelative[1]).createdFromResId
+                },
+            )
         }
 
     @Test

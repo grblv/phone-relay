@@ -16,7 +16,9 @@
 
         <TextView
             android:id="@+id/setting_subtitle"
-            style="@style/RelaySettingSubtitle" />
+            style="@style/RelaySettingSubtitle"
+            android:drawablePadding="6dp"
+            android:drawableTint="@color/relay_muted" />
     </LinearLayout>
 
     <!-- SettingItem sets "About <title>" as the description. -->

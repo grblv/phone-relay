@@ -1,8 +1,8 @@
-import { useRef } from 'react';
+import { useId, useRef } from 'react';
 import styled from '@emotion/styled';
 import * as Collapsible from '@radix-ui/react-collapsible';
 import { RelativeTime } from './RelativeTime.js';
-import { Button, Chevron } from './ui.js';
+import { Button, Chevron, flight, lessMotion } from './ui.js';
 
 /** How much a status needs the owner, as in the Android app. */
 export const tones = ['ok', 'waiting', 'action', 'failed', 'off'] as const;
@@ -20,6 +20,8 @@ export const toneNames: Record<Tone, string> = {
 export interface Status {
   headline: string;
   tone: Tone;
+  /** Under way right now, unlike a wait for the owner or the phone: the icon moves. */
+  loading?: boolean;
   details: {
     reason: string;
     action?: { label: string; run: () => void };
@@ -35,10 +37,31 @@ const marks: Record<Tone, string> = {
   off: 'M7.8 12h8.4',
 };
 
-export function ToneIcon({ tone, size = 18 }: { tone: Tone; size?: number }) {
+const through = flight('translate(-15px, 15px)', 'translate(15px, -15px)');
+const Arrow = styled.path({
+  animation: `${through} 1.25s infinite`,
+  [lessMotion]: { display: 'none' },
+});
+const StillClock = styled.path({
+  display: 'none',
+  [lessMotion]: { display: 'inline' },
+});
+
+/** While loading, the logo's arrow flies through the ring; with less motion asked for, the clock stays. */
+export function ToneIcon({
+  tone,
+  size = 18,
+  loading,
+}: {
+  tone: Tone;
+  size?: number;
+  loading?: boolean;
+}) {
+  const inside = useId();
   return (
     <svg
       data-tone={tone}
+      data-loading={loading}
       aria-hidden="true"
       width={size}
       height={size}
@@ -49,7 +72,19 @@ export function ToneIcon({ tone, size = 18 }: { tone: Tone; size?: number }) {
       strokeLinejoin="round"
     >
       <circle cx="12" cy="12" r="9.25" strokeWidth="2" />
-      <path d={marks[tone]} strokeWidth="2.2" />
+      {loading ? (
+        <>
+          <clipPath id={inside}>
+            <circle cx="12" cy="12" r="8.2" />
+          </clipPath>
+          <g clipPath={`url(#${inside})`}>
+            <Arrow d="M8.4 15.6l7-7M9.6 8.4h6v6" strokeWidth="2.2" />
+          </g>
+          <StillClock d={marks.waiting} strokeWidth="2.2" />
+        </>
+      ) : (
+        <path d={marks[tone]} strokeWidth="2.2" />
+      )}
     </svg>
   );
 }
@@ -84,7 +119,7 @@ export function StatusLine({
     <Collapsible.Root>
       <Collapsible.Trigger asChild>
         <Toggle data-failed={status.tone === 'failed'}>
-          <ToneIcon tone={status.tone} size={16} />
+          <ToneIcon tone={status.tone} size={16} loading={status.loading} />
           <span>
             {status.headline}
             <VisuallyHidden> details</VisuallyHidden>

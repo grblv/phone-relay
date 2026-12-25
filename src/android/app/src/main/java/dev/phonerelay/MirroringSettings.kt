@@ -65,6 +65,7 @@ enum class StepState(
 ) {
     NOT_REACHED(StatusTone.OFF, R.string.test_step_not_reached),
     IN_PROGRESS(StatusTone.WAITING, R.string.test_step_in_progress),
+    WAITING(StatusTone.WAITING, R.string.status_tone_waiting),
     DONE(StatusTone.OK, R.string.test_step_done),
     STOPPED(StatusTone.FAILED, R.string.test_step_stopped),
 }
@@ -84,7 +85,11 @@ internal class TestProgress(
         context.getString(details) + (blocker?.let { "\n\n" + context.getString(it.messageResource) } ?: "")
 }
 
-internal fun testNotificationProgress(status: TestNotificationStatus): TestProgress {
+/** [syncing]: a sync is under way, unlike the wait of up to hours for the next try after a failed one. */
+internal fun testNotificationProgress(
+    status: TestNotificationStatus,
+    syncing: Boolean = true,
+): TestProgress {
     val none = StepState.NOT_REACHED
     val done = StepState.DONE
     val stopped = StepState.STOPPED
@@ -116,7 +121,8 @@ internal fun testNotificationProgress(status: TestNotificationStatus): TestProgr
         TestNotificationStage.FILTERED_IMPORTANCE -> progress(done, stopped, none, R.string.mirroring_test_reason_filtered_importance)
         TestNotificationStage.NOT_OBSERVED -> progress(done, stopped, none, R.string.mirroring_test_reason_unobserved)
         TestNotificationStage.NOT_INCLUDED -> progress(done, done, stopped, R.string.mirroring_test_reason_not_included)
-        TestNotificationStage.AWAITING_UPLOAD -> progress(done, done, StepState.IN_PROGRESS, R.string.mirroring_test_reason_pending)
+        TestNotificationStage.AWAITING_UPLOAD ->
+            progress(done, done, if (syncing) StepState.IN_PROGRESS else StepState.WAITING, R.string.mirroring_test_reason_pending)
         TestNotificationStage.UPLOAD_FAILED -> progress(done, done, stopped, R.string.mirroring_test_reason_upload_failed)
         TestNotificationStage.UPLOADED -> progress(done, done, done, R.string.mirroring_test_reason_uploaded)
     }

@@ -52,6 +52,7 @@ test('every notification status has its headline and tone', () => {
     );
     expect(shown.headline, status).toBe(headline);
     expect(shown.tone, status).toBe(tone);
+    expect(!!shown.loading, status).toBe(headline === 'Checking…');
     expect(shown.headline.length).toBeLessThanOrEqual(40);
     expect(sentences(shown.details.reason ?? ''), status).toBeLessThanOrEqual(
       3,

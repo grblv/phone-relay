@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- In from the lower left, a short rest in the middle, out at the upper right. -->
+<objectAnimator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="1250"
+    android:interpolator="@android:interpolator/linear"
+    android:repeatCount="infinite">
+    <propertyValuesHolder
+        android:propertyName="translateX"
+        android:valueType="floatType">
+        <keyframe
+            android:fraction="0"
+            android:value="-15" />
+        <keyframe
+            android:fraction="0.45"
+            android:interpolator="@interpolator/arrow_in"
+            android:value="0" />
+        <keyframe
+            android:fraction="0.58"
+            android:value="0" />
+        <keyframe
+            android:fraction="1"
+            android:interpolator="@interpolator/arrow_out"
+            android:value="15" />
+    </propertyValuesHolder>
+    <propertyValuesHolder
+        android:propertyName="translateY"
+        android:valueType="floatType">
+        <keyframe
+            android:fraction="0"
+            android:value="15" />
+        <keyframe
+            android:fraction="0.45"
+            android:interpolator="@interpolator/arrow_in"
+            android:value="0" />
+        <keyframe
+            android:fraction="0.58"
+            android:value="0" />
+        <keyframe
+            android:fraction="1"
+            android:interpolator="@interpolator/arrow_out"
+            android:value="-15" />
+    </propertyValuesHolder>
+</objectAnimator>

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Loading: the logo's arrow flies through the ring of the status tones. Tinted like them. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="24dp"
+            android:height="24dp"
+            android:viewportWidth="24"
+            android:viewportHeight="24">
+            <path
+                android:pathData="M12,2.75a9.25,9.25 0,1 1,0 18.5a9.25,9.25 0,1 1,0 -18.5z"
+                android:strokeWidth="2"
+                android:strokeColor="#FFFFFFFF"
+                android:fillColor="#00000000" />
+            <group>
+                <clip-path android:pathData="M12,3.8a8.2,8.2 0,1 1,0 16.4a8.2,8.2 0,1 1,0 -16.4z" />
+                <group android:name="arrow">
+                    <path
+                        android:pathData="M8.4,15.6l7,-7M9.6,8.4h6v6"
+                        android:strokeWidth="2.2"
+                        android:strokeColor="#FFFFFFFF"
+                        android:strokeLineCap="round"
+                        android:strokeLineJoin="round"
+                        android:fillColor="#00000000" />
+                </group>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target
+        android:name="arrow"
+        android:animation="@animator/arrow_through" />
+</animated-vector>

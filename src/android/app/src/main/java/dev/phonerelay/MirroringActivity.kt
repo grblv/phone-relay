@@ -74,7 +74,7 @@ class MirroringActivity : ComponentActivity() {
                     master.isEnabled = reset in setOf(PhoneResetStatus.NONE, PhoneResetStatus.UNAVAILABLE)
                     master.setChecked(runtime.platform.switchedOn)
                     showStatus(state, reset)
-                    progress.show(testNotificationProgress(test))
+                    progress.show(testNotificationProgress(test, syncing = state.readiness == MirroringReadiness.AWAITING_SYNC))
                 }
             }
         }
@@ -126,7 +126,7 @@ class MirroringActivity : ComponentActivity() {
                 // Without the time, which stays the earlier one when there was nothing new to send.
                 syncRow().setSubtitle(getString(R.string.home_mirroring_synced_untimed), spoken = true)
             }
-            else -> syncRow().setSubtitle(content.headline, spoken = true)
+            else -> syncRow().setSubtitle(content.headline, spoken = true, loading = content.loading)
         }
     }
 

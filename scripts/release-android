@@ -47,11 +47,12 @@ if [[ $last ]]; then
   last_code=$(git show "$last:$gradle_file" | version_code)
   ((code > last_code)) || refuse "versionCode $code is not higher than in $last"
 fi
-# The section under "## <version>", up to the next version's heading.
+# The part headed "### ... App" under "## <version>", its headings one level up.
 notes=$(awk -v heading="## $version" '
-  /^## / { if (found) exit; found = $0 == heading || index($0, heading " ") == 1; next }
-  found' CHANGELOG.md || true)
-[[ $notes =~ [^[:space:]] ]] || refuse "no entry for $version in CHANGELOG.md"
+  /^## / { if (found) exit; found = $0 == heading || index($0, heading " ") == 1; app = 0; next }
+  /^### / { app = / App$/; next }
+  found && app { sub(/^#### /, "### "); print }' CHANGELOG.md || true)
+[[ $notes =~ [^[:space:]] ]] || refuse "no app entry for $version in CHANGELOG.md"
 
 # shellcheck source=src/android/env.sh
 source src/android/env.sh

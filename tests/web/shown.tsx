@@ -27,6 +27,7 @@ export function Shown({
   pushText = async () => {},
   removeText = async () => {},
   onUnsent,
+  dormant,
 }: {
   view: NotificationView;
   pairing?: PairingView;
@@ -38,6 +39,7 @@ export function Shown({
   pushText?: MirroringLifetime['pushText'];
   removeText?: MirroringLifetime['removeText'];
   onUnsent?: (unsent: boolean) => void;
+  dormant?: boolean;
 }) {
   const shown: MirroringView = {
     pairing,
@@ -54,5 +56,5 @@ export function Shown({
     pushText,
     removeText,
   } as unknown as MirroringLifetime;
-  return <Dashboard owner={owner} onUnsent={onUnsent} />;
+  return <Dashboard owner={owner} dormant={dormant} onUnsent={onUnsent} />;
 }

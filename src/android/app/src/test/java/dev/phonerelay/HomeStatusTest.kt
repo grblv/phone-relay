@@ -1,6 +1,7 @@
 package dev.phonerelay
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -117,6 +118,20 @@ class HomeStatusTest {
             )
         assertTrue(synced.headline(context).startsWith("Synced · "))
         assertNull(synced.subtitle(context))
+    }
+
+    @Test
+    fun onlyWhatIsUnderWayNowIsLoading() {
+        fun loading(status: HomeStatus) = status.content(context) {}.loading
+        assertTrue(loading(phone(ConnectionStatus.Unregistered)))
+        assertFalse(loading(phone(ConnectionStatus.Registered)))
+        // Android can take hours to connect the listener.
+        assertEquals(
+            listOf(MirroringReadiness.AWAITING_SYNC),
+            MirroringReadiness.entries.filter { loading(mirroringHomeStatus(MirroringStatus(it), PhoneResetStatus.NONE)) },
+        )
+        // A reset can wait hours for the receiver.
+        assertFalse(loading(mirroringHomeStatus(MirroringStatus(MirroringReadiness.SYNCED), PhoneResetStatus.PENDING)))
     }
 
     @Test

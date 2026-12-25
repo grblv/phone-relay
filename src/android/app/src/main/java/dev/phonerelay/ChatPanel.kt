@@ -37,8 +37,8 @@ import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.util.Date
 
-/** What the phone knows of its own connection: the last check, or why it could not check. */
-internal class PhoneConnection(val status: ConnectionStatus, val checkFailure: String?)
+/** What the phone knows of its own connection: the last check, or why it could not check. [retrying]: the owner's own check runs. */
+internal class PhoneConnection(val status: ConnectionStatus, val checkFailure: String?, val retrying: Boolean)
 
 /**
  * The chat with the paired browsers, in `activity_chat`: the status, a card for a problem, the pushed and received
@@ -243,7 +243,8 @@ internal class ChatPanel(
         val mirroring = mirroringHomeStatus(status.copy(readiness = chatReadiness(blocker, status.readiness)), resetStatus)
         val phone = connection?.invoke()
         val phoneStatus = phone?.let { phoneConnectionStatus(it.status, it.checkFailure) }
-        val shown = homeStatus(phoneStatus, mirroring, resetStatus)
+        // A check the owner asked for stays in view, where another problem would otherwise take its place.
+        val shown = phoneStatus?.takeIf { phone?.retrying == true } ?: homeStatus(phoneStatus, mirroring, resetStatus)
         showStatus(
             shown,
             phone?.let { relayHops(it.status, it.checkFailure, status.readiness, resetStatus) },
@@ -281,7 +282,7 @@ internal class ChatPanel(
         } else {
             val open = View.OnClickListener { StatusDetailsSheet.show(activity, content.headline, details) }
             activity.findViewById<ImageView>(R.id.chat_rest_icon).apply {
-                setImageResource(content.tone.icon)
+                showTone(content.tone, content.loading)
                 imageTintList = ColorStateList.valueOf(activity.getColor(R.color.relay_on_soft))
             }
             activity.findViewById<TextView>(R.id.chat_rest_headline).apply {
@@ -290,9 +291,7 @@ internal class ChatPanel(
             }
             line.setTextIfChanged(content.headline)
             line.contentDescription = spoken
-            val size = (16 * activity.resources.displayMetrics.density).toInt()
-            val icon = activity.getDrawable(content.tone.icon)?.apply { setBounds(0, 0, size, size) }
-            line.setCompoundDrawablesRelative(icon, null, null, null)
+            line.showIcon(content.tone.icon(content.loading))
             line.compoundDrawableTintList = colour
             rest.setOnClickListener(open)
             rest.saysDetails(true)

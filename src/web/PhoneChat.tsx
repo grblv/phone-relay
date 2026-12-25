@@ -22,7 +22,15 @@ import { LinkedText, reason } from './PushedText.js';
 import { ClockTime } from './RelativeTime.js';
 import { VisuallyHidden } from './StatusLine.js';
 import type { TextItem } from './textToPhone.js';
-import { Alert, Card, Icon, IconButton, WithTooltip } from './ui.js';
+import {
+  Alert,
+  Card,
+  flight,
+  Icon,
+  IconButton,
+  lessMotion,
+  WithTooltip,
+} from './ui.js';
 
 /** A text from the phone, or one from this browser. */
 type ChatText = { id: string; at: number } & (
@@ -147,8 +155,18 @@ export function PhoneChat({
             />
           </Pill>
           <WithTooltip label="Push">
-            <Send aria-label="Push" disabled={blocked} onClick={push}>
-              <Icon size={20} path="M12 19V5M6 11l6-6 6 6" />
+            <Send
+              aria-label="Push"
+              data-loading={pushing}
+              disabled={blocked}
+              onClick={push}
+            >
+              <Icon
+                size={20}
+                path={
+                  <PushArrow data-loading={pushing} d="M12 19V5M6 11l6-6 6 6" />
+                }
+              />
             </Send>
           </WithTooltip>
           {(refusal || failure) && (
@@ -265,7 +283,7 @@ function Thread({
           text={text}
           off={off}
           failure={refused?.id === text.id ? refused.message : ''}
-          onRemove={() => void remove(text, index)}
+          onRemove={() => remove(text, index)}
         />
       ))}
     </Texts>
@@ -287,8 +305,14 @@ function Bubble({
   text: ChatText;
   off: boolean;
   failure: string;
-  onRemove: () => void;
+  onRemove: () => Promise<void>;
 }) {
+  const [removing, setRemoving] = useState(false);
+  const remove = async () => {
+    setRemoving(true);
+    await onRemove();
+    setRemoving(false);
+  };
   const received = 'received' in text ? text.received : undefined;
   const sent = 'sent' in text ? text.sent : undefined;
   const words = received ? received.paragraphs.join('\n') : sent?.text;
@@ -313,13 +337,13 @@ function Bubble({
           )}
           {received?.truncated && ' · Text truncated'}
           {sent?.delivered && ' · '}
-          {sent && sentState(sent, off)}
+          {sent && (removing ? 'Removing…' : sentState(sent, off))}
         </span>
         <ItemActions
           copyText={received ? received.copyText : (words ?? '')}
           label="pushed text"
           dismiss={received ? 'Dismiss' : 'Remove'}
-          onDismiss={!received || received.dismissable ? onRemove : undefined}
+          onDismiss={!received || received.dismissable ? remove : undefined}
         />
       </Under>
       {failure && <Alert role="alert">{failure}</Alert>}
@@ -442,4 +466,18 @@ const Send = styled(IconButton)({
   width: 46,
   minHeight: 46,
   borderRadius: 23,
+  overflow: 'hidden',
+  '& svg': { overflow: 'visible' },
+  // Still at work, so not greyed out like a button that can't be used.
+  '&[data-loading="true"]:disabled': {
+    background: 'var(--primary)',
+    color: 'var(--primary-foreground)',
+  },
+});
+const up = flight('translateY(26px)', 'translateY(-26px)');
+const PushArrow = styled.path({
+  '&[data-loading="true"]': {
+    animation: `${up} 1.1s infinite`,
+    [lessMotion]: { animation: 'none' },
+  },
 });

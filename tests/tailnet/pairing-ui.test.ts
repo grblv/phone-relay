@@ -481,6 +481,32 @@ test('forgetting one rendered browser profile leaves a separate profile paired',
   expect(fixture.errors).toEqual([]);
 });
 
+test('with less motion asked for, the loading icon is a still clock', async () => {
+  const { page, errors } = await createFixture();
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route('**/api/mirroring/pairings', async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page
+    .getByRole('button', { name: 'Pair this browser', exact: true })
+    .click();
+  const icon = page.locator('svg[data-loading="true"]');
+  const arrow = icon.locator('g path');
+  const clock = icon.locator('> path');
+  await arrow.waitFor();
+  expect(await clock.isVisible()).toBe(false);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await clock.waitFor();
+  expect(await arrow.isVisible()).toBe(false);
+  answer();
+  await page.getByRole('img', { name: /^Pairing QR code/ }).waitFor();
+  expect(errors).toEqual([]);
+}, 60_000);
+
 test('one tab of a browser is active; others stay behind a modal until chosen or the active one closes', async () => {
   const fixture = await createFixture();
   const { page: first, origin } = fixture;

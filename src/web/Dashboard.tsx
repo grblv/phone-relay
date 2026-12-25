@@ -79,7 +79,13 @@ export function Dashboard({
 
   const status = notificationStatus(view, pairing);
   const since = useSince(status);
-  const line = <StatusLine status={status} since={since} />;
+  const line = (
+    <StatusLine
+      // A dormant tab asks the receiver nothing.
+      status={dormant ? { ...status, loading: false } : status}
+      since={since}
+    />
+  );
   const { reason } = status.details;
   const failed = status.tone === 'failed';
 

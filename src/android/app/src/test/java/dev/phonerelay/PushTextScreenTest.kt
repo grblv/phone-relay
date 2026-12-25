@@ -142,9 +142,11 @@ class PushTextScreenTest {
     fun theFieldTakesNoTypingWhileItsTextIsPushed() {
         val screen = open()
         screen.field.setText("hello")
-        screen.push.performClick()
-        // Typing now would be cleared with the pushed text.
-        assertFalse(screen.field.isEnabled)
+        whileBackgroundWaits {
+            screen.push.performClick()
+            // Typing now would be cleared with the pushed text.
+            assertFalse(screen.field.isEnabled)
+        }
         settle()
         assertTrue(screen.field.isEnabled)
     }

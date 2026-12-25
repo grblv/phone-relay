@@ -113,6 +113,16 @@
                 android:divider="@color/relay_divider"
                 android:dividerHeight="1dp"
                 android:padding="0dp" />
+            <!-- The status above says it in words. -->
+            <ImageView
+                android:id="@+id/mirroring_apps_busy"
+                android:layout_width="92dp"
+                android:layout_height="92dp"
+                android:layout_gravity="center"
+                android:background="@drawable/disc"
+                android:importantForAccessibility="no"
+                android:padding="25dp"
+                android:visibility="gone" />
         </FrameLayout>
         <com.google.android.material.button.MaterialButton
             android:id="@+id/mirroring_apps_continue"

@@ -33,6 +33,7 @@ class MirroringAppsActivity : ComponentActivity() {
     private lateinit var runtime: MirroringRuntime
     private lateinit var list: ListView
     private lateinit var status: TextView
+    private lateinit var busy: ImageView
     private lateinit var selectAll: Button
     private lateinit var deselectAll: Button
     private lateinit var icons: AppIcons
@@ -68,6 +69,11 @@ class MirroringAppsActivity : ComponentActivity() {
         icons = AppIcons(applicationContext, lifecycleScope)
         list = findViewById(R.id.mirroring_apps_list)
         status = findViewById(R.id.mirroring_apps_status)
+        busy =
+            findViewById<ImageView>(R.id.mirroring_apps_busy).apply {
+                imageTintList = ColorStateList.valueOf(getColor(R.color.relay_on_soft))
+                showTone(StatusTone.WAITING, loading = true)
+            }
         selectAll = findViewById(R.id.mirroring_apps_select_all)
         deselectAll = findViewById(R.id.mirroring_apps_deselect_all)
         list.setOnItemClickListener { _, _, position, _ ->
@@ -100,9 +106,12 @@ class MirroringAppsActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 launch { runtime.muteVersion.collect { showSelection() } }
                 runtime.inventoryVersion.collectLatest {
-                    apps = null
-                    show()
-                    status.setText(R.string.mirroring_apps_loading)
+                    // Read again, the list stays until the new one is there.
+                    if (apps == null) {
+                        show()
+                        status.setText(R.string.mirroring_apps_loading)
+                        busy.isVisible = true
+                    }
                     try {
                         val byName = withContext(Dispatchers.IO) { runtime.mirror.appSelection() }
                         val first = leading ?: leadingApps(byName).also { leading = it }
@@ -112,7 +121,11 @@ class MirroringAppsActivity : ComponentActivity() {
                     } catch (exception: Exception) {
                         if (exception is CancellationException) throw exception
                         // Inventory errors must not be mistaken for an empty or launcher-only list.
+                        apps = null
+                        show()
                         status.setText(R.string.mirroring_apps_failed)
+                    } finally {
+                        busy.isVisible = false
                     }
                 }
             }

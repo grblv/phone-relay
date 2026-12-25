@@ -117,7 +117,13 @@ class SetupActivity : ComponentActivity() {
             // Not before the screen is resumed: a step that is already done opens the next screen.
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 launch {
-                    combine(status, runtime.mirror.status, reset.status, connection.status) { _, _, _, _ -> }.collect {
+                    combine(
+                        status,
+                        runtime.mirror.status,
+                        reset.status,
+                        connection.status,
+                        operations.working,
+                    ) { _, _, _, _, _ -> }.collect {
                         render()
                         back.isEnabled = step() == SetupStep.ACCESS
                     }
@@ -321,10 +327,11 @@ class SetupActivity : ComponentActivity() {
         findViewById<View>(R.id.setup_bell).isVisible = page.step == SetupStep.ACCESS
         // Without a main button there is nothing to do but wait.
         val waiting = page.primary == null
+        val moving = waiting || operations.working.value
         when (page.step) {
-            SetupStep.ENROLL -> links.show(shown = 2, connected = 1, moving = false)
-            SetupStep.PAIR -> links.show(shown = 3, connected = if (waiting) 3 else 2, moving = waiting)
-            else -> links.show(shown = 3, connected = 3, moving = waiting)
+            SetupStep.ENROLL -> links.show(shown = 2, connected = 1, moving = moving)
+            SetupStep.PAIR -> links.show(shown = 3, connected = if (waiting) 3 else 2, moving = moving)
+            else -> links.show(shown = 3, connected = 3, moving = moving)
         }
     }
 
@@ -333,6 +340,7 @@ class SetupActivity : ComponentActivity() {
         button: SetupButton?,
     ) = findViewById<Button>(id).run {
         isVisible = button != null && !camera.isVisible
+        isEnabled = !operations.working.value
         if (button == null) return@run
         setText(button.label)
         setOnClickListener { run(button) }

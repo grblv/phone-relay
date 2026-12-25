@@ -31,6 +31,7 @@ export function MirroringPairing({ owner }: { owner: MirroringLifetime }) {
   const view = useMirroringView(owner, (view) => view.pairing);
   const [qr, setQr] = useState<{ code: string; url: string } | null>(null);
   const [qrError, setQrError] = useState('');
+  const [asking, setAsking] = useState(false);
   const code = view.code ? JSON.stringify(view.code) : '';
 
   useEffect(() => {
@@ -77,14 +78,25 @@ export function MirroringPairing({ owner }: { owner: MirroringLifetime }) {
       </CentredCard>
     );
   }
+  const pair = () => {
+    setAsking(true);
+    void owner.check(true).finally(() => setAsking(false));
+  };
+  const drawn = qr?.code === code ? qr : null;
   const steps = pairingSteps(view);
   return (
     <PairingCard aria-labelledby="pairing-heading">
-      {qr && qr.code === code && (
+      {drawn ? (
         <PairingQr
-          src={qr.url}
+          src={drawn.url}
           alt="Pairing QR code. Scan it with Phone Relay on your unlocked phone."
         />
+      ) : (
+        (asking || (code && !qrError)) && (
+          <QrPlace>
+            <ToneIcon tone="waiting" size={48} loading />
+          </QrPlace>
+        )
       )}
       <Side>
         <CardTitle id="pairing-heading">Pair this browser</CardTitle>
@@ -111,7 +123,7 @@ export function MirroringPairing({ owner }: { owner: MirroringLifetime }) {
           {view.status === 'unpaired' &&
             view.phoneEnrolled &&
             !view.mustForget && (
-              <Button onClick={() => void owner.check(true)}>
+              <Button disabled={asking} onClick={pair}>
                 Pair this browser
               </Button>
             )}
@@ -209,6 +221,16 @@ const PairingQr = styled.img({
   height: 260,
   borderRadius: 20,
   imageRendering: 'pixelated',
+});
+const QrPlace = styled.div({
+  flex: 'none',
+  display: 'grid',
+  placeItems: 'center',
+  width: 260,
+  height: 260,
+  borderRadius: 20,
+  background: 'var(--well)',
+  color: 'var(--muted-foreground)',
 });
 const Row = styled.section({
   display: 'grid',

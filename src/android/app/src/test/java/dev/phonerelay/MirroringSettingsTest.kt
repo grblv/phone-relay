@@ -41,6 +41,11 @@ class MirroringSettingsTest {
         for ((stage, steps) in expected) {
             assertEquals(stage.name, steps, testNotificationProgress(TestNotificationStatus(stage)).steps)
         }
+        // After a failed sync the upload only waits for the next try.
+        assertEquals(
+            listOf(done, done, StepState.WAITING),
+            testNotificationProgress(TestNotificationStatus(TestNotificationStage.AWAITING_UPLOAD), syncing = false).steps,
+        )
     }
 
     @Test

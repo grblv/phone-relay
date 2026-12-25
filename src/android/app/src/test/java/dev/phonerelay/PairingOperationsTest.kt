@@ -5,6 +5,8 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PairingOperationsTest {
@@ -81,6 +83,22 @@ class PairingOperationsTest {
             operations.runAfterCurrent { ran += "scan" }
             yieldUntil { ran.size == 2 }
             assertEquals(listOf("failed", "scan"), ran)
+        }
+
+    @Test
+    fun itWorksOnlyWhileSomethingTheOwnerStartedRuns() =
+        runBlocking {
+            val operations = PairingOperations(this) {}
+            operations.runAfterCurrent(yields = true) { awaitCancellation() }
+            yield()
+            assertFalse(operations.working.value)
+
+            val approving = CompletableDeferred<Unit>()
+            operations.runIfIdle { approving.await() }
+            assertTrue(operations.working.value)
+            approving.complete(Unit)
+            yieldUntil { !operations.working.value }
+            assertFalse(operations.working.value)
         }
 
     private suspend fun yieldUntil(done: () -> Boolean) {

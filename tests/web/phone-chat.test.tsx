@@ -187,6 +187,24 @@ test('Enter that ends a composition neither pushes nor is swallowed', async () =
   expect(pushText).not.toHaveBeenCalled();
 });
 
+test('the arrow in Push flies until the text has arrived', async () => {
+  let arrive = () => {};
+  const pushText = () =>
+    new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+  render(<Shown view={synced()} texts={canPush()} pushText={pushText} />);
+  const flying = () => push().querySelector('[data-loading="true"]');
+  await userEvent.type(box(), 'Milk');
+  expect(flying()).toBeNull();
+
+  await userEvent.click(push());
+  expect(flying()).not.toBeNull();
+
+  await act(async () => arrive());
+  expect(flying()).toBeNull();
+});
+
 test('a failed push keeps the text, gives the reason and retries as the same text', async () => {
   const user = userEvent.setup();
   const pushText = vi.fn<(id: string, text: string) => Promise<void>>(
@@ -315,6 +333,29 @@ test('while mirroring is off, a waiting text says so below the card and can be r
   expect(removeText).toHaveBeenCalledExactlyOnceWith('w');
 });
 
+test('a waiting text says that it is being removed until the receiver has answered', async () => {
+  const user = userEvent.setup();
+  let refuse = (_error: Error) => {};
+  const removeText = () =>
+    new Promise<void>((_resolve, reject) => {
+      refuse = reject;
+    });
+  render(
+    <Shown
+      view={synced()}
+      texts={canPush(sent('w'))}
+      removeText={removeText}
+    />,
+  );
+  const row = () => screen.getByRole('listitem');
+  expect(row()).toHaveTextContent('Waiting for phone');
+  await user.click(screen.getByRole('button', { name: 'Remove pushed text' }));
+  expect(row()).toHaveTextContent('Removing…');
+  expect(row()).not.toHaveTextContent('Waiting for phone');
+  await act(async () => refuse(new Error('Receiver unavailable.')));
+  expect(row()).toHaveTextContent('Waiting for phone');
+});
+
 test('a failed removal says why beside its text', async () => {
   const user = userEvent.setup();
   render(
@@ -432,6 +473,15 @@ test('web links in a text open in a new tab', () => {
   expect(link).toHaveAttribute('href', 'https://example.com/a');
   expect(link).toHaveAttribute('target', '_blank');
   expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+});
+
+test('checking moves only in the tab that asks the receiver', () => {
+  const loading: NotificationView = { status: 'loading', records: [] };
+  const { rerender } = render(<Shown view={loading} />);
+  const moving = () => document.querySelector('[data-loading="true"]');
+  expect(moving()).not.toBeNull();
+  rerender(<Shown view={loading} dormant />);
+  expect(moving()).toBeNull();
 });
 
 test('checking shows no card, and keeps nothing on the page that then disappears', async () => {

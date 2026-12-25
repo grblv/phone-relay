@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, expect, test, vi } from 'vitest';
+import type { BrowserCode } from '../../src/tailnet/contracts';
 import {
   MirroringPairing,
   PairingSettings,
@@ -12,6 +13,17 @@ import type {
   MirroringView,
 } from '../../src/web/mirroringLifetime';
 import type { PairingView } from '../../src/web/mirroringViews';
+
+// There is no canvas here to draw a code on.
+let draw = (_url: string) => {};
+vi.mock('qrcode', () => ({
+  default: {
+    toDataURL: () =>
+      new Promise<string>((resolve) => {
+        draw = resolve;
+      }),
+  },
+}));
 
 afterEach(() => {
   cleanup();
@@ -89,6 +101,47 @@ test('the pairing card offers pairing, forgetting and its explanation', () => {
   expect(
     screen.getAllByRole('button').map(({ textContent }) => textContent),
   ).toEqual(['Pair this browser', 'Forget this browser', 'About pairing']);
+});
+
+test('the code’s place shows that it loads, from the request until the code is drawn', async () => {
+  let answer = () => {};
+  const check = () =>
+    new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+  const loading = () => document.querySelector('[data-loading="true"]');
+  render(
+    <MirroringPairing
+      owner={Object.assign(owner({ status: 'unpaired', phoneEnrolled: true }), {
+        check,
+      })}
+    />,
+  );
+  expect(loading()).toBeNull();
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Pair this browser' }),
+  );
+  expect(loading()).not.toBeNull();
+  expect(
+    screen.getByRole('button', { name: 'Pair this browser' }),
+  ).toBeDisabled();
+  await act(async () => answer());
+  expect(loading()).toBeNull();
+  expect(
+    screen.getByRole('button', { name: 'Pair this browser' }),
+  ).toBeEnabled();
+  cleanup();
+
+  const code = { browserId: '3f7c2a1b' } as BrowserCode;
+  render(
+    <MirroringPairing
+      owner={owner({ status: 'pending', phoneEnrolled: true, code })}
+    />,
+  );
+  expect(loading()).not.toBeNull();
+  await act(async () => draw('data:image/png;base64,'));
+  expect(screen.getByRole('img', { name: /^Pairing QR code/ })).toBeVisible();
+  expect(loading()).toBeNull();
 });
 
 test('the pairing card asks to pair this browser and explains pairing in three sentences', async () => {

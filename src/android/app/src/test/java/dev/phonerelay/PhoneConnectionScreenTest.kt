@@ -8,6 +8,7 @@ import android.widget.Button
 import android.widget.TextView
 import androidx.work.Configuration
 import androidx.work.WorkManager
+import com.google.android.material.button.MaterialButton
 import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator
 import org.json.JSONObject
@@ -61,12 +62,14 @@ class PhoneConnectionScreenTest {
         try {
             idle()
             val activity = controller.get()
-            val disconnect = activity.findViewById<Button>(R.id.disconnect)
+            val disconnect = activity.findViewById<MaterialButton>(R.id.disconnect)
             assertEquals(View.VISIBLE, disconnect.visibility)
+            assertNull(disconnect.icon)
             assertEquals(activity.getString(R.string.disconnect_phone), disconnect.text.toString())
             assertEquals(activity.getString(R.string.phone_connection_set_up), state(activity))
 
             disconnect.performClick()
+            assertEquals(R.drawable.ic_loading, shadowOf(disconnect.icon).createdFromResId)
             for (attempt in 1..500) {
                 if (disconnect.visibility == View.GONE) break
                 Thread.sleep(10)

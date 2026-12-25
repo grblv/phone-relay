@@ -129,7 +129,9 @@ mkdir -p app/build/outputs/apk/release
 git rev-parse HEAD >app/build/outputs/apk/release/app-release-unsigned.apk
 `,
   );
-  await changelog('## 0.1.0 (2026-12-17)\n\n### Features\n- First release\n');
+  await changelog(
+    '## 0.1.0 (2026-12-17)\n\n### 📱 App\n\n#### ✨ Features\n\n- First release\n',
+  );
   await commit('Initial commit');
   checkout = join(directory, 'checkout');
   await mkdir(join(checkout, 'scripts'), { recursive: true });
@@ -185,32 +187,44 @@ test('refuses when GitHub is behind what was pushed', async () => {
   expect(built()).toBe(false);
 });
 
-test("uses the version's changelog entry as the notes", async () => {
+test("uses the app's part of the version's changelog entry as the notes", async () => {
   git('tag', 'v0.1.0');
-  await changelog(
-    '## 0.2.0 (2026-12-20)\n\n### Features\n- Add a screen\n### Bug fixes\n- Fix a label\n\n' +
-      '## 0.1.0 (2026-12-17)\n\n### Features\n- First release\n',
-  );
-  await commit('Add a screen', 2, '0.2.0');
+  const app =
+    '### 📱 App\n\n#### ✨ Features\n\n- Add a screen\n\n#### 🐛 Bug fixes\n\n- Fix a label\n\n';
+  const receiver =
+    '### 🖥️ Receiver and dashboard\n\n#### ✨ Features\n\n- Add a card\n\n';
+  const earlier = '## 0.1.0 (2026-12-17)\n\nFirst release.\n';
+  for (const [index, entry] of [app + receiver, receiver + app].entries()) {
+    await changelog(`## 0.2.0 (2026-12-20)\n\n${entry}${earlier}`);
+    await commit('Add a screen', index + 2, '0.2.0');
 
-  expect(release().status).toBe(0);
-  const notes = await recorded('notes');
-  expect(notes).toContain(
-    '### Features\n- Add a screen\n### Bug fixes\n- Fix a label\n',
-  );
-  expect(notes).not.toContain('First release');
-  expect(notes).not.toContain('## 0.2.0');
+    expect(release().status).toBe(0);
+    const notes = await recorded('notes');
+    expect(notes).toContain(
+      '\n### ✨ Features\n\n- Add a screen\n\n### 🐛 Bug fixes\n\n- Fix a label\n',
+    );
+    expect(notes).not.toContain('Add a card');
+    expect(notes).not.toContain('First release');
+    expect(notes).not.toContain('0.2.0');
+  }
 });
 
-test('refuses a version with no changelog entry', async () => {
+test.each([
+  ['no changelog entry', '## Unreleased\n\n### 📱 App\n\n- Add a screen\n'],
+  [
+    'an entry without an app part',
+    '## 0.2.0 (2026-12-20)\n\n### 🖥️ Receiver and dashboard\n\n- Add a card\n\n' +
+      '## 0.1.0 (2026-12-17)\n\n### 📱 App\n\n- First release\n',
+  ],
+])('refuses a version with %s', async (_, content) => {
   git('tag', 'v0.1.0');
-  await changelog('## Unreleased\n\n### Features\n- Add a screen\n');
+  await changelog(content);
   await commit('Add a screen', 2, '0.2.0');
 
   const result = release();
 
   expect(result.status).toBe(1);
-  expect(result.stderr).toContain('no entry for 0.2.0 in CHANGELOG.md');
+  expect(result.stderr).toContain('no app entry for 0.2.0 in CHANGELOG.md');
   expect(built()).toBe(false);
 });
 

@@ -10,6 +10,9 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.work.Configuration
 import androidx.work.WorkManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -23,6 +26,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** A new install. Camera/lifecycle boundary only; no claim about a real camera, enrollment, or Keystore. */
 @RunWith(RobolectricTestRunner::class)
@@ -158,6 +163,28 @@ class SetupScreenTest {
 }
 
 internal fun SetupActivity.said(id: Int) = findViewById<TextView>(id).text.toString()
+
+/**
+ * Keeps new background work from starting until [look] is done, so a screen can be checked while it still waits. A slow
+ * main thread would otherwise find the work finished already.
+ */
+internal fun whileBackgroundWaits(look: () -> Unit) {
+    val threads = maxOf(64, Runtime.getRuntime().availableProcessors())
+    val held = CountDownLatch(threads)
+    val release = CountDownLatch(1)
+    repeat(threads) {
+        CoroutineScope(Dispatchers.IO).launch {
+            held.countDown()
+            release.await()
+        }
+    }
+    try {
+        check(held.await(20, TimeUnit.SECONDS)) { "Background work is still running" }
+        look()
+    } finally {
+        release.countDown()
+    }
+}
 
 /** Storage and network run off the main thread. */
 internal fun waitFor(

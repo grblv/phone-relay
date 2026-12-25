@@ -22,7 +22,10 @@ class PairingStatusTest {
     fun everyPairedBrowsersStateShowsAStatus() {
         val ids = listOf("browser-a", "browser-b")
 
-        fun shown(state: BrowserManagementStatus) = browsersPresentation(state)
+        fun shown(
+            state: BrowserManagementStatus,
+            working: Boolean = false,
+        ) = browsersPresentation(state, working)
 
         val loading = shown(BrowserManagementStatus())
         assertEquals(context.getString(R.string.browsers_status_loading), loading.headline(context))
@@ -49,16 +52,23 @@ class PairingStatusTest {
         assertEquals(BrowsersAction.RETRY, pending.action)
         assertEquals(R.string.browsers_pending, pending.reason)
 
-        val failed = shown(BrowserManagementStatus(BrowserManagementReadiness.FAILED))
+        val failure = BrowserManagementStatus(BrowserManagementReadiness.FAILED)
+        val failed = shown(failure)
         assertEquals(context.getString(R.string.browsers_status_failed), failed.headline(context))
         assertEquals(StatusTone.FAILED, failed.tone)
         assertEquals(BrowsersAction.RETRY, failed.action)
 
         // Credential rejection outranks whatever the list last showed.
-        val rejected = shown(BrowserManagementStatus(BrowserManagementReadiness.FAILED, credentialsRejected = true))
+        val refusal = BrowserManagementStatus(BrowserManagementReadiness.FAILED, credentialsRejected = true)
+        val rejected = shown(refusal)
         assertEquals(context.getString(R.string.home_mirroring_login_refused), rejected.headline(context))
         assertEquals(StatusTone.ACTION, rejected.tone)
         assertEquals(R.string.mirroring_credentials_rejected, rejected.reason)
+
+        // Trying again replaces the failure at once.
+        for (state in listOf(failure, refusal)) {
+            assertEquals(loading.headline(context), shown(state, working = true).headline(context))
+        }
 
         for (state in listOf(loading, ready, empty, unapproved, pending, failed, rejected)) {
             assertTrue(state.headline(context).length <= 40)

@@ -72,7 +72,11 @@ internal fun showStep(
     step: TextView,
     state: StepState,
 ): String {
-    step.setCompoundDrawablesRelativeWithIntrinsicBounds(0, state.tone.icon, 0, 0)
+    val icon = state.tone.icon(loading = state == StepState.IN_PROGRESS)
+    if (step.needsIcon(icon)) {
+        step.setCompoundDrawablesRelativeWithIntrinsicBounds(0, icon, 0, 0)
+        step.compoundDrawablesRelative[1].startMoving()
+    }
     TextViewCompat.setCompoundDrawableTintList(step, ColorStateList.valueOf(ContextCompat.getColor(step.context, state.tone.color)))
     return step.context.getString(state.label).also { ViewCompat.setStateDescription(step, it) }
 }

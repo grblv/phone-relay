@@ -25,7 +25,7 @@ enum class HomeAction(
 
 /**
  * A status card's content: a short headline and tone, the full reason behind it, and at most one fix. A [note]
- * is the subtitle and adds [noteReason] to the reason.
+ * is the subtitle and adds [noteReason] to the reason. [loading] is as in [StatusContent].
  */
 data class HomeStatus(
     @StringRes val headline: Int,
@@ -37,6 +37,7 @@ data class HomeStatus(
     private val syncedAt: Long? = null,
     @StringRes private val note: Int? = null,
     @StringRes private val noteReason: Int? = null,
+    val loading: Boolean = false,
 ) {
     fun headline(context: Context): String =
         syncedAt?.let { context.getString(headline, DateFormat.getTimeFormat(context).format(Date(it))) }
@@ -61,6 +62,7 @@ data class HomeStatus(
             tone,
             subtitle(context),
             StatusDetails(reason(context), offer(action), offer(settings.takeUnless { it == action })),
+            loading,
         )
     }
 }
@@ -85,6 +87,7 @@ fun phoneConnectionStatus(
                 R.string.home_phone_checking,
                 StatusTone.WAITING,
                 reasonResource = R.string.checking_connection,
+                loading = true,
             )
         state is ConnectionStatus.Failed -> {
             val problem = state.problem
@@ -155,7 +158,8 @@ internal fun mirroringHomeStatus(
         @StringRes headline: Int,
         tone: StatusTone,
         action: HomeAction? = null,
-    ) = HomeStatus(headline, tone, action, reason)
+        loading: Boolean = false,
+    ) = HomeStatus(headline, tone, action, reason, loading = loading)
     // Every app starts selected, so the owner sees the list before anything can be sent.
     if (readiness == MirroringReadiness.ACCESS_REQUIRED && !status.appsReviewed) {
         return HomeStatus(R.string.home_mirroring_apps, StatusTone.ACTION, HomeAction.SELECT_APPS, R.string.mirroring_apps_first)
@@ -170,7 +174,7 @@ internal fun mirroringHomeStatus(
                 syncedAt = time,
             )
         }
-        MirroringReadiness.AWAITING_SYNC -> status(R.string.home_mirroring_syncing, StatusTone.WAITING)
+        MirroringReadiness.AWAITING_SYNC -> status(R.string.home_mirroring_syncing, StatusTone.WAITING, loading = true)
         MirroringReadiness.AWAITING_LISTENER -> status(R.string.home_mirroring_listener, StatusTone.WAITING)
         MirroringReadiness.RECIPIENT_CHANGE_PENDING -> status(R.string.home_mirroring_recipients, StatusTone.WAITING)
         MirroringReadiness.CLEANUP_PENDING -> status(R.string.home_mirroring_cleanup, StatusTone.WAITING)

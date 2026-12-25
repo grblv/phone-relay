@@ -21,20 +21,20 @@ internal class BrowsersPresentation(
     fun headline(context: Context): String = headline.invoke(context)
 }
 
-internal fun browsersPresentation(state: BrowserManagementStatus): BrowsersPresentation {
+/** [working]: the list is being read or changed right now, so an earlier failure no longer shows. */
+internal fun browsersPresentation(
+    state: BrowserManagementStatus,
+    working: Boolean,
+): BrowsersPresentation {
     fun text(
         @StringRes headline: Int,
     ): (Context) -> String = { it.getString(headline) }
-    if (state.credentialsRejected) {
+    if (state.credentialsRejected && !working) {
         return BrowsersPresentation(text(R.string.home_mirroring_login_refused), StatusTone.ACTION, R.string.mirroring_credentials_rejected)
     }
-    return when (state.readiness) {
+    return when (state.readiness.takeUnless { working && it == BrowserManagementReadiness.FAILED } ?: BrowserManagementReadiness.LOADING) {
         BrowserManagementReadiness.LOADING ->
-            BrowsersPresentation(
-                text(R.string.browsers_status_loading),
-                StatusTone.WAITING,
-                R.string.browsers_loading,
-            )
+            BrowsersPresentation(text(R.string.browsers_status_loading), StatusTone.WAITING, R.string.browsers_loading)
         BrowserManagementReadiness.PENDING ->
             BrowsersPresentation(
                 text(R.string.browsers_status_pending),

@@ -61,7 +61,7 @@ class MirroringScreenTest {
 
     private fun install(
         name: String,
-        label: String,
+        label: CharSequence,
     ) = shadowOf(context.packageManager).installPackage(
         PackageInfo().apply {
             packageName = name
@@ -186,6 +186,7 @@ class MirroringScreenTest {
 
     private val MirroringActivity.syncRow get() = findViewById<View>(R.id.mirroring_sync)
     private val MirroringActivity.syncSubtitle get() = syncRow.findViewById<TextView>(R.id.setting_subtitle)
+    private val MirroringActivity.syncIcon get() = syncSubtitle.compoundDrawablesRelative[0]?.let { shadowOf(it).createdFromResId }
 
     private fun MirroringActivity.syncTextAt(
         readiness: MirroringReadiness,
@@ -206,9 +207,11 @@ class MirroringScreenTest {
 
             assertTrue(activity.syncRow.performClick())
             assertEquals("Syncing…", activity.syncSubtitle.text.toString())
+            assertEquals(R.drawable.ic_loading, activity.syncIcon)
             assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, activity.syncSubtitle.accessibilityLiveRegion)
             // Without the time: a sync that found nothing new keeps the earlier one.
             assertEquals("Synced", activity.syncTextAt(MirroringReadiness.SYNCED, acceptedAt = 1_000))
+            assertNull(activity.syncIcon)
             // A later sync is not the one asked for.
             assertEquals("Synced", activity.syncTextAt(MirroringReadiness.AWAITING_SYNC))
         }
@@ -464,6 +467,47 @@ class MirroringScreenTest {
             val row = activity.layoutInflater.inflate(R.layout.activity_mirroring, null).findViewById<View>(R.id.mirroring_apps)
             assertEquals(View.VISIBLE, row.findViewById<View>(R.id.setting_subtitle).visibility)
         }
+
+    @Test
+    fun selectAppsShowsThatItLoadsInTheListsPlace() {
+        val controller = Robolectric.buildActivity(MirroringAppsActivity::class.java)
+
+        fun shown() = listOf(R.id.mirroring_apps_busy, R.id.mirroring_apps_list).map { controller.get().findViewById<View>(it).visibility }
+        try {
+            whileBackgroundWaits {
+                controller.create().start().postCreate(null).resume()
+                assertEquals(listOf(View.VISIBLE, View.GONE), shown())
+                val busy = controller.get().findViewById<ImageView>(R.id.mirroring_apps_busy)
+                assertEquals(R.drawable.ic_loading, shadowOf(busy.drawable).createdFromResId)
+            }
+            waitFor("the apps") { shown() == listOf(View.GONE, View.VISIBLE) }
+            // Coming back reads the apps again, behind the list that is already there.
+            whileBackgroundWaits {
+                controller.pause().resume()
+                idle()
+                assertEquals(listOf(View.GONE, View.VISIBLE), shown())
+            }
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun searchingAfterTheAppsCouldNotLoadDoesNotLookLikeLoading() {
+        val unreadable =
+            object : CharSequence by "Unreadable" {
+                override fun toString(): String = error("Synthetic failure")
+            }
+        install("dev.example.unreadable", unreadable)
+        withScreen(MirroringAppsActivity::class.java) { activity ->
+            val status = activity.findViewById<TextView>(R.id.mirroring_apps_status)
+            val failed = activity.getString(R.string.mirroring_apps_failed)
+            waitFor("the failure") { status.text.toString() == failed }
+            activity.findViewById<EditText>(R.id.mirroring_apps_search).setText("ca")
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.mirroring_apps_busy).visibility)
+            assertEquals(failed, status.text.toString())
+        }
+    }
 
     @Test
     fun appSelectionShowsOneLineOfGuidanceAndEachAppAsASwitch() =

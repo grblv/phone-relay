@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.os.Looper
 import android.view.View
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.view.isVisible
 import androidx.work.Configuration
@@ -133,6 +134,19 @@ class HomeScreenTest {
                     sheet.dismiss()
                 }
             }
+        }
+
+    @Test
+    fun theStatusIconsMoveDuringASyncAndNotDuringAWait() =
+        home { activity ->
+            fun icons(readiness: MirroringReadiness): Set<Int> {
+                activity.chat.showStatus(mirroringHomeStatus(MirroringStatus(readiness), PhoneResetStatus.NONE), null)
+                val middle = activity.findViewById<ImageView>(R.id.chat_rest_icon).drawable
+                val line = activity.findViewById<TextView>(R.id.chat_status).compoundDrawablesRelative[0]
+                return setOf(middle, line).map { shadowOf(it).createdFromResId }.toSet()
+            }
+            assertEquals(setOf(R.drawable.ic_loading), icons(MirroringReadiness.AWAITING_SYNC))
+            assertEquals(setOf(R.drawable.ic_tone_waiting), icons(MirroringReadiness.UNLOCK_REQUIRED))
         }
 
     @Test

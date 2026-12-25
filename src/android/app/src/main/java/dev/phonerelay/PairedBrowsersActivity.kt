@@ -20,6 +20,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withResumed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -29,6 +32,9 @@ open class PairedBrowsersActivity : ComponentActivity() {
     private lateinit var rows: LinearLayout
     private lateinit var card: StatusCard
     private var operation: Job? = null
+
+    /** [operation] is running. A saved revocation can also wait for hours with nothing under way. */
+    private val working = MutableStateFlow(false)
     private var consent: Dialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,14 +69,17 @@ open class PairedBrowsersActivity : ComponentActivity() {
         findViewById<Button>(R.id.browsers_refresh).setOnClickListener { refresh() }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                browsers.status.collect(::show)
+                combine(browsers.status, working, ::Pair).collect { (state, working) -> show(state, working) }
             }
         }
     }
 
     /** Internal for the emulator screenshot showcase. */
-    internal fun show(state: BrowserManagementStatus) {
-        val presentation = browsersPresentation(state)
+    internal fun show(
+        state: BrowserManagementStatus,
+        working: Boolean = false,
+    ) {
+        val presentation = browsersPresentation(state, working)
         val action =
             presentation.action?.let { action ->
                 StatusAction(getString(action.label)) {
@@ -81,7 +90,12 @@ open class PairedBrowsersActivity : ComponentActivity() {
                 }
             }
         card.show(
-            StatusContent(presentation.headline(this), presentation.tone, details = StatusDetails(getString(presentation.reason), action)),
+            StatusContent(
+                presentation.headline(this),
+                presentation.tone,
+                details = StatusDetails(getString(presentation.reason), action),
+                loading = working,
+            ),
         )
         rows.removeAllViews()
         val now = System.currentTimeMillis()
@@ -138,17 +152,26 @@ open class PairedBrowsersActivity : ComponentActivity() {
     /** Runs what the owner confirmed, ending a refresh that would only delay it. */
     private fun confirmed(change: suspend () -> Unit) {
         operation?.cancel()
-        operation = lifecycleScope.launch { change() }
+        start(change)
     }
 
     private fun refresh() {
         if (operation?.isActive != true) {
-            operation =
-                lifecycleScope.launch {
-                    lifecycle.withResumed { }
-                    browsers.refresh()
-                }
+            start {
+                lifecycle.withResumed { }
+                browsers.refresh()
+            }
         }
+    }
+
+    private fun start(work: suspend () -> Unit) {
+        operation =
+            lifecycleScope.launch {
+                working.value = true
+                work()
+                // A cancelled one has made way for the next, or for the refresh on return.
+                if (isActive) working.value = false
+            }
     }
 
     override fun onResume() {

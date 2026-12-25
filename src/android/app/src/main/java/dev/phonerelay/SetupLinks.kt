@@ -51,7 +51,8 @@ internal class SetupLinks
             }
         private var shown = 2
         private var connected = 1
-        private var moving = false
+        internal var moving = false
+            private set
         private var seen = false
 
         init {

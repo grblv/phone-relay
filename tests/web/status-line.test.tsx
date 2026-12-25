@@ -61,6 +61,20 @@ test('each tone shows its own icon and says its name with the headline', () => {
   }
 });
 
+test('only a loading status moves, and it is still announced as waiting', () => {
+  const status: Status = { headline: 'Checking…', tone: 'waiting', details };
+  const { container, rerender } = render(
+    <StatusLine status={{ ...status, loading: true }} />,
+  );
+  const moving = () =>
+    container.querySelector('svg[data-tone="waiting"][data-loading="true"]');
+  expect(moving()).not.toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent('Waiting: Checking…');
+
+  rerender(<StatusLine status={status} />);
+  expect(moving()).toBeNull();
+});
+
 test('a changed headline or tone restarts the change time and a repeat keeps it', () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-11-27T10:00:00Z'));
