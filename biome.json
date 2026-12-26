@@ -8,8 +8,7 @@
       "!**/*.svg",
       "!src/android",
       "!.scratch",
-      "!docs/agents",
-      "!docs/research"
+      "!docs/agents"
     ]
   },
   "formatter": { "indentStyle": "space" },

@@ -24,8 +24,19 @@ function trimmed(link: string): string {
   return URL.canParse(url) && !disguised.test(url) ? url : '';
 }
 
-/** Text exactly as the phone or browser sent it, with its web links clickable. */
-export function LinkedText({ text }: { text: string }) {
+const blank = /[\s\p{Default_Ignorable_Code_Point}]/u;
+/** Text without the blank end that mail senders pad a preview with. Reads long text in one pass. */
+function unpadded(text: string): string {
+  let end = text.length;
+  while (blank.test(text.charAt(end - 1))) end--;
+  // An invisible character right after the last visible one belongs to it, as in ❤️.
+  const padding = text.slice(end).search(/\s/);
+  return padding < 0 ? text : text.slice(0, end + padding);
+}
+
+/** Text as the phone or browser sent it, without a blank end and with its web links clickable. */
+export function LinkedText({ text: original }: { text: string }) {
+  const text = unpadded(original);
   const parts = [];
   let end = 0;
   for (const { 0: match, index } of text.matchAll(webLink)) {

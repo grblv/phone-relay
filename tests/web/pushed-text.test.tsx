@@ -155,6 +155,38 @@ test('text before a link can’t reverse how its address reads', () => {
   });
 });
 
+// Mail senders pad a short preview, so that the rest of the mail stays out of it.
+test.each([
+  ['line breaks', '\n'.repeat(12)],
+  ['no-break spaces', ' \u00a0'.repeat(300)],
+  ['invisible joiners', ' \u034f \u200c \u00a0'.repeat(150)],
+  ['figure spaces and soft hyphens', ' \u2007\u00ad'.repeat(300)],
+])('%s after the last word are not shown', (_, padding) => {
+  const items = show(
+    { ...notification, body: `A converted\n\nschool${padding}` },
+    pushed(`A converted\n\nschool${padding}`),
+  );
+  expect(items).toHaveLength(2);
+  for (const item of items)
+    expect(within(item).getByRole('paragraph').textContent).toBe(
+      'A converted\n\nschool',
+    );
+});
+
+test('looking for a blank end in 16,000 blanks takes no time', () => {
+  const startedAt = performance.now();
+  LinkedText({ text: `${' '.repeat(16_000)}a` });
+  LinkedText({ text: ' \u034f'.repeat(8_000) });
+  expect(performance.now() - startedAt).toBeLessThan(50);
+});
+
+test('an emoji at the end of a text keeps the invisible character that colours it', () => {
+  const [text] = show(pushed('Thanks \u2764\ufe0f \u034f '));
+  expect(within(text!).getByRole('paragraph').textContent).toBe(
+    'Thanks \u2764\ufe0f',
+  );
+});
+
 test('web links in a notification open in a new tab too', () => {
   const [chat] = show(notification);
   const link = within(chat!).getByRole('link');

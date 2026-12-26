@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### 🖥️ Receiver and dashboard
+
+#### 🐛 Bug fixes
+
+- **Show more** no longer appears on a text that has only blank space left to show.
+
 ## 0.2.0 (2026-12-26)
 
 ### 📱 App
