@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-26)
 
 ### 📱 App
+
+Phone Relay has a new look, and the dashboard can now act on your phone: dismiss a notification
+there or mute its app. Update your receiver and dashboard before the app, because these need both.
 
 #### ✨ Features
 
@@ -38,8 +41,6 @@
 - Approving a second browser while the first is still pairing says so instead of blaming Tailscale.
 - While a browser you approved hasn't finished pairing, the home screen says so instead of
   **Sync failed**. Syncing resumes as soon as the browser finishes or its time runs out.
-- Dismissing a notification removes only the exact one you saw in the dashboard.
-- An app you turned back on after a browser muted it stays on, also after Phone Relay restarts.
 
 #### 🔧 Changes
 
