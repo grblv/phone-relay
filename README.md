@@ -46,22 +46,29 @@ the details.
 
 You need:
 
-- a Tailscale network with MagicDNS and HTTPS certificates turned on
-- a Linux machine in it to run the receiver
+- a Tailscale network with MagicDNS and HTTPS certificates turned on, under
+  [DNS](https://login.tailscale.com/admin/dns) in its admin console
+- a Linux server in it to run the receiver, which you can reach over SSH with a key
+- a Linux computer, to build the receiver and send it to the server
 - a phone with Android 8 or newer
-- a computer with this repository, to package the receiver
 
-Sign the phone, the Linux machine and your computers in to the same Tailscale account.
+Sign the phone, the server and your computers in to the same Tailscale account.
 
-1. **Prepare your computer.** Install Node, as in
-   [Development](DEVELOPMENT.md#getting-started), and rootless Podman. Building the app
-   yourself also needs the Android tools described there.
+1. **Prepare your computer.** Install Git, Node and Podman 4.4 or newer from your package
+   manager, then get Phone Relay:
+
+   ```bash
+   git clone https://github.com/grblv/phone-relay.git
+   cd phone-relay
+   ```
+
 2. **Set up the receiver**, as in
    [First deployment](src/tailnet/README.md#first-deployment).
 3. **Install the app.** On the phone, download the APK from the
    [latest release](https://github.com/grblv/phone-relay/releases/latest) and open it.
 
-   To build it yourself instead, turn on USB debugging, connect the phone and run:
+   To build it yourself instead, install the [Android tools](DEVELOPMENT.md#android-tools),
+   turn on USB debugging, connect the phone and run:
 
    ```bash
    source src/android/env.sh

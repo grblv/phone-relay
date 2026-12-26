@@ -6,6 +6,46 @@ revocation, encrypted notification publication with bounded atomic staging,
 24-hour expiry and maintenance, encrypted text, dismissals and mutes from browsers to the
 phone, and destruction-only phone reset.
 
+## The protocol at a glance
+
+Dashed arrows are QR codes on your computer's screen, which the phone's camera reads. Solid
+arrows are HTTPS inside your Tailscale network. The receiver never calls the phone or the
+browser: they ask, and it answers once it has something new.
+
+```mermaid
+sequenceDiagram
+    participant P as Phone
+    participant R as Receiver
+    participant B as Browser
+
+    Note over P,B: 1. Enrollment, once per phone
+    R-->>P: Enrollment code
+    P->>R: Phone's public key and the code, signed
+    Note over R: Pins the phone's key
+
+    Note over P,B: 2. Pairing, once per browser
+    B->>R: Browser's public key, hashes of two secrets
+    B-->>P: Browser's public key, first secret
+    Note over P: You approve, and the phone<br/>pins the browser's key
+    P->>R: Signed approval with an encrypted proof
+    R->>B: Approval
+    Note over B: Decrypts the proof, finds its<br/>first secret, pins the phone's key
+    B->>R: Second secret
+    Note over R: Checks its hash,<br/>pairs the browser
+
+    Note over P,B: 3. Every sync
+    P->>R: New or changed notifications,<br/>encrypted per browser and signed
+    P->>R: Signed list of current notifications
+    R->>B: List and encrypted notifications
+    Note over B: Checks the signatures,<br/>decrypts and shows them
+
+    Note over P,B: 4. Text, dismissal or mute from a browser
+    B->>R: Encrypted with a key from the phone's sync
+    R->>P: The same, still encrypted
+    P->>R: Signed receipt
+    Note over R: Deletes it
+```
+
 ## How content is protected
 
 The receiver is trusted for availability, request lifetime and time. It gets no key to
@@ -111,13 +151,35 @@ with the dashboard's. Run heavy builds and browser suites serially.
 ## First deployment
 
 `scripts/receiver` sets up a Linux host with systemd and deploys to it over SSH from a
-workstation with rootless Podman. The host needs Tailscale with MagicDNS and HTTPS
-certificates enabled, and must be signed in as the owner, not tagged. `install` gets
-Podman through pacman or dnf; on another distribution install it first.
+Linux workstation with Git, Node and rootless Podman. The host needs Tailscale with
+MagicDNS and HTTPS certificates enabled, and must be signed in as the owner, not tagged.
 
-1. On the workstation, copy `deploy.env.example` to `deploy.env` and fill it in.
-   `RECEIVER_OWNER_ID` is any name of 1 to 128 letters, digits, `_` or `-`; it is bound
-   into every pairing, so choose it once. `RECEIVER_OWNER_LOGIN` is your Tailscale login.
+Podman must be 4.4 or newer; `podman --version` shows it. `install` gets it for the host
+through pacman or dnf; on another distribution install it and `curl` first.
+
+The script can't enter an SSH password. This must succeed without asking for one:
+
+```bash
+ssh -o BatchMode=yes user@receiver-host true
+```
+
+If it doesn't, make a key with `ssh-keygen`, unless you have one, and copy it to the host
+with `ssh-copy-id user@receiver-host`.
+
+1. On the workstation, copy `deploy.env.example` to `deploy.env` and fill it in. This shows
+   the two names it needs:
+
+   ```bash
+   ssh user@receiver-host 'tailscale whois "$(tailscale ip -4)"'
+   ```
+
+   - `RECEIVER_ORIGIN` is `https://` and the name under `Machine`.
+   - `RECEIVER_OWNER_LOGIN` is the name under `User`, your Tailscale login.
+   - `RECEIVER_OWNER_ID` is any name of 1 to 128 letters, digits, `_` or `-`; it is bound
+     into every pairing, so choose it once.
+   - `RECEIVER_DATA_DIR` is an absolute path in your home folder on the host, for the
+     receiver's private files. `install` creates it.
+
 2. Prepare the host:
 
    ```bash
