@@ -24,6 +24,7 @@ function fixture() {
       row = { generation: generation + 1, profile: null };
       return { deleted: true, notified: true };
     },
+    announceRevocation: () => {},
     onChange: () => () => {},
   };
   return {
@@ -54,6 +55,33 @@ test('an unauthorized lifetime cannot load keys, start pairing or read notificat
   expect(request).not.toHaveBeenCalled();
   expect(owner.getSnapshot().pairing.code).toBeUndefined();
   expect(owner.getSnapshot().notifications.records).toEqual([]);
+});
+
+test('a browser that was never paired announces no revocation when the receiver has no phone', async () => {
+  const { vault, authorized } = fixture();
+  const announceRevocation = vi.fn();
+  const origin = 'https://receiver.example.ts.net';
+  const lifetime = new MirroringLifetime(
+    'owner',
+    origin,
+    () => ({ ...vault, announceRevocation }),
+    async <T>() =>
+      ({
+        protocol,
+        origin,
+        owner: 'owner',
+        phone: null,
+        recipients: [],
+        serverNow: Date.now(),
+      }) as T,
+    authorized,
+  );
+  await lifetime.check();
+  expect(lifetime.getSnapshot().pairing).toMatchObject({
+    status: 'unpaired',
+    phoneEnrolled: false,
+  });
+  expect(announceRevocation).not.toHaveBeenCalled();
 });
 
 test('forget clears both views immediately and fences a late setup response in the same signed-in account', async () => {

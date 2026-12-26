@@ -184,6 +184,7 @@ private fun SetupFailure.message(): (Context) -> String =
                     ScanRefusal.EXPIRED -> R.string.setup_scan_expired
                     ScanRefusal.OTHER_RECEIVER -> R.string.setup_scan_other_receiver
                     ScanRefusal.REVOKING -> R.string.setup_scan_revoking
+                    ScanRefusal.APPROVAL_OPEN -> R.string.setup_scan_approval_open
                 },
             )
         loginRefused -> text(R.string.setup_login_refused)

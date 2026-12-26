@@ -24,6 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 /** One test per class: the connection checker and reset are process-wide and keep the first test's application. */
 @RunWith(RobolectricTestRunner::class)
@@ -36,7 +37,7 @@ class PhoneConnectionScreenTest {
     private fun state(activity: PhoneConnectionActivity) = activity.findViewById<TextView>(R.id.phone_connection_state).text.toString()
 
     @Test
-    fun disconnectThisPhoneIsOfferedOnceSetUpAndRunsTheSecurityReset() {
+    fun disconnectThisPhoneIsOfferedOnceSetUpAndAsksBeforeTheSecurityReset() {
         WorkManager.initialize(context, Configuration.Builder().build())
         shadowOf(context).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
         val fresh = Robolectric.buildActivity(PhoneConnectionActivity::class.java, Intent()).setup()
@@ -68,7 +69,22 @@ class PhoneConnectionScreenTest {
             assertEquals(activity.getString(R.string.disconnect_phone), disconnect.text.toString())
             assertEquals(activity.getString(R.string.phone_connection_set_up), state(activity))
 
-            disconnect.performClick()
+            // A double tap asks once, and leaving the screen takes the question away.
+            repeat(2) { disconnect.performClick() }
+            assertEquals(1, ShadowDialog.getShownDialogs().count { it.isShowing })
+            controller.pause()
+            assertEquals(0, ShadowDialog.getShownDialogs().count { it.isShowing })
+            controller.resume()
+
+            // Nothing is deleted before the owner confirms, and Cancel leaves the phone set up.
+            for (answer in listOf(R.id.confirm_cancel, R.id.confirm_yes)) {
+                disconnect.performClick()
+                idle()
+                assertNull(disconnect.icon)
+                assertEquals(0L, resets.generation)
+                assertTrue(mirroring.contains("enabled"))
+                ShadowDialog.getLatestDialog().findViewById<Button>(answer).performClick()
+            }
             assertEquals(R.drawable.ic_loading, shadowOf(disconnect.icon).createdFromResId)
             for (attempt in 1..500) {
                 if (disconnect.visibility == View.GONE) break

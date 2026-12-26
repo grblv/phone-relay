@@ -17,6 +17,9 @@ import java.util.UUID
 
 class RecipientRecoveryPendingException : IOException("Saved recipient change is awaiting synchronization")
 
+/** The receiver takes no notifications until the browser approved last confirms, or its approval runs out. */
+class BrowserUnconfirmedException : IOException("The approved browser hasn't confirmed")
+
 enum class BrowserManagementReadiness { LOADING, READY, PENDING, FAILED }
 
 data class BrowserManagementStatus(
@@ -24,7 +27,7 @@ data class BrowserManagementStatus(
     val browserIds: List<String> = emptyList(),
     val pendingBrowserId: String? = null,
     val credentialsRejected: Boolean = false,
-    /** Listed by the receiver but never approved on this phone with that key; publication refuses them. */
+    /** Listed by the receiver without a standing approval on this phone for that key; publication refuses them. */
     val unapprovedBrowserIds: List<String> = emptyList(),
     /** What this phone and the receiver know about each listed browser. */
     val details: Map<String, BrowserDetails> = emptyMap(),
@@ -76,7 +79,7 @@ private class ScannedPreview(
     suggestedName: String?,
 ) : PairingPreview(task, origin, browserId, requestId, suggestedName)
 
-enum class ScanRefusal { UNREADABLE, ENROLLMENT_NEEDED, BROWSER_NEEDED, EXPIRED, OTHER_RECEIVER, REVOKING }
+enum class ScanRefusal { UNREADABLE, ENROLLMENT_NEEDED, BROWSER_NEEDED, EXPIRED, OTHER_RECEIVER, REVOKING, APPROVAL_OPEN }
 
 internal class ScanRefusedException(val refusal: ScanRefusal) : IllegalArgumentException()
 
@@ -170,6 +173,12 @@ internal interface PhonePairingPlatform {
 
     /** The receiver has an approval that was finished in the background; the browser confirms it next. */
     suspend fun approvalFinished() {}
+
+    /**
+     * The phone gave up an approval without its browser pairing, so a sync is worth trying. The receiver may still refuse it
+     * for a while: it holds an approval that the owner discarded until that runs out.
+     */
+    suspend fun approvalLapsed() {}
 
     suspend fun pause(millis: Long) = delay(millis)
 }
@@ -311,6 +320,12 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                         state.put("enrollmentHash", PairingProtocol.digest(code.getString("token")))
                     } else {
                         requireApprovalIdentity(state, code, owner)
+                        // One at a time: the receiver takes no other approval, and this one must not hide how that one ends.
+                        if (state!!.has(PairingProtocol.UNCONFIRMED_BROWSER) &&
+                            checkApproval(state, platform::requireConsent) == ConfirmationStep.WAITING
+                        ) {
+                            throw ScanRefusedException(ScanRefusal.APPROVAL_OPEN)
+                        }
                     }
                     val confirmed = name?.let { requireNotNull(PairingProtocol.browserName(it)) { "Browser name" } }
                     val identity = state!!
@@ -334,6 +349,7 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                                 )
                             }.also {
                                 identity.put("lastRequest", code.getString("requestId"))
+                                    .put(PairingProtocol.UNCONFIRMED_BROWSER, code.getString("browserId"))
                                 // Pin the key scanned from the browser's screen, never one the receiver supplies later.
                                 PairingProtocol.approve(
                                     identity,
@@ -365,19 +381,14 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                     } else {
                         val session = platform.call(state, "/api/mirroring/session")
                         PairingProtocol.matchSession(state, session)
-                        val paired =
-                            if (state.has("lastRequest")) {
-                                platform.call(state, "/api/mirroring/pairings/${state.getString("lastRequest")}").getString("status")
-                            } else {
-                                ""
-                            }
+                        val step = if (state.has("lastRequest")) checkApproval(state, platform::requireConsent) else null
                         platform.requireConsent()
-                        if (paired == "paired") platform.changed()
+                        if (step == ConfirmationStep.PAIRED) platform.changed()
                         status(
                             state,
-                            when (paired) {
-                                "paired" -> SetupPhase.PAIRED
-                                "approved" -> SetupPhase.AWAIT_BROWSER
+                            when (step) {
+                                ConfirmationStep.PAIRED -> SetupPhase.PAIRED
+                                ConfirmationStep.WAITING -> SetupPhase.AWAIT_BROWSER
                                 else -> SetupPhase.ENROLLED
                             },
                         )
@@ -389,10 +400,10 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                     platform.requireConsent()
                     val state = platform.read() ?: error("No identity")
                     require(state.getBoolean("enrolled") && !state.has("revocation"))
-                    require(state.getJSONObject("pending").getString("path") == "/api/mirroring/approvals")
-                    state.remove("pending")
+                    // A sync may have delivered the approval while the screen still offered this.
+                    require(state.has("pending") || state.has(PairingProtocol.UNCONFIRMED_BROWSER))
                     platform.requireConsent()
-                    platform.save(state)
+                    lapse(state)
                     status(state, SetupPhase.ENROLLED)
                 }
         }
@@ -419,10 +430,7 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                 platform.call(state, pending.getString("path"), pending.getJSONObject("body"))
             } catch (exception: ReceiverOperationRejected) {
                 // An approval that can never succeed would only keep the other browsers from syncing.
-                if (state.optBoolean("enrolled") && exception.definitive && !exception.loginRefused) {
-                    state.remove("pending")
-                    platform.save(state)
-                }
+                if (state.optBoolean("enrolled") && exception.definitive && !exception.loginRefused) lapse(state)
                 throw exception
             }
         requireAllowed()
@@ -480,6 +488,69 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
     }
 
     /**
+     * Asks the receiver how the last approval stands, and settles it when it is over: [ConfirmationStep.WAITING] until the
+     * browser confirms, [ConfirmationStep.PAIRED] once it has, [ConfirmationStep.STOPPED] after any other end, such as
+     * expiry. Changes nothing when [requireAllowed] throws.
+     */
+    private suspend fun checkApproval(
+        state: JSONObject,
+        requireAllowed: () -> Unit = { check(platform.authorized()) },
+    ): ConfirmationStep {
+        val request = state.getString("lastRequest")
+        val live =
+            try {
+                platform.call(state, "/api/mirroring/pairings/$request")
+            } catch (exception: ReceiverOperationRejected) {
+                // Anything but expired or removed says nothing about the approval.
+                if (exception.status != 410 && exception.status != 404) throw exception
+                null
+            }
+        requireAllowed()
+        val step =
+            when (live?.takeIf { it.getString("requestId") == request }?.getString("status")) {
+                "approved" -> ConfirmationStep.WAITING
+                // Never publish to a browser this phone has not approved with the scanned key.
+                "paired" ->
+                    if (PairingProtocol.approvedBrowsers(state)?.has(live.getString("browserId")) == true) {
+                        ConfirmationStep.PAIRED
+                    } else {
+                        ConfirmationStep.STOPPED
+                    }
+                else -> ConfirmationStep.STOPPED
+            }
+        if (step != ConfirmationStep.WAITING) settleApproval(state, paired = step == ConfirmationStep.PAIRED)
+        return step
+    }
+
+    /** Records how an approval ended, once: a browser that is [paired] keeps its key whatever the receiver says later. */
+    private suspend fun settleApproval(
+        state: JSONObject,
+        paired: Boolean,
+    ) {
+        if (!state.has(PairingProtocol.UNCONFIRMED_BROWSER)) return
+        if (!paired) return lapse(state)
+        state.remove(PairingProtocol.UNCONFIRMED_BROWSER)
+        platform.save(state)
+    }
+
+    /** Forgets an approval that ended without its browser pairing. */
+    private suspend fun lapse(state: JSONObject) {
+        PairingProtocol.dropApproval(state)
+        platform.save(state)
+        platform.approvalLapsed()
+    }
+
+    /** Settles an approval whose end nobody was waiting for, such as one that expired while the phone was offline. */
+    private suspend fun settleOpenApproval(state: JSONObject) {
+        if (!state.has(PairingProtocol.UNCONFIRMED_BROWSER) || state.has("pending")) return
+        try {
+            checkApproval(state)
+        } catch (exception: Exception) {
+            if (exception is CancellationException) throw exception
+        }
+    }
+
+    /**
      * Runs a [change] the owner just confirmed, telling it whether that was allowed. Leaving the screen while another
      * operation holds the lock doesn't take the confirmation back.
      */
@@ -499,6 +570,7 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
             val state = platform.read() ?: error("Enroll first")
             require(state.getBoolean("enrolled") && !state.has("revocation") && browserId in current.browserIds)
             // The receiver cancels an approval the browser hasn't confirmed with any revocation, so this one is not sent anymore.
+            // Whether the browser had confirmed is checked once the receiver has the revocation.
             state.remove("pending")
             platform.save(state.put("revocation", JSONObject().put("browserId", browserId)))
             platform.changed()
@@ -536,7 +608,10 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                     state = platform.read()
                     if (state?.optBoolean("enrolled") == true && state.has("pending")) finishApproval(state)
                     if (state?.has("revocation") != true) {
-                        state?.let { adoptLegacyApprovals(it) }
+                        state?.let {
+                            settleOpenApproval(it)
+                            adoptLegacyApprovals(it)
+                        }
                         return@withLock RevocationRecovery.NONE
                     }
                     // Fence saved exclusion before any recovery network work or readiness failure.
@@ -598,6 +673,7 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                     identity = acknowledged
                     state = identity
                 }
+                settleOpenApproval(identity)
                 val session = managementSession(identity)
                 check(platform.authorized())
                 val ids = PairingProtocol.recipientIds(session)
@@ -646,7 +722,9 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
 
     private suspend fun awaitBrowser(deadline: Long): BrowserConfirmation {
         var requestId: String? = null
-        while (platform.now() < deadline) {
+        while (true) {
+            // The last check comes after the deadline: only the receiver's answer that the approval ran out ends it on the phone.
+            val last = platform.now() >= deadline
             val step =
                 commands.withLock {
                     try {
@@ -659,28 +737,13 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
                         ) {
                             return@withLock ConfirmationStep.STOPPED
                         }
-                        val request = state.getString("lastRequest").also { requestId = it }
-                        val live = platform.call(state, "/api/mirroring/pairings/$request")
-                        check(platform.authorized())
-                        when (if (live.getString("requestId") == request) live.getString("status") else "") {
-                            "approved" -> ConfirmationStep.WAITING
-                            "paired" ->
-                                // Never publish to a browser this phone has not approved with the scanned key.
-                                if (PairingProtocol.approvedBrowsers(state)?.has(live.getString("browserId")) == true) {
-                                    platform.changed()
-                                    ConfirmationStep.PAIRED
-                                } else {
-                                    ConfirmationStep.STOPPED
-                                }
-                            // "pending": this phone's approval never reached the receiver (it was discarded); "cancelled";
-                            // or a status for another request.
-                            else -> ConfirmationStep.STOPPED
-                        }
+                        requestId = state.getString("lastRequest")
+                        checkApproval(state).also { if (it == ConfirmationStep.PAIRED) platform.changed() }
                     } catch (exception: Exception) {
                         if (exception is CancellationException) throw exception
                         when {
                             !platform.authorized() -> ConfirmationStep.STOPPED
-                            // Expired (410), removed (404) or credentials rejected: waiting cannot help.
+                            // Credentials rejected: waiting cannot help.
                             exception is ReceiverOperationRejected && exception.definitive -> ConfirmationStep.STOPPED
                             else -> ConfirmationStep.FAILED
                         }
@@ -689,11 +752,10 @@ internal class PhonePairing(private val platform: PhonePairingPlatform) {
             when (step) {
                 ConfirmationStep.PAIRED -> return BrowserConfirmation.PAIRED
                 ConfirmationStep.STOPPED -> return BrowserConfirmation.STOPPED
-                ConfirmationStep.WAITING -> platform.pause(CONFIRMATION_POLL_MILLIS)
-                ConfirmationStep.FAILED -> platform.pause(CONFIRMATION_RETRY_MILLIS)
+                ConfirmationStep.WAITING -> if (last) return BrowserConfirmation.STOPPED else platform.pause(CONFIRMATION_POLL_MILLIS)
+                ConfirmationStep.FAILED -> if (last) return BrowserConfirmation.STOPPED else platform.pause(CONFIRMATION_RETRY_MILLIS)
             }
         }
-        return BrowserConfirmation.STOPPED
     }
 
     private suspend fun managementSession(state: JSONObject): JSONObject {

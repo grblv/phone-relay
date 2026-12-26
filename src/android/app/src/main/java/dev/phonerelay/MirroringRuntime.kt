@@ -178,7 +178,7 @@ class MirroringRuntime private constructor(private val context: Context) {
                 ) { after ->
                     val collected =
                         try {
-                            platform.collectTexts(after, changed = ::browserAsked, mute = ::mute) {
+                            platform.collectTexts(after, changed = ::syncWithoutWaiting, mute = ::mute) {
                                 mutableReceivedTextVersion.update { it + 1 }
                             }
                         } catch (exception: Exception) {
@@ -198,8 +198,11 @@ class MirroringRuntime private constructor(private val context: Context) {
             mutableMuteVersion.value++
         }
 
-    /** What a browser asked for needs a sync. It just came through the receiver, so a wait between retries is pointless. */
-    private fun browserAsked() {
+    /**
+     * Syncs without the rest of a wait between retries, which has become pointless: a browser's request just came through
+     * the receiver, or the phone gave up an approval that kept syncs waiting.
+     */
+    internal fun syncWithoutWaiting() {
         scope.launch {
             mirror.retryNow()
             changed()

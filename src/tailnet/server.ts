@@ -113,9 +113,10 @@ export function createPairingReceiver(
   const holdMs = options.wait?.holdMs ?? sessionWait.holdMs;
   const heldLimit = options.wait?.heldLimit ?? sessionWait.heldLimit;
   // Each held session re-evaluates its own view when woken; unchanged views keep waiting.
-  const held = new Set<() => void>();
+  const heldSessions = new Set<() => void>();
+  const heldListings = new Set<() => void>();
   const wake = () => {
-    for (const check of [...held]) check();
+    for (const check of [...heldSessions, ...heldListings]) check();
   };
   const hash = (view: unknown) =>
     createHash('sha256').update(JSON.stringify(view)).digest('base64url');
@@ -124,6 +125,7 @@ export function createPairingReceiver(
     response: ServerResponse,
     after: string | null,
     version: () => string,
+    held = heldSessions,
     ms = holdMs,
   ) => {
     if (after === null || after !== version() || held.size >= heldLimit)
@@ -180,6 +182,8 @@ export function createPairingReceiver(
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     response.setHeader(
       'Content-Security-Policy',
       `default-src 'self'; script-src 'self'; style-src 'self' 'nonce-${styleNonce}'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`,
@@ -200,11 +204,18 @@ export function createPairingReceiver(
       const path = url.pathname;
       if (path.startsWith('/api/mirroring/')) {
         const route = path.slice('/api/mirroring'.length);
+        // Another site's plain GET names no origin, yet carries the owner's login. The phone sends no such header.
+        const site = request.headers['sec-fetch-site'];
+        requireValue(
+          site === undefined || site === 'same-origin',
+          403,
+          'Wrong host or origin',
+        );
         // This exact POST accepts only a pinned, installation-bound destruction
         // signature. All reads and every other operation still require owner JWT.
         const reset = request.method === 'POST' && route === '/reset';
         if (!reset) authenticate(request.headers['tailscale-user-login']);
-        // The phone's held `GET /texts` is small and must not occupy a slot while it waits.
+        // The phone's held `GET /texts` must not occupy a slot while it waits.
         if (
           /^\/(records|snapshots)(\/|$)/.test(route) ||
           /^\/texts\/[\w-]+$/.test(route) ||
@@ -254,6 +265,7 @@ export function createPairingReceiver(
             response,
             after,
             () => hash(store.waitingForPhone()),
+            heldListings,
             phoneWait.holdMs,
           );
           if (response.destroyed || response.writableEnded) return;
@@ -286,7 +298,9 @@ export function createPairingReceiver(
         );
         const data = await body(
           request,
-          ['/records', '/snapshots', '/texts'].includes(route)
+          ['/records', '/snapshots', '/texts', '/texts/collected'].includes(
+            route,
+          )
             ? 524_288
             : 32_768,
         );
@@ -451,8 +465,8 @@ export function createPairingReceiver(
       if (request.method === 'POST') wake();
     }
   });
-  // Unauthenticated requests buffer at most the 32 KiB reset body; owner requests with
-  // large bodies or responses are bounded by acquireLargeBodySlot. Idle sockets close on timeout.
+  // Unauthenticated requests buffer at most the 32 KiB reset body; owner requests with large bodies or
+  // responses are bounded by acquireLargeBodySlot, except the phone's listing. Idle sockets close on timeout.
   server.maxConnections = 128;
   // Startup catches missed maintenance after downtime; the timer runs without browser traffic.
   const maintain = () => {

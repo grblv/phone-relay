@@ -8,9 +8,14 @@ phone, and destruction-only phone reset.
 
 ## How content is protected
 
-The receiver is trusted for availability, request lifetime and time, never with
-content. It sees routing, timing and size, and can delay or drop data. The protocol is
+The receiver is trusted for availability, request lifetime and time. It gets no key to
+content: it sees routing, timing and size, and can delay or drop data. The protocol is
 self-reviewed, not externally audited. Its wire contracts are in `contracts.ts`.
+
+It also serves the dashboard's JavaScript, and a browser runs what it gets. Whoever
+controls the receiver could serve changed code that, from the next page load, reads every
+notification in that browser and pushes texts as that browser. Encryption protects against
+a copied database or backup, not against that.
 
 - **Enrollment.** A local operator issues a random 32-byte code that expires in ten
   minutes; the receiver stores only its SHA-256. The phone creates a signing key in its
@@ -33,10 +38,11 @@ self-reviewed, not externally audited. Its wire contracts are in `contracts.ts`.
   encrypted notifications (compact JWE, `dir` with `A256GCM`). The receiver holds at most
   20 texts per browser, each for up to 24 hours, until the phone collects them with a
   signed command.
-- **Dismissals.** A browser that dismisses a notification encrypts which one, and at which
-  revision, with the same key. The receiver sees the notification's opaque identity and
-  revision, and holds the dismissal for up to 24 hours, until the phone collects it with a
-  signed command.
+- **Dismissals.** A browser that dismisses a notification encrypts which one, at which
+  revision, and the hash of the signed record it showed, with the same key. The phone
+  dismisses only what matches all three. The receiver sees the notification's opaque
+  identity and revision, not the hash, and holds the dismissal for up to 24 hours, until
+  the phone collects it with a signed command.
 - **Mutes.** A browser that mutes an app encrypts which one, with the same key. The receiver
   sees only which browser sent it and when, and holds it like a dismissal.
 - **Reset.** A phone can destroy its own receiver state with a signature from its pinned
@@ -147,8 +153,8 @@ start the receiver adds any `recipients` columns a database from an older releas
 lacks (`paired_at`, `last_seen_at`), leaving existing rows without times, and drops
 the `battery_*` tables a database from before the battery split still holds; there
 is no other migration. A `pushKeyFile` left in an older configuration is ignored.
-A browser-scoped session read writes the browser's
-`last_seen_at` at most once a minute, and its waiting causes no other
+A browser's read of its session, a snapshot or a record writes its
+`last_seen_at` at most once a minute. Waiting for a session change causes no other
 write than deleting expired texts, dismissals and mutes. The
 dashboard enables pairing controls only when opened on private tailnet HTTPS (or
 loopback for development).
@@ -174,11 +180,34 @@ and any other login with 403; both error bodies carry `"code": "tailscale-login"
 which no other 401 or 403 does. There is no sign-in. Serve replaces any copy a
 client sends, so the header is trustworthy only because the receiver listens on
 its host's loopback (or the container's port published to host loopback) and is
-reached through Serve. Any process on that host could send the header itself; such
-a process could already read the database. Never expose the
-receiver's port directly, and never enable Funnel for it. Owner identity alone is
-not authority: paired-browser keys and phone signatures still guard notification
-content and phone commands.
+reached through Serve. Never expose the receiver's port directly, and never enable
+Funnel for it. Owner identity alone is not authority: paired-browser keys and phone
+signatures still guard notification content and phone commands. A dashboard also hides
+a notification only for a dismissal or mute that its own key opens.
+
+Any process on that host can send the header itself, also one of another Unix user, who
+can't open the database. It then counts as one of the owner's devices: it can fetch the
+encrypted notifications, see when the phone and the browsers were active, and do what the
+list below says. It can't read or forge content. If the receiver is stopped, another user
+could also take its port and serve a dashboard of their own. Run the receiver only on a
+host whose other users you trust.
+
+Between the owner's devices the receiver doesn't tell which one is asking. A device signed in
+as the owner can't read or forge content, but it can get in the way of any paired browser:
+
+- It can withdraw a text that waits for the phone. The browser then shows it as **Delivered**.
+- It can leave requests that nobody can open. They fill the queue, so that the browser's new
+  texts, dismissals and mutes are refused or wait, for up to 24 hours.
+- It can leave a mute again that the phone has already carried out, within 24 hours of the
+  first time. The browser that muted the app then hides it until the phone has answered, and
+  does so again each time. The phone doesn't turn the app off again.
+- It can make a browser look recently seen.
+- It can take all eight places for pairing requests, so that no new browser can pair.
+- It can take all eight places for the phone's wait for texts. The phone then asks every three
+  seconds instead, which uses more battery.
+
+Remove the device from Tailscale if you no longer trust it. A web page on another site can't
+use the API: the receiver refuses requests that a browser marks as coming from elsewhere.
 
 ```bash
 npm run build --workspace @phone-relay/tailnet
@@ -366,8 +395,10 @@ cannot be enabled or disabled: the `[Install]` section enables startup at each
 4. **Forget this browser** deletes local keys, not
    receiver recipients. An abandoned approval reserves its epoch until completion
    or five-minute expiry. On Android, retry a saved operation unchanged after network
-   loss. A rejected browser retry can be explicitly discarded locally without
-   resetting trust/counters or revoking anything. An enrollment the receiver refused
+   loss. An approval the receiver hasn't acknowledged can be discarded locally without
+   resetting counters or revoking anything. The phone forgets that browser's key, as it does
+   when an approval is refused or runs out: if the browser finishes pairing anyway, it is
+   flagged like any other unapproved one. An enrollment the receiver refused
    or no longer recognizes cannot be discarded that way: **Set up again** confirms,
    performs the same full installation reset as **Disconnect this phone**, and starts
    over with a new enrollment code. The phone can enroll again once the receiver has

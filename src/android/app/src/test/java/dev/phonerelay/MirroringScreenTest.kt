@@ -114,6 +114,7 @@ class MirroringScreenTest {
                     MirroringReadiness.AWAITING_LISTENER,
                     MirroringReadiness.UNLOCK_REQUIRED,
                     MirroringReadiness.RECIPIENT_CHANGE_PENDING,
+                    MirroringReadiness.AWAITING_BROWSER,
                     MirroringReadiness.RESETTING,
                 )
 

@@ -14,9 +14,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
 
+/** With Robolectric for Android's own JSON parser: the desktop library's has a depth limit. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
 class TextCollectorTest {
     private val now = 1_800_000_000_000L
     private val keys = mapOf("laptop" to ByteArray(32) { 1 }, "desktop" to ByteArray(32) { 2 })
@@ -31,14 +37,14 @@ class TextCollectorTest {
     private val dismissals = linkedMapOf<String, JSONObject>()
 
     /** What the phone was asked to dismiss, and whether its snapshot no longer has it. */
-    private val dismissed = mutableListOf<Pair<String, Long>>()
+    private val dismissed = mutableListOf<Triple<String, Long, String?>>()
     private var snapshotDropsIt = false
 
     /** The receiver's waiting mutes: ID to their listing. */
     private val mutes = linkedMapOf<String, JSONObject>()
 
     /** What the phone was asked to mute, and whether it has synced since. */
-    private val muted = mutableListOf<Pair<String, String>>()
+    private val muted = mutableListOf<Triple<String, String, Long>>()
     private var syncedWithoutIt = false
 
     private val ports =
@@ -60,16 +66,18 @@ class TextCollectorTest {
             override fun dismiss(
                 record: String,
                 revision: Long,
+                hash: String?,
             ): Boolean {
-                dismissed.add(record to revision)
+                dismissed.add(Triple(record, revision, hash))
                 return snapshotDropsIt
             }
 
             override suspend fun mute(
                 id: String,
                 appId: String,
+                sentAt: Long,
             ): Boolean {
-                muted.add(id to appId)
+                muted.add(Triple(id, appId, sentAt))
                 return syncedWithoutIt
             }
 
@@ -111,14 +119,16 @@ class TextCollectorTest {
         id: String,
         browserId: String = "laptop",
         key: ByteArray = keys.getValue("laptop"),
+        extra: String = "",
         change: JSONObject.() -> Unit = {},
     ) {
         val content =
             JSONObject().put("protocol", PairingProtocol.VERSION).put("type", "text-to-phone")
                 .put("origin", "https://receiver.example.ts.net").put("owner", "owner").put("installation", "phone")
                 .put("browserId", browserId).put("id", id).put("text", " Buy milk\n").put("sentAt", now - 1_000).apply(change)
+        val payload = Payload(content.toString().dropLast(1) + extra + "}")
         val jwe =
-            JWEObject(JWEHeader.Builder(JWEAlgorithm.DIR, EncryptionMethod.A256GCM).keyID(browserId).build(), Payload(content.toString()))
+            JWEObject(JWEHeader.Builder(JWEAlgorithm.DIR, EncryptionMethod.A256GCM).keyID(browserId).build(), payload)
                 .apply { encrypt(DirectEncrypter(key)) }.serialize()
         waiting[id] = browserId to jwe
     }
@@ -159,8 +169,8 @@ class TextCollectorTest {
             }
         runBlocking { TextCollector(dashboard).collect() }
         assertEquals(" Zażółć 😀\n\"https://example.com\"\u0001 ", received.single().text)
-        assertEquals(listOf("chat" to 4L), dismissed)
-        assertEquals(listOf("mute" to "chat-app"), muted)
+        assertEquals(listOf(Triple("chat", 4L, "f".repeat(64))), dismissed)
+        assertEquals(listOf("mute" to "chat-app"), muted.map { it.first to it.second })
         File(System.getenv("TEXT_OPENED_FILE")!!).writeText(received.single().text)
     }
 
@@ -200,6 +210,31 @@ class TextCollectorTest {
         collect()
         assertEquals(listOf("good"), received.map { it.id })
         assertEquals(sent, waiting.keys)
+    }
+
+    @Test
+    fun aTextNestedTooDeeplyToReadIsSkippedAndTheNextOneStillArrives() {
+        send("deep", extra = ",\"deep\":" + "[".repeat(20_000) + "]".repeat(20_000))
+        send("b")
+        collect()
+        assertEquals(listOf("b"), received.map { it.id })
+        assertEquals(setOf("deep"), waiting.keys)
+    }
+
+    @Test
+    fun whatIsDatedMoreThanADayAheadOfThisPhoneIsRefused() {
+        val day = 24 * 3_600_000L
+        snapshotDropsIt = true
+        syncedWithoutIt = true
+        for ((id, sentAt) in mapOf("within-a-day" to now + day, "later" to now + day + 1, "overflow" to Long.MIN_VALUE + now)) {
+            send("text-$id") { put("sentAt", sentAt) }
+            dismissal("dismissal-$id") { put("sentAt", sentAt) }
+            mute("mute-$id") { put("sentAt", sentAt) }
+        }
+        collect()
+        assertEquals(listOf("text-within-a-day"), received.map { it.id })
+        assertEquals(1, dismissed.size)
+        assertEquals(listOf("mute-within-a-day"), muted.map { it.first })
     }
 
     @Test
@@ -251,8 +286,8 @@ class TextCollectorTest {
         val content =
             JSONObject().put("protocol", PairingProtocol.VERSION).put("type", "dismissal")
                 .put("origin", "https://receiver.example.ts.net").put("owner", "owner").put("installation", "phone")
-                .put("browserId", browserId).put("id", id).put("record", "chat").put("revision", 4).put("sentAt", now - 1_000)
-                .apply(change)
+                .put("browserId", browserId).put("id", id).put("record", "chat").put("revision", 4).put("hash", "signed")
+                .put("sentAt", now - 1_000).apply(change)
         val jwe =
             JWEObject(JWEHeader.Builder(JWEAlgorithm.DIR, EncryptionMethod.A256GCM).keyID(browserId).build(), Payload(content.toString()))
                 .apply { encrypt(DirectEncrypter(key)) }.serialize()
@@ -264,7 +299,7 @@ class TextCollectorTest {
     fun aDismissalIsAppliedAndAcknowledgedOnlyOnceTheSyncedSnapshotNoLongerHasThatRevision() {
         dismissal("d")
         assertEquals(Collected("v1", awaitsSync = true), collect("v0"))
-        assertEquals(listOf("chat" to 4L), dismissed)
+        assertEquals(listOf(Triple("chat", 4L, "signed")), dismissed)
         assertEquals(setOf("d"), dismissals.keys)
         snapshotDropsIt = true
         assertEquals(Collected("v1"), collect())
@@ -282,9 +317,17 @@ class TextCollectorTest {
         dismissal("other-id") { put("id", "x") }
         dismissal("other-phone") { put("installation", "tablet") }
         dismissal("a-day-old") { put("sentAt", now - 24 * 3_600_000L) }
+        dismissal("no-text-as-hash") { put("hash", 1) }
         collect()
-        assertEquals(emptyList<Pair<String, Long>>(), dismissed)
-        assertEquals(8, dismissals.size)
+        assertEquals(emptyList<Triple<String, Long, String?>>(), dismissed)
+        assertEquals(9, dismissals.size)
+    }
+
+    @Test
+    fun aDismissalFromADashboardThatSendsNoHashYetIsStillHandled() {
+        dismissal("d") { remove("hash") }
+        collect()
+        assertEquals(listOf(Triple("chat", 4L, null)), dismissed)
     }
 
     @Test
@@ -292,7 +335,7 @@ class TextCollectorTest {
         snapshotDropsIt = true
         dismissal("d", browserId = "tablet", key = ByteArray(32) { 3 })
         assertEquals(Collected("v1", awaitsSync = true), collect())
-        assertEquals(emptyList<Pair<String, Long>>(), dismissed)
+        assertEquals(emptyList<Triple<String, Long, String?>>(), dismissed)
         assertEquals(setOf("d"), dismissals.keys)
     }
 
@@ -316,7 +359,7 @@ class TextCollectorTest {
     fun aMuteIsCarriedOutAndAcknowledgedOnlyOnceThePhoneHasSyncedSince() {
         mute("m")
         assertEquals(Collected("v1", awaitsSync = true), collect("v0"))
-        assertEquals(listOf("m" to "chat-app"), muted)
+        assertEquals(listOf(Triple("m", "chat-app", now - 1_000)), muted)
         assertEquals(setOf("m"), mutes.keys)
         syncedWithoutIt = true
         assertEquals(Collected("v1"), collect())
@@ -339,7 +382,7 @@ class TextCollectorTest {
         val sent = mutes.keys.toSet()
         mute("good")
         collect()
-        assertEquals(listOf("good" to "chat-app"), muted)
+        assertEquals(listOf(Triple("good", "chat-app", now - 1_000)), muted)
         assertEquals(sent, mutes.keys)
     }
 
@@ -348,7 +391,7 @@ class TextCollectorTest {
         syncedWithoutIt = true
         mute("m", browserId = "tablet", key = ByteArray(32) { 3 })
         assertEquals(Collected("v1", awaitsSync = true), collect())
-        assertEquals(emptyList<Pair<String, String>>(), muted)
+        assertEquals(emptyList<Triple<String, String, Long>>(), muted)
         assertEquals(setOf("m"), mutes.keys)
     }
 }

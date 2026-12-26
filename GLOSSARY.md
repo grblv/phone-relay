@@ -36,7 +36,7 @@ Text the owner deliberately sends between the phone and a paired browser: **to b
 _Avoid_: Push, pushed notification, message
 
 **Web link**:
-An address starting `http://` or `https://` in text from the phone or the owner. A bare domain such as `www.example.com` is not a web link.
+An address starting `http://` or `https://` in text from the phone or the owner. A bare domain such as `www.example.com` is not a web link, and neither is an address with a user name, a backslash or a character that changes the writing direction.
 
 **Listed item**:
 A mirrored notification or pushed text from the phone that the dashboard shows the owner. A group summary covered by its own notifications, a dismissed item, a notification of a muted app and a pushed text meant for another browser are not listed.
@@ -71,7 +71,7 @@ _Avoid_: Phone registration, registered phone
 A browser profile whose pairing with a phone installation is complete: the phone approved it with the key it scanned, and the receiver lists it with that same key. Owner identity or phone approval alone does not make a browser paired, and a browser whose revocation has begun is no longer paired.
 
 **Unapproved browser**:
-A browser the receiver lists that the phone did not approve with that key. The phone syncs no content while one is listed, until the owner revokes it.
+A browser the receiver lists that the phone did not approve with that key, or whose approval was discarded, was refused or ran out. The phone syncs no content while one is listed, until the owner revokes it.
 
 **Browser name**:
 The name the owner confirms on the phone for a paired browser, starting from the name the browser suggests for itself. The phone keeps it and the browser learns it from the approval; the receiver never sees it.

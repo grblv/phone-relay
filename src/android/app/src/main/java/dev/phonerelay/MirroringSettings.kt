@@ -139,6 +139,7 @@ internal val MirroringReadiness.messageResource: Int
             MirroringReadiness.ACCESS_REQUIRED -> R.string.mirroring_access_required
             MirroringReadiness.PAIRING_REQUIRED -> R.string.mirroring_pairing_required
             MirroringReadiness.RECIPIENT_CHANGE_PENDING -> R.string.browsers_pending
+            MirroringReadiness.AWAITING_BROWSER -> R.string.mirroring_browser_pending
             MirroringReadiness.UNAPPROVED_RECIPIENT -> R.string.mirroring_unapproved_recipient
             MirroringReadiness.AWAITING_LISTENER -> R.string.mirroring_listener_pending
             MirroringReadiness.AWAITING_SYNC -> R.string.mirroring_pending

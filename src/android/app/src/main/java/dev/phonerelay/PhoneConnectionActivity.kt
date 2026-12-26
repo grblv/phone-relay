@@ -1,5 +1,6 @@
 package dev.phonerelay
 
+import android.app.Dialog
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -22,13 +23,14 @@ class PhoneConnectionActivity : ComponentActivity() {
     /** The owner asked for a check, and it runs. */
     private var checking = false
     private var checkFailure: String? = null
+    private var consent: Dialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_phone_connection)
         findViewById<View>(R.id.phone_connection_screen).padForSystemBars()
         connection = PhoneRegistration.checker(applicationContext)
-        findViewById<Button>(R.id.disconnect).setOnClickListener { disconnect() }
+        findViewById<Button>(R.id.disconnect).setOnClickListener { confirmDisconnect() }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 connection.status.collect { render() }
@@ -39,7 +41,7 @@ class PhoneConnectionActivity : ComponentActivity() {
     private fun run(action: HomeAction) {
         when (action) {
             HomeAction.SET_UP -> startActivity(SetupActivity.guide(this))
-            HomeAction.SET_UP_AGAIN -> confirmSetUpAgain()
+            HomeAction.SET_UP_AGAIN -> consent = confirmSetUpAgain()
             HomeAction.RETRY_CONNECTION ->
                 lifecycleScope.launch {
                     checking = true
@@ -68,6 +70,12 @@ class PhoneConnectionActivity : ComponentActivity() {
         render()
     }
 
+    override fun onPause() {
+        consent?.dismiss()
+        consent = null
+        super.onPause()
+    }
+
     private fun render() {
         val status = if (checking) ConnectionStatus.Unregistered else connection.status.value
         findViewById<StatusCard>(R.id.phone_connection_status)
@@ -90,6 +98,14 @@ class PhoneConnectionActivity : ComponentActivity() {
                 icon.startMoving()
             }
         }
+    }
+
+    private fun confirmDisconnect() {
+        if (consent?.isShowing == true) return
+        consent =
+            confirmSheet(getString(R.string.disconnect_title), getString(R.string.disconnect_text), R.string.disconnect_confirm) {
+                disconnect()
+            }
     }
 
     private fun disconnect() {

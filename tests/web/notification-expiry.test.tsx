@@ -59,6 +59,7 @@ async function fixture(
   let forgotten = false;
   // Like the real vault, a changing save notifies this tab's listeners with its source.
   const changes = new Set<(change: VaultChange) => void>();
+  let announcements = 0;
   let slowVault = false;
   const vault = {
     load: async () => {
@@ -82,6 +83,11 @@ async function fixture(
       return true;
     },
     forget: async () => ({ deleted: true, notified: true }),
+    announceRevocation: (owner: string, source: object) => {
+      announcements++;
+      for (const listener of changes)
+        listener({ owner, type: 'revoked', source });
+    },
     onChange: (listener: (change: VaultChange) => void) => {
       changes.add(listener);
       return () => {
@@ -206,6 +212,12 @@ async function fixture(
       forgotten = true;
       for (const listener of changes)
         listener({ owner: browser.profile.owner, type: 'changed' });
+    },
+    announcements: () => announcements,
+    /** Another tab's announcement arrives, however old it is. */
+    revokedElsewhere: () => {
+      for (const listener of changes)
+        listener({ owner: browser.profile.owner, type: 'revoked' });
     },
     replacePhone: () => {
       phoneReplaced = true;
@@ -793,6 +805,51 @@ test('a row comes back when the phone acknowledged its dismissal before any sess
   await act(() => vi.advanceTimersByTimeAsync(sessionWait.holdMs + 5_000));
   await vi.waitFor(() =>
     expect(f.owner.getSnapshot().dismissals).toHaveLength(0),
+  );
+});
+
+test('a revocation one tab learns of clears the others, which stay clear without a network', async () => {
+  const f = await fixture(60_000, 'synced', false, false, true);
+  const dormant = f.makeOwner();
+  await act(() => dormant.check());
+  dormant.setDormant(true);
+  expect(dormant.getSnapshot().notifications.records).toHaveLength(1);
+  f.replacePhone();
+  await act(() => f.owner.check());
+  const cleared = {
+    pairing: { status: 'unpaired', mustForget: true },
+    notifications: { records: [] },
+  };
+  expect(f.owner.getSnapshot()).toMatchObject(cleared);
+  expect(dormant.getSnapshot()).toMatchObject(cleared);
+
+  f.offline();
+  dormant.setDormant(false);
+  await act(() => dormant.check());
+  expect(dormant.getSnapshot().notifications.records).toEqual([]);
+});
+
+test('without Web Locks, tabs that all check announce a revocation once', async () => {
+  const f = await fixture(60_000, 'synced', false, false, true);
+  const other = f.makeOwner();
+  await act(() => other.check());
+  f.replacePhone();
+  for (const tab of [f.owner, other, f.owner, other])
+    await act(() => tab.check());
+  expect(f.announcements()).toBe(1);
+});
+
+test('an announced revocation that no longer holds hides the notifications only until the check it starts', async () => {
+  const f = await fixture(60_000, 'synced', false, false, true);
+  await act(async () => f.owner.setActive(true));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  act(() => f.revokedElsewhere());
+  expect(f.owner.getSnapshot().notifications.records).toEqual([]);
+  // Within a second, so long before the held request would end.
+  await act(() =>
+    vi.waitFor(() =>
+      expect(f.owner.getSnapshot().notifications.records).toHaveLength(1),
+    ),
   );
 });
 

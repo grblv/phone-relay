@@ -95,3 +95,21 @@ test('a pushed text and a hidden notification offer none', () => {
     codeIn('Bank', 'Sensitive notification content hidden', { redacted: true }),
   ).toBeUndefined();
 });
+
+test.each([
+  ['dotted words', 'a.'.repeat(480)],
+  ['dots', '.'.repeat(960)],
+  ['slashes', 'a/'.repeat(480)],
+  ['at signs', '@'.repeat(960)],
+  ['digits', '1'.repeat(960)],
+  ['spaced digits', '1 '.repeat(480)],
+  ['numbers', '12 '.repeat(320)],
+])('looking for a code among 960 characters of %s takes no time', (_, body) => {
+  const took = Array.from({ length: 10 }, () => {
+    const startedAt = performance.now();
+    codeIn('Your code', body);
+    return performance.now() - startedAt;
+  });
+  // The fastest one: the others may have shared the processor with another test.
+  expect(Math.min(...took)).toBeLessThan(5);
+});

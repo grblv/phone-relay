@@ -73,6 +73,7 @@ enum class MirroringReadiness {
     ACCESS_REQUIRED,
     PAIRING_REQUIRED,
     RECIPIENT_CHANGE_PENDING,
+    AWAITING_BROWSER,
     UNAPPROVED_RECIPIENT,
     AWAITING_LISTENER,
     AWAITING_SYNC,
@@ -212,7 +213,12 @@ interface MirroringPlatform {
 
 /** Failed publication states retried with exponential backoff. */
 private val BACKOFF_READINESS =
-    setOf(MirroringReadiness.FAILED, MirroringReadiness.UNAPPROVED_RECIPIENT, MirroringReadiness.RECIPIENT_CHANGE_PENDING)
+    setOf(
+        MirroringReadiness.FAILED,
+        MirroringReadiness.UNAPPROVED_RECIPIENT,
+        MirroringReadiness.RECIPIENT_CHANGE_PENDING,
+        MirroringReadiness.AWAITING_BROWSER,
+    )
 
 /** The results and waits that a new sync answers again. */
 private val ANSWERED_BY_SYNC =
@@ -224,6 +230,7 @@ private val ANSWERED_BY_SYNC =
         MirroringReadiness.UNAPPROVED_RECIPIENT,
         MirroringReadiness.UNLOCK_REQUIRED,
         MirroringReadiness.AWAITING_LISTENER,
+        MirroringReadiness.AWAITING_BROWSER,
     )
 
 /** Current-state observation and truthful acknowledgement behind one native seam. */
@@ -278,6 +285,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
                     setOf(
                         MirroringReadiness.CREDENTIALS_REJECTED, MirroringReadiness.PAIRING_REQUIRED,
                         MirroringReadiness.RECIPIENT_CHANGE_PENDING, MirroringReadiness.CLEANUP_PENDING,
+                        MirroringReadiness.AWAITING_BROWSER,
                     ) -> status.value.readiness
                 else -> null
             }
@@ -378,7 +386,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
         if (platform.enabled && status.value.readiness in ANSWERED_BY_SYNC) updateStatus(MirroringReadiness.AWAITING_SYNC)
     }
 
-    /** The owner did something that needs a sync, so it skips the wait. Failures still count toward the next backoff. */
+    /** Something happened that makes a sync worth trying now, so it skips the wait. Failures still count toward the next backoff. */
     fun retryNow() {
         if (platform.retryState.notBefore != 0L) platform.retryState = platform.retryState.copy(notBefore = 0)
     }
@@ -555,6 +563,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
                     when {
                         exception is NotificationCapacityException -> MirroringReadiness.PAYLOAD_TOO_LARGE
                         exception is RecipientRecoveryPendingException -> MirroringReadiness.RECIPIENT_CHANGE_PENDING
+                        exception is BrowserUnconfirmedException -> MirroringReadiness.AWAITING_BROWSER
                         exception is UnapprovedRecipientException -> MirroringReadiness.UNAPPROVED_RECIPIENT
                         exception.credentialsRejected() -> MirroringReadiness.CREDENTIALS_REJECTED
                         else -> MirroringReadiness.FAILED
@@ -572,7 +581,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
                 }
                 show(readiness)
                 if (current == generation && publishingTest != null && publishingTest == testAttempt &&
-                    testStatus.value.stage != TestNotificationStage.UPLOADED
+                    testStatus.value.stage != TestNotificationStage.UPLOADED && readiness != MirroringReadiness.AWAITING_BROWSER
                 ) {
                     mutableTestStatus.value =
                         TestNotificationStatus(

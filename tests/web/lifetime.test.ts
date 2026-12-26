@@ -46,6 +46,7 @@ test('hidden tabs expire QR authority without network polling and disposal stops
       row = { generation: row.generation + 1, profile: null };
       return { deleted: true, notified: true };
     },
+    announceRevocation: () => {},
     onChange: () => () => {},
   };
   const requests = vi.fn(async <T>(path: string): Promise<T> => {

@@ -103,8 +103,11 @@ export type PairingSession = {
   pairing: { requestId: string; status: string } | null;
   /** This browser's texts that the phone has not collected; absent from older receivers. */
   texts?: TextToPhone[];
-  /** This browser's dismissals that the phone has not collected; absent from older receivers. */
-  dismissals?: WaitingDismissal[];
+  /**
+   * This browser's dismissals that the phone has not collected, to open again: anyone with the owner's login can leave
+   * one, so only the sealed part counts. Absent from older receivers.
+   */
+  dismissals?: { id: string; jwe: string }[];
   /** This browser's mutes that the phone has not collected, to open again; absent from older receivers. */
   mutes?: WaitingMute[];
   /** Change marker that `after=` waits on. */
@@ -126,9 +129,12 @@ export type WaitingTexts = {
 };
 /** A record the owner dismissed, at the revision they saw. */
 export type WaitingDismissal = { record: string; revision: number };
-/** What a dismissal's JWE holds, sealed like a text with the browser's text key. */
+/**
+ * What a dismissal's JWE holds, sealed like a text with the browser's text key. `hash` is the signed record's, as its
+ * snapshot names it: the receiver chooses revisions, so only the hash proves what the owner saw.
+ */
 export type DismissalContent = Omit<TextToPhoneContent, 'type' | 'text'> &
-  WaitingDismissal & { type: 'dismissal' };
+  WaitingDismissal & { type: 'dismissal'; hash: string };
 export const dismissalLimits = {
   /** Dismissals one browser may have waiting: a snapshot holds no more records. */
   waiting: 200,
@@ -210,12 +216,14 @@ export const notificationLimits = {
 export const phoneWait = {
   /** Longest time the receiver holds an unchanged listing; the phone's read timeout adds a margin. */
   holdMs: 10 * 60_000,
+  /** Most characters of texts, dismissals and mutes in one listing: the phone and the dashboard refuse an answer over 524,288 bytes. */
+  listedCharacters: 520_000,
 } as const;
 /** Browser-scoped `/session?after=` long-polling. */
 export const sessionWait = {
   /** Longest time the receiver holds an unchanged session. */
   holdMs: 25_000,
-  /** Most requests held at once; further waits are answered immediately. */
+  /** Most requests held at once, and as many again for the phone; further waits are answered immediately. */
   heldLimit: 8,
   /** Browser timeout for a held request: the hold plus a margin. */
   requestTimeoutMs: 40_000,

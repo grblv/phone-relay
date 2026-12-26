@@ -176,7 +176,7 @@ and deployed with
 [`scripts/receiver`](src/tailnet/README.md#deploying-with-scriptsreceiver)
 (`npm run receiver -- status`), configured by a git-ignored `deploy.env`.
 
-`npm test` runs the default Vitest suites, the dashboard's and the receiver's,
+`npm test` runs the default Vitest suites, the dashboard's, the receiver's and the scripts',
 after the same builds. The receiver's tests drive its real HTTP server and SQLite
 database, with time controlled at the external boundary.
 

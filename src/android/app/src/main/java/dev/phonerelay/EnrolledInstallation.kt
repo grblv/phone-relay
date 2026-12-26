@@ -19,8 +19,11 @@ class EnrolledInstallation private constructor(private val state: JSONObject) {
     /** Installations enrolled before locked signing keep an unlock-only key and record nothing. */
     val signsWhileLocked: Boolean = state.optBoolean(PairingProtocol.SIGNS_WHILE_LOCKED)
 
-    /** No pairing awaits confirmation and no revocation has begun. */
+    /** No approval waits for the receiver to acknowledge it and no revocation has begun. */
     val publishesContent: Boolean = !state.has("pending") && !state.has("revocation")
+
+    /** The browser approved last may still confirm. */
+    val awaitsBrowser: Boolean = state.has(PairingProtocol.UNCONFIRMED_BROWSER)
 
     /** Browser ID to the key approved from this phone's camera scan; null before approvals were recorded. */
     private val approved: JSONObject? = PairingProtocol.approvedBrowsers(state)

@@ -155,6 +155,11 @@ test('texts from both sides read oldest first, outside the notifications', () =>
   ).not.toHaveTextContent('From the phone');
 });
 
+test('the push box asks the browser not to save its text, as Firefox does to restore a session', () => {
+  render(<Shown view={synced()} texts={canPush()} />);
+  expect(box()).toHaveAttribute('autocomplete', 'off');
+});
+
 test('Enter pushes the exact text, and Shift+Enter starts a new line', async () => {
   const user = userEvent.setup();
   const pushText = vi.fn(async () => {});

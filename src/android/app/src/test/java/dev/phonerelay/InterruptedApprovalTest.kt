@@ -43,12 +43,14 @@ class InterruptedApprovalTest {
                 .put("confirmationCommitment", PairingProtocol.digest("c".repeat(43))).put("expiresAt", now + 300_000)
         val approvals = Collections.synchronizedList(mutableListOf<String>())
         val answer = CountDownLatch(1)
+        var status = "pending"
         ReceiverConnections.current = { path, body ->
             when (path) {
-                "/api/mirroring/pairings/request" -> JSONObject(code.toString()).put("status", "pending").put("serverNow", now)
+                "/api/mirroring/pairings/request" -> JSONObject(code.toString()).put("status", status).put("serverNow", now)
                 "/api/mirroring/approvals" -> {
                     approvals.add(body)
                     answer.await()
+                    status = "approved"
                     JSONObject().put("requestId", "request")
                 }
                 else -> session(path, body)

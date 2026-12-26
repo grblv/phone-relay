@@ -12,7 +12,7 @@ export type BrowserPairingProfile =
 export type ForgetResult = { deleted: boolean; notified: boolean };
 export type VaultChange = {
   owner: string;
-  type: 'changed' | 'forgotten' | 'unavailable';
+  type: 'changed' | 'forgotten' | 'revoked' | 'unavailable';
   /** The `source` a same-tab save passed; other tabs' changes never carry one. */
   source?: object;
 };
@@ -262,7 +262,7 @@ export class BrowserPairingVault {
       this.channel = new BroadcastChannel('phone-relay-pairing');
       this.channel.onmessage = (event) => {
         if (
-          ['changed', 'forgotten'].includes(event.data?.type) &&
+          ['changed', 'forgotten', 'revoked'].includes(event.data?.type) &&
           typeof event.data.owner === 'string'
         )
           this.emit(event.data);
@@ -288,7 +288,7 @@ export class BrowserPairingVault {
   }
   private notify(
     owner: string,
-    type: 'changed' | 'forgotten',
+    type: 'changed' | 'forgotten' | 'revoked',
     source?: object,
   ): boolean {
     try {
@@ -300,6 +300,10 @@ export class BrowserPairingVault {
       this.fail();
       return false;
     }
+  }
+  /** Tells every tab of this browser that the receiver no longer lists it, as a waiting tab doesn't ask. */
+  announceRevocation(owner: string, source: object) {
+    this.notify(owner, 'revoked', source);
   }
   onChange(listener: (change: VaultChange) => void) {
     this.changes.add(listener);

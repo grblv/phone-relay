@@ -30,6 +30,7 @@
     <string name="mirroring_unlocked_only_unenrolled">Available once this phone is set up.</string>
     <string name="mirroring_unlocked_only_fixed">This phone was paired before locked syncing, so its key only works while unlocked. Disconnecting this phone and setting it up again enables the choice.</string>
     <string name="mirroring_skip_silent_guidance">Leaves out notifications that Android marks Low or Min importance. Changes apply at the next sync.</string>
+    <string name="mirroring_browser_pending">The last browser you approved hasn’t finished pairing. Syncing is paused until it does, for five minutes at most.</string>
     <string name="mirroring_unapproved_recipient">Syncing is paused: your receiver lists a browser this phone didn’t approve. Revoke it in Paired browsers.</string>
     <string name="mirroring_payload_too_large">Too many notifications to sync. Leave out some apps in Select apps.</string>
     <string name="mirroring_title">Settings</string>
@@ -78,12 +79,12 @@
     <string name="setup_scan_expired">That code has expired. Show a new one, then scan it.</string>
     <string name="setup_scan_other_receiver">That code isn’t for the receiver this phone is connected to.</string>
     <string name="setup_scan_revoking">A browser is still being removed. Scan again when that finishes.</string>
+    <string name="setup_scan_approval_open">The last browser you approved hasn’t finished pairing. Finish it there, or scan again in five minutes.</string>
     <string name="setup_camera_denied">Allow the camera in app info, then scan again.</string>
     <string name="setup_login_refused">Your receiver refused this phone’s Tailscale login. Sign in to Tailscale with your own account, then try again.</string>
     <string name="setup_failed_reason">Couldn’t finish with your receiver: %1$s. Check Tailscale on this phone.</string>
     <string name="setup_failed">Couldn’t finish. Keep the phone unlocked and try again.</string>
     <string name="setup_again_title">Set up again?</string>
-    <string name="setup_again_text">This deletes this phone’s keys and unpairs its browsers. You’ll need a new enrollment code from your receiver.</string>
     <string name="setup_anyway">Set up anyway</string>
     <string name="setup_anyway_title">Set up without waiting?</string>
     <string name="setup_anyway_text">Your old receiver hasn’t confirmed the reset. Until this phone reaches it, it keeps your encrypted notifications, and browsers paired with it can still show them. Phone Relay keeps trying.</string>
@@ -92,7 +93,7 @@
     <string name="pairing_approve">Approve</string>
     <string name="pairing_discard">Discard approval</string>
     <string name="pairing_discard_confirm">Discard</string>
-    <string name="pairing_discard_warning">Discard this browser approval on this phone? If your receiver already accepted it, finish pairing in that browser or wait five minutes before approving another.</string>
+    <string name="pairing_discard_warning">If the browser still finishes pairing, syncing pauses until you revoke it in Paired browsers. You may have to wait five minutes before approving another.</string>
     <string name="app_name">Phone Relay</string>
     <string name="configured">Phone set up</string>
     <string name="checking_connection">Checking connection…</string>
@@ -139,6 +140,7 @@
     <string name="home_mirroring_syncing">Syncing…</string>
     <string name="home_mirroring_listener">Connecting to notifications…</string>
     <string name="home_mirroring_recipients">Updating browsers…</string>
+    <string name="home_mirroring_browser">Waiting for the browser</string>
     <string name="home_mirroring_cleanup">Clearing browsers…</string>
     <string name="home_mirroring_unlock">Waiting for unlock</string>
     <string name="home_mirroring_apps">Select apps to mirror</string>
@@ -163,9 +165,12 @@
     <string name="home_action_open_phone_connection">Open phone connection settings</string>
     <string name="home_action_sync_now">Sync now</string>
     <string name="phone_connection_not_set_up">Not set up. Set this phone up from the home screen.</string>
-    <string name="phone_connection_set_up">Set up with your receiver. Disconnecting deletes this phone\'s mirroring keys and content; setting it up again needs a new enrollment code.</string>
+    <string name="phone_connection_set_up">Set up with your receiver.</string>
     <string name="phone_connection_old_receiver">Your old receiver, %1$s, hasn’t confirmed this phone’s reset. Phone Relay keeps trying.</string>
     <string name="disconnect_phone">Disconnect this phone</string>
+    <string name="disconnect_title">Disconnect this phone?</string>
+    <string name="disconnect_text">This deletes this phone’s keys and saved texts, and unpairs its browsers. Setting it up again needs a new enrollment code.</string>
+    <string name="disconnect_confirm">Disconnect</string>
     <string name="disconnect_failed">Disconnect failed: %1$s</string>
     <string name="mirroring_master">Mirror notifications</string>
     <string name="mirroring_master_subtitle">Sends selected notifications to paired browsers</string>

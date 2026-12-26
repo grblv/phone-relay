@@ -10,6 +10,7 @@ import {
   textToPhoneLimits,
   dismissalLimits,
   muteLimits,
+  phoneWait,
   type Approval,
   type Enrollment,
   type EnrollmentCode,
@@ -23,7 +24,6 @@ import {
   type PhoneReset,
   type TextCollection,
   type TextToPhone,
-  type WaitingDismissal,
   type WaitingMute,
   type WaitingTexts,
 } from './contracts.js';
@@ -50,6 +50,16 @@ type RequestRow = {
 
 // All mutation validation and acknowledgement state commit in one SQLite transaction.
 // No readable notification data, account tokens, QR secrets or private keys enter this store.
+/** Leaves out what no longer fits into one answer, counted over all its calls. */
+function withinOneAnswer() {
+  let room: number = phoneWait.listedCharacters;
+  return <T>(entries: T[]) =>
+    entries.filter((entry) => {
+      room -= JSON.stringify(entry).length + 1;
+      return room >= 0;
+    });
+}
+
 export class PairingStore {
   private readonly db: DatabaseSync;
   constructor(
@@ -685,7 +695,7 @@ export class PairingStore {
     recipients: { browserId: string; publicKey: PublicKey }[];
     pairing: { requestId: string; status: string } | null;
     texts: TextToPhone[];
-    dismissals: WaitingDismissal[];
+    dismissals: { id: string; jwe: string }[];
     mutes: WaitingMute[];
   } {
     const phone = this.phoneRow();
@@ -707,6 +717,7 @@ export class PairingStore {
         'SELECT id, status FROM pairings WHERE installation=? AND browser_id=? ORDER BY rowid DESC LIMIT 1',
       )
       .get(phone.id, browserId);
+    const fitting = withinOneAnswer();
     return {
       recipients: recipient
         ? [{ browserId, publicKey: JSON.parse(String(recipient.key)) }]
@@ -714,28 +725,28 @@ export class PairingStore {
       pairing: pairing
         ? { requestId: String(pairing.id), status: String(pairing.status) }
         : null,
-      texts: this.db
-        .prepare(
-          'SELECT id, sent_at FROM phone_texts WHERE browser_id=? ORDER BY sent_at DESC, rowid DESC',
-        )
-        .all(browserId)
-        .map((row) => ({
-          id: String(row.id),
-          sentAt: Number(row.sent_at),
-          expired: Number(row.sent_at) <= this.textsExpiredBefore(),
-        })),
-      dismissals: this.db
-        .prepare(
-          'SELECT record, revision FROM phone_dismissals WHERE browser_id=? AND sent_at>? ORDER BY sent_at, rowid',
-        )
-        .all(browserId, this.textsExpiredBefore())
-        .map((row) => ({
-          record: String(row.record),
-          revision: Number(row.revision),
-        })),
-      mutes: this.waitingMutes()
-        .filter((mute) => mute.browserId === browserId)
-        .map(({ id, jwe }) => ({ id, jwe })),
+      texts: fitting(
+        this.db
+          .prepare(
+            'SELECT id, sent_at FROM phone_texts WHERE browser_id=? ORDER BY sent_at DESC, rowid DESC',
+          )
+          .all(browserId)
+          .map((row) => ({
+            id: String(row.id),
+            sentAt: Number(row.sent_at),
+            expired: Number(row.sent_at) <= this.textsExpiredBefore(),
+          })),
+      ),
+      dismissals: fitting(
+        this.waitingDismissals()
+          .filter((dismissal) => dismissal.browserId === browserId)
+          .map(({ id, jwe }) => ({ id, jwe })),
+      ),
+      mutes: fitting(
+        this.waitingMutes()
+          .filter((mute) => mute.browserId === browserId)
+          .map(({ id, jwe }) => ({ id, jwe })),
+      ),
     };
   }
 
@@ -862,24 +873,32 @@ export class PairingStore {
     return { removed: true };
   }
 
-  /** Every browser's waiting texts, dismissals and mutes, oldest first. */
+  /**
+   * Every browser's waiting texts, then dismissals, then mutes, each oldest first. What doesn't fit follows once the
+   * phone has these.
+   */
   waitingForPhone(): Omit<WaitingTexts, 'version'> {
+    const fitting = withinOneAnswer();
     return {
-      texts: this.waitingTexts(),
-      dismissals: this.db
-        .prepare(
-          'SELECT id, browser_id, record, revision, jwe FROM phone_dismissals WHERE sent_at>? ORDER BY sent_at, rowid',
-        )
-        .all(this.textsExpiredBefore())
-        .map((row) => ({
-          id: String(row.id),
-          browserId: String(row.browser_id),
-          record: String(row.record),
-          revision: Number(row.revision),
-          jwe: String(row.jwe),
-        })),
-      mutes: this.waitingMutes(),
+      texts: fitting(this.waitingTexts()),
+      dismissals: fitting(this.waitingDismissals()),
+      mutes: fitting(this.waitingMutes()),
     };
+  }
+
+  private waitingDismissals(): WaitingTexts['dismissals'] {
+    return this.db
+      .prepare(
+        'SELECT id, browser_id, record, revision, jwe FROM phone_dismissals WHERE sent_at>? ORDER BY sent_at, rowid',
+      )
+      .all(this.textsExpiredBefore())
+      .map((row) => ({
+        id: String(row.id),
+        browserId: String(row.browser_id),
+        record: String(row.record),
+        revision: Number(row.revision),
+        jwe: String(row.jwe),
+      }));
   }
 
   private waitingMutes(): WaitingTexts['mutes'] {
@@ -1183,6 +1202,7 @@ export class PairingStore {
 
   readSnapshot(browserId: string) {
     this.requireRecipient(browserId);
+    this.seen(browserId);
     const row = this.db
       .prepare('SELECT * FROM notification_snapshot WHERE id=1')
       .get();
@@ -1197,6 +1217,7 @@ export class PairingStore {
 
   readRecord(browserId: string, id: string) {
     this.requireRecipient(browserId);
+    this.seen(browserId);
     const snapshot = this.db
       .prepare('SELECT accepted_at FROM notification_snapshot WHERE id=1')
       .get();

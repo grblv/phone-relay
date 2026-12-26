@@ -121,6 +121,7 @@ async function fixture() {
       state.generation++;
       return { deleted: true, notified: true };
     },
+    announceRevocation: () => {},
     onChange: () => () => {},
   };
   const request = vi.fn(async <T>(path: string): Promise<T> => {

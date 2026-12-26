@@ -77,7 +77,8 @@ internal fun relayHops(
             notSetUp || reset != PhoneResetStatus.NONE -> HopState.UNKNOWN
             mirroring == MirroringReadiness.SYNCED -> HopState.OK
             mirroring == MirroringReadiness.PAIRING_REQUIRED || mirroring == MirroringReadiness.UNAPPROVED_RECIPIENT -> HopState.ACTION
-            mirroring == MirroringReadiness.RECIPIENT_CHANGE_PENDING || mirroring == MirroringReadiness.CLEANUP_PENDING -> HopState.WAITING
+            mirroring == MirroringReadiness.RECIPIENT_CHANGE_PENDING || mirroring == MirroringReadiness.AWAITING_BROWSER ||
+                mirroring == MirroringReadiness.CLEANUP_PENDING -> HopState.WAITING
             else -> HopState.UNKNOWN
         }
     return RelayHops(phone, phoneLink, receiver, browsers, browsers)

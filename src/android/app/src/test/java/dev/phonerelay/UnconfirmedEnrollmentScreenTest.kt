@@ -18,6 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.io.File
 import javax.crypto.spec.SecretKeySpec
 
@@ -50,6 +51,7 @@ class UnconfirmedEnrollmentScreenTest {
             assertEquals(View.VISIBLE, disconnect.visibility)
 
             disconnect.performClick()
+            ShadowDialog.getLatestDialog().findViewById<Button>(R.id.confirm_yes).performClick()
             for (attempt in 1..500) {
                 if (disconnect.visibility == View.GONE) break
                 Thread.sleep(10)

@@ -24,8 +24,7 @@ production use.
 - **Sends text both ways.** Push a link or a note from the phone to your browsers, or from
   a browser to the phone.
 - **Leaves out what you choose.** Pick which apps are sent, and skip silent notifications.
-- **Keeps it private.** Notifications are encrypted on the phone, and only the browsers you
-  paired can read them.
+- **Keeps it private.** Notifications are encrypted on the phone for the browsers you paired.
 
 ## How it works
 
@@ -35,7 +34,8 @@ network:
 1. **The Android app** encrypts each notification for your paired browsers and sends it to
    the receiver.
 2. **The receiver**, a small server on a Linux machine of yours, stores the encrypted
-   notifications and serves the dashboard. It can't read them.
+   notifications and serves the dashboard. It has no key to read them. But someone who takes
+   over that machine could change the dashboard so that it sends them what you see there.
 3. **The dashboard** decrypts them in your browser.
 
 Nothing is exposed to the public internet, and there is no Firebase or Google Play

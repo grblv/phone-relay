@@ -49,6 +49,8 @@ internal object AndroidPhonePairing {
 
         override suspend fun approvalFinished() = BrowserConfirmationWorker.enqueue(context)
 
+        override suspend fun approvalLapsed() = MirroringRuntime.get(context).syncWithoutWaiting()
+
         override fun requireConsent() = checkNotNull(consent).invoke()
 
         override fun now() = System.currentTimeMillis()

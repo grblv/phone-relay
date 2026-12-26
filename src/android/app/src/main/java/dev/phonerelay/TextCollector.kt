@@ -31,21 +31,24 @@ interface TextCollectionPorts {
     fun receive(text: ReceivedText)
 
     /**
-     * Dismisses [record] if the snapshot this phone last synced has it at [revision]. True once that snapshot
-     * doesn't, which is when the dismissal is done and every browser stops listing the record.
+     * Dismisses [record] if the snapshot this phone last synced has it at [revision] with this [hash], the signed
+     * record's; null from a dashboard that sends none. True once that snapshot doesn't, which is when the dismissal is
+     * done and every browser stops listing the record.
      */
     fun dismiss(
         record: String,
         revision: Long,
+        hash: String?,
     ): Boolean
 
     /**
-     * Turns off the app that browsers know as [appId], once for each mute [id]. True once a sync made since has been
-     * accepted.
+     * Turns off the app that browsers know as [appId], once for each mute [id], which its browser sent at [sentAt]. True
+     * once a sync made since has been accepted.
      */
     suspend fun mute(
         id: String,
         appId: String,
+        sentAt: Long,
     ): Boolean
 
     suspend fun call(
@@ -93,14 +96,14 @@ class TextCollector(
             saved.put(id)
         }
         for (entry in left("dismissals")) {
-            val (record, revision) = dismissal(entry, installation) ?: continue
-            if (ports.dismiss(record, revision)) saved.put(entry.getString("id")) else awaitsSync = true
+            val (record, revision, hash) = dismissal(entry, installation) ?: continue
+            if (ports.dismiss(record, revision, hash)) saved.put(entry.getString("id")) else awaitsSync = true
         }
         for (entry in left("mutes")) {
             val id = entry.getString("id")
             val content = open("mute", id, entry.getString("jwe"), entry.getString("browserId"), installation)
             val appId = content?.opt("appId") as? String ?: continue
-            if (ports.mute(id, appId)) saved.put(id) else awaitsSync = true
+            if (ports.mute(id, appId, content.getLong("sentAt"))) saved.put(id) else awaitsSync = true
         }
         if (saved.length() > 0) {
             val command = installation.command().put("type", "collect-texts").put("ids", saved)
@@ -109,23 +112,26 @@ class TextCollector(
         return Collected(version, awaitsSync)
     }
 
-    /** The record and revision to dismiss, or null when that browser didn't seal it for them, this phone, now. */
+    /** The record, revision and hash to dismiss, or null when that browser didn't seal it for them, this phone, now. */
     private fun dismissal(
         entry: JSONObject,
         installation: EnrolledInstallation,
-    ): Pair<String, Long>? {
+    ): Triple<String, Long, String?>? {
         val content =
             open("dismissal", entry.getString("id"), entry.getString("jwe"), entry.getString("browserId"), installation) ?: return null
         val record = entry.getString("record")
         val revision = (entry.opt("revision") as? Number)?.toLong() ?: return null
-        return (record to revision).takeIf {
+        // shortcut: a dashboard from before the hash sends none; require it once no browser can still have that one open.
+        val hash = content.opt("hash")
+        if (hash != null && hash !is String) return null
+        return Triple(record, revision, hash as String?).takeIf {
             content.opt("record") == record && (content.opt("revision") as? Number)?.toLong() == revision
         }
     }
 
     /**
-     * What [browserId] sealed for this phone in the last 24 hours, with the key this phone gave it and under this [type]
-     * and [id], or null.
+     * What [browserId] sealed for this phone within 24 hours of now, before or after, with the key this phone gave it and
+     * under this [type] and [id], or null.
      */
     private fun open(
         type: String,
@@ -138,7 +144,8 @@ class TextCollector(
         val expected = installation.command().put("type", type).put("browserId", browserId).put("id", id)
         if (expected.keys().asSequence().any { content.opt(it) != expected.get(it) }) return null
         val sentAt = (content.opt("sentAt") as? Number)?.toLong() ?: return null
-        return content.takeIf { now() - sentAt < ReceivedText.LIFETIME_MILLIS }
+        val now = now()
+        return content.takeIf { sentAt > now - ReceivedText.LIFETIME_MILLIS && sentAt <= now + ReceivedText.LIFETIME_MILLIS }
     }
 
     private fun decrypt(
@@ -151,7 +158,7 @@ class TextCollector(
             require(header.algorithm == JWEAlgorithm.DIR && header.encryptionMethod == EncryptionMethod.A256GCM)
             require(header.compressionAlgorithm == null)
             encrypted.decrypt(DirectDecrypter(ports.textKey(browserId)))
-            JSONObject(encrypted.payload.toString())
+            PairingProtocol.json(encrypted.payload.toString())
         } catch (_: Exception) {
             null
         }

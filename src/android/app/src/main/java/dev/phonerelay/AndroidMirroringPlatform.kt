@@ -13,6 +13,7 @@ import android.security.keystore.KeyProperties
 import android.service.notification.NotificationListenerService.Ranking
 import android.service.notification.StatusBarNotification
 import android.util.AtomicFile
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import com.nimbusds.jose.util.Base64URL
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,12 @@ internal fun publicationAllowed(
     syncOnlyWhileUnlocked: Boolean,
     signsWhileLocked: () -> Boolean,
 ): Boolean = userUnlocked && (!deviceLocked || !syncOnlyWhileUnlocked && signsWhileLocked())
+
+/**
+ * The mutes this phone carried out, by ID, with when their browser sent them. The receiver can list one again, and that
+ * must not undo what the owner chose since, also after a restart or while mirroring was off.
+ */
+internal fun carriedOutMutes(context: Context) = context.getSharedPreferences("carried-out-mutes", Context.MODE_PRIVATE)
 
 /** Android observation, Keystore and HTTPS are hidden from the screens. */
 class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform {
@@ -272,25 +279,36 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
     /** Each record this process dismissed whose sync hasn't settled it yet, with [observations] at that time. */
     private val dismissedAfter = mutableMapOf<String, Long>()
 
-    /**
-     * The mutes this process carried out, by ID, each with [observations] at that time. They stay once settled: one whose
-     * acknowledgement was lost is listed again, and must not undo what the owner chose since.
-     */
+    /** The mutes this process carried out or found carried out, by ID, each with [observations] at that time. */
     private val mutedAfter = mutableMapOf<String, Long>()
 
+    private val carriedOutMutes = carriedOutMutes(context)
+
+    /** Also forgets the mutes so old that the phone refuses them anyway. */
+    private fun rememberMute(
+        id: String,
+        sentAt: Long,
+    ) {
+        val expired = System.currentTimeMillis() - ReceivedText.LIFETIME_MILLIS
+        val old = carriedOutMutes.all.filterValues { it as Long <= expired }.keys
+        check(carriedOutMutes.edit().apply { old.forEach(::remove) }.putLong(id, sentAt).commit())
+    }
+
     /**
-     * Dismisses [record] if the snapshot last synced has it at [revision] and it still shows what that snapshot says.
+     * Dismisses [record] if the snapshot last synced has it at [revision], with [hash] unless that is null, and it still
+     * shows what that snapshot says. The receiver chooses revisions, so only the hash proves what the owner saw.
      * True once the dismissal is settled; until then a sync has to come first, and [changed] asks for it.
      */
     internal fun dismiss(
         record: String,
         revision: Long,
+        hash: String?,
         changed: () -> Unit,
     ): Boolean {
         synchronized(publicationLock) {
             val synced = runCatching { NotificationPublication.synced(checkpoints.read()) }.getOrNull()
             if (synced != null) {
-                val shown = synced[record]?.takeIf { it.revision == revision }
+                val shown = synced[record]?.takeIf { it.revision == revision && (hash == null || it.hash == hash) }
                 val dismissed = dismissedAfter[record]
                 // A sync since the dismissal still has the record when its app posted it again unchanged, or Android refused.
                 if (shown == null || dismissed != null && syncedObservation > dismissed) {
@@ -320,7 +338,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         val identities = opaqueIdentities()
         val active = listener.activeNotifications ?: return false
         val notification = active.firstOrNull { identities(it.key) == record } ?: return true
-        val current = boundedNotification(source(notification, identities, redactedNotificationText()))
+        val current = source(notification, identities, redactedNotificationText())?.let(::boundedNotification) ?: return false
         if (NotificationPublication().fingerprint(current) != shown.fingerprint) return false
         listener.cancelNotification(notification.key)
         // A swipe in the drawer takes a group's summary with its last notification; a listener's cancel doesn't.
@@ -338,15 +356,19 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
      */
     internal suspend fun mute(
         id: String,
+        sentAt: Long,
         installed: () -> String?,
         turnOff: suspend (packageName: String) -> Unit,
         changed: () -> Unit,
     ): Boolean {
         synchronized(publicationLock) { mutedAfter[id]?.let { return syncedObservation > it } }
-        val packageName = installed()
+        // A restart loses whether a sync since the mute was accepted, so one already carried out waits for the next.
+        val packageName = if (id in carriedOutMutes) null else installed()
         // The screen turning off can cancel this. Cut off halfway, it would turn the app off a second time later.
         withContext(NonCancellable) {
             packageName?.let { turnOff(it) }
+            // Before the rest, so that the next collection tries a failed save again.
+            rememberMute(id, sentAt)
             // Only now: a sync that read the notifications before may still hold the app's records.
             synchronized(publicationLock) { mutedAfter[id] = observations }
             changed()
@@ -404,12 +426,14 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                         override fun dismiss(
                             record: String,
                             revision: Long,
-                        ) = this@AndroidMirroringPlatform.dismiss(record, revision, changed)
+                            hash: String?,
+                        ) = this@AndroidMirroringPlatform.dismiss(record, revision, hash, changed)
 
                         override suspend fun mute(
                             id: String,
                             appId: String,
-                        ) = this@AndroidMirroringPlatform.mute(id, { packages[appId] }, mute, changed)
+                            sentAt: Long,
+                        ) = this@AndroidMirroringPlatform.mute(id, sentAt, { packages[appId] }, mute, changed)
 
                         override suspend fun call(
                             path: String,
@@ -532,26 +556,27 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                         normalizedNotificationTime(it.notification.`when`)
                     }.thenBy { it.key },
                 )
-                .take(200).map { notification ->
-                    source(notification, identities, redactedText)
-                }.toList()
+                .mapNotNull { source(it, identities, redactedText) }.take(200).toList()
         return MirroringObservation(records, maxOf(0, personal.size - records.size))
     }
 
+    /** Null when the notification's content can't be read: its app may have put anything in it, and the others still sync. */
     private fun source(
         notification: StatusBarNotification,
         identities: (String) -> String,
         redactedText: String?,
-    ): MirroringSource {
+    ): MirroringSource? {
         val app = runCatching { context.packageManager.getApplicationInfo(notification.packageName, 0) }.getOrNull()
-        return AndroidNotificationContent.read(
-            notification.notification,
-            identities(notification.key),
-            app?.let { context.packageManager.getApplicationLabel(it) } ?: "Unknown app",
-            identities("app:${notification.packageName}"),
-            if (notification.isGroup) identities("group:${notification.groupKey}") else null,
-            redactedText,
-        ).copy(
+        val id = identities(notification.key)
+        val appName = app?.let { context.packageManager.getApplicationLabel(it) } ?: "Unknown app"
+        val appId = identities("app:${notification.packageName}")
+        val groupId = if (notification.isGroup) identities("group:${notification.groupKey}") else null
+        val content =
+            runCatching { AndroidNotificationContent.read(notification.notification, id, appName, appId, groupId, redactedText) }
+                // The message could quote the notification.
+                .onFailure { Log.w("AndroidMirroringPlatform", "Notification left out: ${it.javaClass.simpleName}") }
+                .getOrNull() ?: return null
+        return content.copy(
             appIcon = appIcons.icon(notification.packageName),
             testAttempt = MirroringTestNotifications.attempt(context, notification),
         )
@@ -600,8 +625,16 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         isCurrent: () -> Boolean,
     ): Long =
         withContext(Dispatchers.IO) {
-            SnapshotPublisher(publicationPorts()).publish(records, state, omitted, (pairing as? ReceiverPairing)?.session, isCurrent).also {
-                if (state == "synced") synchronized(publicationLock) { syncedObservation = observations }
+            val ports = publicationPorts()
+            try {
+                SnapshotPublisher(ports).publish(records, state, omitted, (pairing as? ReceiverPairing)?.session, isCurrent).also {
+                    if (state == "synced") synchronized(publicationLock) { syncedObservation = observations }
+                }
+            } catch (exception: ReceiverOperationRejected) {
+                // Read again: the owner may have approved the browser while this ran.
+                val awaitsBrowser =
+                    state == "synced" && exception.status == 409 && EnrolledInstallation.of(ports.identity())?.awaitsBrowser == true
+                throw if (awaitsBrowser) BrowserUnconfirmedException() else exception
             }
         }
 

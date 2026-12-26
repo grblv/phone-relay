@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { createPairingReceiver } from '../../src/tailnet/server.js';
 import { digest } from '../../src/tailnet/validation.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { compactDecrypt, CompactEncrypt } from 'jose';
 import type { PairingResult } from '../../src/tailnet/contracts.js';
 import {
@@ -21,6 +21,7 @@ import {
   sealMute,
   sealText,
 } from '../../src/web/textToPhone.js';
+import type { BrowserPairingVault } from '../../src/web/mirroringPairingVault.js';
 import type { SentText, SentTextStore } from '../../src/web/sentTexts.js';
 import { softwarePhone, type SoftwarePhone } from './softwarePhone.js';
 
@@ -370,6 +371,7 @@ function dashboard(
     send,
   ) => send(),
   sentTexts: SentTextStore = sentTextStore().store,
+  onChange: BrowserPairingVault['onChange'] = () => () => {},
 ) {
   let profile = paired;
   return new MirroringLifetime(
@@ -382,7 +384,8 @@ function dashboard(
         return true;
       },
       forget: async () => ({ deleted: true, notified: true }),
-      onChange: () => () => {},
+      announceRevocation: () => {},
+      onChange,
     }),
     <T>(path: string, body?: unknown) =>
       through(path, async () => {
@@ -489,6 +492,32 @@ test('a delivered text is still there after a reload, and only its sealed form i
   expect(stored).not.toContain('synthetic secret');
   expect(stored).not.toContain(textKey);
   reloaded.close();
+});
+
+test('a revocation announced after pairing again leaves the stored texts alone', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await sync(phone, browser);
+  const { store } = sentTextStore();
+  const id = randomUUID();
+  const tab = dashboard(browser, undefined, store);
+  await tab.check();
+  await tab.pushText(id, 'pushed since');
+  await collect(phone, id);
+  await tab.check();
+
+  let announce!: Parameters<BrowserPairingVault['onChange']>[0];
+  const waiting = dashboard(browser, undefined, store, (listener) => {
+    announce = listener;
+    return () => {};
+  });
+  await waiting.check();
+  announce({ owner, type: 'revoked' });
+  expect(waiting.getSnapshot().texts.items).toEqual([]);
+  await waiting.check();
+  expect(waiting.getSnapshot().texts.items).toEqual([
+    expect.objectContaining({ id, delivered: true }),
+  ]);
 });
 
 test('a read begun before the receiver took the text never makes it delivered', async () => {
@@ -938,7 +967,7 @@ test.runIf(process.env.TEXT_INTEROP_FILE)(
       profile,
       textKey,
       'dismissal',
-      { record: 'chat', revision: 4 },
+      { record: 'chat', revision: 4, hash: 'f'.repeat(64) },
       Date.now(),
     );
     const mute = await sealMute(
@@ -982,8 +1011,9 @@ test('a dismissal waits for the phone until the phone acknowledges it', async ()
   expect((await call('/dismissals', sent)).status).toBe(200);
 
   expect(await waitingDismissals()).toEqual([sent]);
+  // The browser reads back what it dismissed from the sealed part.
   expect(await listedDismissals(browserId)).toEqual([
-    { record: 'chat', revision: 4 },
+    { id: sent.id, jwe: sent.jwe },
   ]);
   expect(await listedDismissals(other.browserId)).toEqual([]);
 
@@ -1151,6 +1181,52 @@ test('a mute the phone never collected goes after a day', async () => {
   expect(await listedMutes(browserId)).toEqual([]);
 });
 
+test('the phone and the browser can read their listings, and the phone acknowledge its own, however much waits', async () => {
+  const phone = await enrolledPhone();
+  const { browserId } = await pairBrowser(phone);
+  const { jwe } = await sealed(browserId, 'x'.repeat(1_300));
+  const left = Array.from({ length: 400 }, (_, index) =>
+    `${index}-`.padEnd(100, 'x'),
+  );
+  for (const [index, id] of left.entries())
+    expect(
+      (
+        await call(index < 200 ? '/dismissals' : '/mutes', {
+          browserId,
+          id,
+          jwe,
+          record: `r${index}`,
+          revision: 1,
+        })
+      ).status,
+    ).toBe(200);
+
+  // The dashboard refuses a longer answer too.
+  const session = await call(`/session?browserId=${browserId}`);
+  expect(JSON.stringify(session.body).length).toBeLessThanOrEqual(524_288);
+
+  const collected: string[] = [];
+  for (let round = 0; round < 4 && collected.length < left.length; round++) {
+    const { body } = await call('/texts');
+    // The phone refuses a longer answer.
+    expect(JSON.stringify(body).length).toBeLessThanOrEqual(524_288);
+    const ids = [...body.dismissals, ...body.mutes].map(({ id }) => id);
+    expect(
+      (await call('/texts/collected', await phone.collected(ids))).status,
+    ).toBe(200);
+    collected.push(...ids);
+  }
+  expect(collected).toEqual(left);
+});
+
+test('the phone can acknowledge 800 items at once', async () => {
+  const phone = await enrolledPhone();
+  const ids = Array.from({ length: 800 }, () => randomUUID());
+  expect(
+    (await call('/texts/collected', await phone.collected(ids))).status,
+  ).toBe(200);
+});
+
 test('a held phone request answers when a mute arrives, and a held browser when it is collected', async () => {
   const phone = await enrolledPhone();
   const { browserId } = await pairBrowser(phone);
@@ -1241,8 +1317,11 @@ test('the dashboard seals a dismissal for the phone and keeps the row hidden unt
     id: waiting.id,
     record: 'chat',
     revision: record!.revision,
+    // The signed record the owner saw, which only the phone gets to know.
+    hash: createHash('sha256').update(published.records[0]!.jws).digest('hex'),
     sentAt: expect.any(Number),
   });
+  expect(waiting).not.toHaveProperty('hash');
   await tab.check();
   expect(tab.getSnapshot().dismissals).toEqual(hidden);
   // After a reload the receiver still says it waits.
@@ -1299,6 +1378,20 @@ test('a dismissal the phone acknowledged without dropping the record shows its r
   tab.close();
 });
 
+test('a notification that changed under the owner’s click is not dismissed', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await syncs(phone, browser, [chat]);
+  const tab = dashboard(browser);
+  await tab.check();
+  const { id, revision } = tab.getSnapshot().notifications.records[0]!;
+  await expect(tab.dismiss({ id, revision: revision - 1 })).rejects.toThrow(
+    'It has changed or was removed.',
+  );
+  expect(await waitingDismissals()).toEqual([]);
+  tab.close();
+});
+
 test('a dismissal whose answer was lost keeps the row hidden once the session lists it', async () => {
   const phone = await enrolledPhone();
   const browser = await pairBrowser(phone);
@@ -1344,6 +1437,49 @@ test('a refused dismissal brings the row back and gives the receiver’s reason'
   tab.close();
 });
 
+test('a dismissal that this browser didn’t seal within the last day hides nothing', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await syncs(phone, browser, [chat, mail]);
+  const tab = dashboard(browser);
+  await tab.check();
+  const { revision } = tab.getSnapshot().notifications.records[0]!;
+  // Any device with the owner's login can leave these two.
+  await call(
+    '/dismissals',
+    await dismissal(browser.browserId, 'chat', revision),
+  );
+  await call(
+    '/dismissals',
+    await dismissal(browser.browserId, 'mail', revision),
+  );
+  await leaveSealed('dismissals', browser, { record: 'chat', revision });
+  await leaveSealed(
+    'dismissals',
+    browser,
+    { record: 'mail', revision },
+    25 * hour,
+  );
+  await tab.check();
+  expect(tab.getSnapshot().dismissals).toEqual([]);
+
+  // The browser's own still counts beside them.
+  await tab.dismiss({ id: 'mail', revision });
+  const reloaded = dashboard(browser);
+  const shown: string[] = [];
+  reloaded.subscribe(() => {
+    const { notifications, dismissals } = reloaded.getSnapshot();
+    for (const { id } of notifications.records)
+      if (!dismissals.some(({ record }) => record === id)) shown.push(id);
+  });
+  await reloaded.check();
+  expect(new Set(shown)).toEqual(new Set(['chat']));
+  for (const { getSnapshot } of [tab, reloaded])
+    expect(getSnapshot().dismissals).toEqual([{ record: 'mail', revision }]);
+  tab.close();
+  reloaded.close();
+});
+
 const mail = { ...chat, id: 'mail', appName: 'Mail', appId: 'mail-app' };
 const noisy = [
   { ...chat, appId: 'chat-app' },
@@ -1366,6 +1502,30 @@ async function syncs(
   );
   for (const record of records) await call('/records', record);
   expect((await call('/snapshots', snapshot)).status).toBe(200);
+}
+
+/** Leaves again what the browser itself sealed at another time. */
+async function leaveSealed(
+  kind: 'dismissals' | 'mutes',
+  browser: PairedBrowser,
+  content: { record: string; revision: number } | { appId: string },
+  since = -24 * hour,
+) {
+  const id = randomUUID();
+  const sentAt = Date.now() + since;
+  const jwe = await ('appId' in content
+    ? sealMute(browser, textKey, id, content.appId, sentAt)
+    : sealDismissal(
+        browser,
+        textKey,
+        id,
+        { ...content, hash: 'f'.repeat(64) },
+        sentAt,
+      ));
+  const { browserId } = browser;
+  expect(
+    (await call(`/${kind}`, { browserId, id, ...content, jwe })).status,
+  ).toBe(200);
 }
 
 /** Every set of records the tab lists from now on, without those of a muted app. */
@@ -1513,6 +1673,34 @@ test('a mute the phone never got lets the app back after a day', async () => {
   await syncs(phone, browser, noisy);
   await tab.check();
   expect(tab.getSnapshot().mutes).toEqual([]);
+  tab.close();
+});
+
+test('a dismissal left again as a mute hides nothing, also of an app without an identity', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await syncs(phone, browser, [chat]);
+  const id = randomUUID();
+  const content = { record: 'chat', revision: 1, hash: 'f'.repeat(64) };
+  const jwe = await sealDismissal(browser, textKey, id, content, Date.now());
+  const { browserId } = browser;
+  expect((await call('/mutes', { browserId, id, jwe })).status).toBe(200);
+  const tab = dashboard(browser);
+  await tab.check();
+  expect(tab.getSnapshot().mutes).toEqual([]);
+  tab.close();
+});
+
+test('a mute sealed more than a day ago hides nothing when the receiver lists it again', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await syncs(phone, browser, noisy);
+  await leaveSealed('mutes', browser, { appId: 'chat-app' });
+  const tab = dashboard(browser);
+  const shown = shownBy(tab);
+  await tab.check();
+  expect(tab.getSnapshot().mutes).toEqual([]);
+  expect(shown.at(-1)).toHaveLength(2);
   tab.close();
 });
 

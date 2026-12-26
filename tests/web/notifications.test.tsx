@@ -451,8 +451,9 @@ test('notification presentation distinguishes empty, pending, stopped and unavai
   expect(screen.getByText('Private title')).toBeInTheDocument();
   expect(container.querySelector('script')).toBeNull();
   expect(screen.getByText('Text truncated')).toBeInTheDocument();
-  expect(screen.getByText(/3 older notifications omitted/)).toHaveTextContent(
-    'newest 200',
+  // Too old or unreadable: the phone sends only the count.
+  expect(screen.getByText(/3 notifications omitted/)).toHaveTextContent(
+    'The phone sends the newest 200 it can read.',
   );
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   rerender(

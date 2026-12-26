@@ -66,6 +66,7 @@ class RelayHopsTest {
         assertEquals(RelayHops(OK, OK, OK, ACTION, ACTION), hops(MirroringReadiness.PAIRING_REQUIRED))
         assertEquals(RelayHops(OK, OK, OK, ACTION, ACTION), hops(MirroringReadiness.UNAPPROVED_RECIPIENT))
         assertEquals(RelayHops(OK, OK, OK, WAITING, WAITING), hops(MirroringReadiness.RECIPIENT_CHANGE_PENDING))
+        assertEquals(RelayHops(OK, OK, OK, WAITING, WAITING), hops(MirroringReadiness.AWAITING_BROWSER))
         assertEquals(RelayHops(OK, OK, OK, WAITING, WAITING), hops(MirroringReadiness.CLEANUP_PENDING))
     }
 

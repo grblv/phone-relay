@@ -150,6 +150,7 @@ internal class PhoneResetStore(
                     { NotificationCheckpointStore(context, AtomicFile(File(context.noBackupFilesDir, "notification-cleanup"))).clear() },
                     { NotificationCheckpointStore(context, pushedTextFile(context)).clear() },
                     { NotificationCheckpointStore(context, receivedTextFile(context)).clear() },
+                    { check(carriedOutMutes(context).edit().clear().commit()) },
                     { ReceivedTextNotifications(context).keep(emptySet()) },
                     deleteKeys,
                 )

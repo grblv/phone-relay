@@ -19,8 +19,8 @@ export type SnapshotReadPorts = {
   request<T>(path: string): Promise<T>;
   /** Saves the replay record if there is one, then confirms the stored one still matches (none if none). */
   commitReplay(replay?: NotificationReplay): Promise<void>;
-  /** Last chance to settle what the new records depend on, with the key they came with. */
-  beforeShow(textKey?: string): Promise<void>;
+  /** Last chance to settle what the new records depend on, with the key and the receiver time they came with. */
+  beforeShow(textKey: string | undefined, serverNow: number): Promise<void>;
 };
 
 /** Identity of a committed snapshot as this browser sees it; none without a revision or phone. */
@@ -55,6 +55,12 @@ export class SnapshotReader {
   /** This browser's key for text to the phone, from the last synced snapshot. */
   get textKey() {
     return this.key;
+  }
+
+  /** The hash of the signed record shown under this ID and revision; none once another took its place. */
+  recordHash(id: string, revision: number) {
+    const record = this.verifiedRecords?.records.get(id);
+    return record?.content.revision === revision ? record.hash : undefined;
   }
 
   /** Whether `serverNow` is the receiver's time: not before a snapshot is read, nor after a sleep. */
@@ -117,7 +123,7 @@ export class SnapshotReader {
       this.verifiedRecords,
     );
     await commitReplay(verified.replay);
-    await beforeShow(verified.textKey ?? this.key);
+    await beforeShow(verified.textKey ?? this.key, serverNow);
     // A suspended monotonic clock cannot establish elapsed freshness; fail closed until a fresh request.
     if (this.sleptSince(startedAt, wallAt))
       throw new Error('Elapsed freshness unavailable.');

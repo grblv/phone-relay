@@ -79,6 +79,16 @@ remote_tty() {
 
 field() { sed -n "s/^$1=//p" <<<"$2" | head -1; }
 
+# A tag the host reports ends up in render_unit's sed program, which can run commands.
+# Call it in a plain assignment: elsewhere die would end only the subshell.
+tag_field() {
+  local tag LC_ALL=C # or [0-9a-f] matches é too
+  tag=$(field "$1" "$2")
+  [[ -z $tag || $tag =~ ^[0-9a-f]{7,40}$ ]] ||
+    die "the host reports a $1 that is not a commit: $(printf %q "$tag")"
+  echo "$tag"
+}
+
 render_unit() {
   sed -e "s#@TAG@#$1#" -e "s#@DATA_DIR@#$RECEIVER_DATA_DIR#" \
     -e "s#@PORT@#$RECEIVER_PORT#" "$template"
@@ -200,7 +210,7 @@ cmd_deploy() {
 
   pre=$(remote preflight "$tag")
   guard_host "$pre"
-  current=$(field current_tag "$pre")
+  current=$(tag_field current_tag "$pre")
   [[ $current != "$tag" ]] || {
     echo "$tag is already deployed."
     return 0
@@ -306,7 +316,7 @@ cmd_status() {
   local snap
   snap=$(sed -n 's/^snapshot=//p' <<<"$out")
   [[ -n $snap ]] && echo "database $(summarize_snapshot "$snap")"
-  current=$(field current_tag "$out")
+  current=$(tag_field current_tag "$out")
   if [[ -n $current ]]; then
     if diff -u --label installed --label template <(remote unit) <(render_unit "$current"); then
       echo "unit matches template"
@@ -319,8 +329,8 @@ cmd_rollback() {
   local pre current previous before
   pre=$(remote preflight)
   guard_host "$pre"
-  current=$(field current_tag "$pre")
-  previous=$(field previous_tag "$pre")
+  current=$(tag_field current_tag "$pre")
+  previous=$(tag_field previous_tag "$pre")
   [[ -n $previous ]] || die "no previous deployment recorded"
   cat <<EOF
 Plan

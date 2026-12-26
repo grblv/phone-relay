@@ -7,5 +7,5 @@
     "types": ["vite/client", "node"],
     "noEmit": true
   },
-  "include": ["tailnet/*.ts", "image/*.ts", "publish/*.ts"]
+  "include": ["tailnet/*.ts", "image/*.ts", "publish/*.ts", "receiver/*.ts"]
 }

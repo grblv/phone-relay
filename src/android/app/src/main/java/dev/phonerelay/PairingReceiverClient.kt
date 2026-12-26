@@ -130,7 +130,7 @@ class PairingReceiverClient(
                     }
                 require(bytes.size <= 524_288)
                 requireCurrent()
-                JSONObject(String(bytes, Charsets.UTF_8))
+                PairingProtocol.json(String(bytes, Charsets.UTF_8))
             } catch (exception: Exception) {
                 // Closing the connection for a cancellation fails the read: report the cancellation instead.
                 operation.ensureActive()

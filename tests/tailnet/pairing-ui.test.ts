@@ -273,6 +273,8 @@ async function createFixture() {
         },
       ]);
     },
+    /** The phone revokes this browser. */
+    revoke: () => recipients.splice(0),
     /** The phone collects every waiting text. */
     collectTexts: () => texts.clear(),
     waitingMutes: () => mutes.length,
@@ -507,7 +509,7 @@ test('with less motion asked for, the loading icon is a still clock', async () =
   expect(errors).toEqual([]);
 }, 60_000);
 
-test('one tab of a browser is active; others stay behind a modal until chosen or the active one closes', async () => {
+test('one tab of a browser is active; others stay behind a modal until chosen or the active one closes, and a revocation clears them all', async () => {
   const fixture = await createFixture();
   const { page: first, origin } = fixture;
   const modal = (page: Page) =>
@@ -557,6 +559,20 @@ test('one tab of a browser is active; others stay behind a modal until chosen or
   await fixture.publish('Third synthetic private body');
   await checkPairing(first);
   await first.getByText('Third synthetic private body').waitFor();
+
+  // A revocation that the active tab learns of clears the waiting one too.
+  const third = await first.context().newPage();
+  third.setDefaultTimeout(5000);
+  await third.goto(`${origin}/pairing-ui-fixture`);
+  await use(third);
+  await modal(first).waitFor();
+  await third.getByText('Third synthetic private body').waitFor();
+  fixture.revoke();
+  await checkPairing(third);
+  for (const page of [third, first])
+    await page
+      .getByText('Third synthetic private body')
+      .waitFor({ state: 'detached' });
   expect(fixture.errors).toEqual([]);
 }, 60_000);
 

@@ -68,6 +68,7 @@ test('a late first-sync result cannot show pending after another tab accepted an
     forget: async () => {
       throw new Error('No forget in this two-lifetime regression');
     },
+    announceRevocation: () => {},
     onChange: () => () => {},
   };
   let entered!: () => void;
@@ -174,6 +175,7 @@ test('a newly paired browser awaits its first eligible snapshot instead of faili
       forget: async () => {
         throw new Error('This fixture never forgets its pairing');
       },
+      announceRevocation: () => {},
       onChange: () => () => {},
     }),
     async <T>(path: string): Promise<T> => {
@@ -293,6 +295,7 @@ test('observed pinned-browser revocation fences an already-running real decrypti
     forget: async () => {
       throw new Error('No local forget in this regression');
     },
+    announceRevocation: () => {},
     onChange: () => () => {},
   };
   let entered!: () => void;
@@ -374,6 +377,7 @@ test('verified browser snapshots replace updates, remove records and persist rep
       profile = next;
       return true;
     },
+    announceRevocation: () => {},
     onChange: () => () => {},
     forget: async () => {
       throw new Error('Forget is exercised at the lifetime/storage seams');

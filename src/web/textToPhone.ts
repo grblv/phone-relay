@@ -48,7 +48,7 @@ export function sealDismissal(
   profile: PairedBrowser,
   key: string,
   id: string,
-  dismissal: WaitingDismissal,
+  dismissal: WaitingDismissal & { hash: string },
   sentAt: number,
 ) {
   return seal(profile, key, {
@@ -93,15 +93,19 @@ function seal(profile: PairedBrowser, key: string, content: object) {
 
 /** Reads back a text this browser sealed. */
 export async function openText(key: string, id: string, jwe: string) {
-  return (await open<TextToPhoneContent>(key, id, jwe)).text;
+  return (await open<TextToPhoneContent>('text-to-phone', key, id, jwe)).text;
 }
 
-/** Reads back which app a mute that this browser sealed names. */
-export async function openMute(key: string, id: string, jwe: string) {
-  return (await open<MuteContent>(key, id, jwe)).appId;
-}
+/** Reads back a dismissal this browser sealed. */
+export const openDismissal = (key: string, id: string, jwe: string) =>
+  open<DismissalContent>('dismissal', key, id, jwe);
 
-async function open<T extends { id: string }>(
+/** Reads back a mute this browser sealed. */
+export const openMute = (key: string, id: string, jwe: string) =>
+  open<MuteContent>('mute', key, id, jwe);
+
+async function open<T extends { type: string; id: string }>(
+  type: T['type'],
   key: string,
   id: string,
   jwe: string,
@@ -111,6 +115,7 @@ async function open<T extends { id: string }>(
     contentEncryptionAlgorithms: ['A256GCM'],
   });
   const content = JSON.parse(new TextDecoder().decode(plaintext)) as T;
-  if (content.id !== id) throw new Error('Another text was returned.');
+  if (content.id !== id || content.type !== type)
+    throw new Error('Another text was returned.');
   return content;
 }

@@ -4,18 +4,26 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONException
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** With Robolectric for Android's own JSON parser: the desktop library's has a depth limit. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
 class PairingReceiverClientTest {
     private fun refusal(
         status: Int,
@@ -57,6 +65,29 @@ class PairingReceiverClientTest {
             assertFalse(refusal(status, """{"error":"Valid phone signature required"}""").credentialsRejected())
         }
         assertFalse(refusal(401, "not json").credentialsRejected())
+    }
+
+    @Test
+    fun anAnswerNestedTooDeeplyToReadFailsLikeAnyOther() {
+        val answer = "{\"deep\":" + "[".repeat(20_000) + "]".repeat(20_000) + "}"
+        val client =
+            PairingReceiverClient(
+                "https://skylab.example.ts.net",
+                openConnection = { url ->
+                    object : HttpURLConnection(url) {
+                        override fun connect() {}
+
+                        override fun disconnect() {}
+
+                        override fun usingProxy() = false
+
+                        override fun getResponseCode() = 200
+
+                        override fun getInputStream() = answer.byteInputStream()
+                    }
+                },
+            )
+        assertThrows(JSONException::class.java) { runBlocking { client.call("/api/mirroring/session") } }
     }
 
     @Test

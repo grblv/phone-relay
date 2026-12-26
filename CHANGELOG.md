@@ -29,6 +29,17 @@
 - Notifications from apps that are turned off no longer make the phone sync.
 - After Android restarts the app, it no longer says for a moment that mirroring is off.
 - The number of muted apps no longer includes uninstalled ones.
+- A single notification that can't be read no longer stops every sync. It is left out.
+- Data nested thousands of levels deep, in a text from a browser or an answer from the receiver,
+  no longer crashes the app.
+- The phone refuses texts, dismissals and mutes dated more than 24 hours ahead.
+- A browser whose approval was discarded, refused or ran out is no longer trusted. If it finishes
+  pairing anyway, syncing pauses until you revoke it.
+- Approving a second browser while the first is still pairing says so instead of blaming Tailscale.
+- While a browser you approved hasn't finished pairing, the home screen says so instead of
+  **Sync failed**. Syncing resumes as soon as the browser finishes or its time runs out.
+- Dismissing a notification removes only the exact one you saw in the dashboard.
+- An app you turned back on after a browser muted it stays on, also after Phone Relay restarts.
 
 #### 🔧 Changes
 
@@ -37,6 +48,7 @@
 - **Settings** shows a status card only for a problem or something unfinished, and
   **Sync now** shows its progress and result in its own row.
 - **Select apps** lists the muted apps first, or the selected ones if those are fewer.
+- **Disconnect this phone** asks before it deletes anything.
 
 ### 🖥️ Receiver and dashboard
 
@@ -67,12 +79,29 @@
   with the same text.
 - A notification that the phone couldn't remove shows its row again.
 - Links leave out a closing curly quote or an ellipsis, and two addresses joined by a comma
-  are two links. A text full of brackets no longer freezes the dashboard.
+  are two links.
+- Another device signed in to your Tailscale account can no longer hide notifications in the
+  dashboard.
+- Firefox no longer saves what you type in the push box to disk. It also no longer restores an
+  unsent text with a closed tab.
+- An address that could pass for another site's is no longer a link, and text before a link
+  can't change how its address reads.
+- A text full of brackets or of words joined by dots no longer freezes the dashboard.
+- After you revoke a browser, all of its open tabs drop their notifications, not only the
+  active one.
+- A web page on another site, or many open dashboards, can no longer drain the phone's battery by
+  making it ask the receiver over and over.
+- A long queue of texts, dismissals and mutes no longer keeps the phone from collecting any.
+- "Last seen" also counts a browser that only reads notifications.
 - An open dashboard no longer says **Paired & synced** while the receiver is down. It gives the
   reason after ten seconds of failed requests, and recovers by itself.
+- `scripts/receiver` stops when the host reports a version that isn't a commit. A host that someone
+  had taken over could use it to run commands on the computer you deploy from.
 
 #### 🔧 Changes
 
+- The line about omitted notifications no longer calls them older, as the phone also leaves out
+  ones it can't read.
 - The dashboard's settings are wider, so their rows fit on one line.
 - The receiver logs unexpected errors.
 

@@ -62,6 +62,7 @@ async function fixture() {
       for (const listener of listeners) listener({ owner, type: 'forgotten' });
       return { deleted: true, notified: true };
     }),
+    announceRevocation: () => {},
     onChange: (listener: (change: VaultChange) => void) => {
       listeners.add(listener);
       return () => {

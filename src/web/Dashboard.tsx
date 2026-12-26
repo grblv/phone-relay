@@ -159,8 +159,8 @@ export function Dashboard({
         )}
         {omitted > 0 && (
           <Muted>
-            {omitted} older notification{omitted === 1 ? '' : 's'} omitted; only
-            the newest {newest} are synchronized.
+            {omitted} notification{omitted === 1 ? '' : 's'} omitted. The phone
+            sends the newest {newest} it can read.
           </Muted>
         )}
       </Notifications>

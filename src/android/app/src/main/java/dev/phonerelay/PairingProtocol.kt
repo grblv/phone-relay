@@ -14,6 +14,7 @@ import com.nimbusds.jose.crypto.ECDSASigner
 import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.ECKey
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.net.URI
 import java.security.MessageDigest
@@ -31,6 +32,9 @@ object PairingProtocol {
 
     /** Identity-state field: browser ID to the name the owner confirmed for it on this phone. */
     const val BROWSER_NAMES = "browserNames"
+
+    /** Identity-state field: the browser the last approval is for, until the receiver says how that approval ended. */
+    const val UNCONFIRMED_BROWSER = "unconfirmedBrowser"
 
     /** A browser name as this phone accepts it: trimmed, 1 to 40 characters, no control or format characters. */
     fun browserName(value: Any?): String? {
@@ -99,6 +103,14 @@ object PairingProtocol {
         return ECKey.parse(value.toString()).also { it.toECPublicKey() }
     }
 
+    /** Parses JSON from outside the app. Android's parser overflows the stack on deep nesting, which `catch (Exception)` misses. */
+    fun json(text: String): JSONObject =
+        try {
+            JSONObject(text)
+        } catch (_: StackOverflowError) {
+            throw JSONException("Nested too deeply")
+        }
+
     /**
      * [trustedOrigin] and [owner] are the saved identity's, which the code must name; null accepts the code's own
      * well-formed ones, for a phone that is not set up: the owner approves that address instead of typing it.
@@ -110,7 +122,7 @@ object PairingProtocol {
         now: Long,
     ): JSONObject {
         require(text.length <= 8192)
-        val code = JSONObject(text)
+        val code = json(text)
         require(code.getString("protocol") == VERSION && code.get("owner") is String)
         require(ownerId.matches(code.getString("owner")))
         val origin = origin(code.getString("origin"))
@@ -187,7 +199,17 @@ object PairingProtocol {
         if (name != null) rename(state, browserId, name)
     }
 
-    /** Unpins a browser whose revocation the receiver acknowledged. */
+    /**
+     * Forgets the last approval. Its browser is unpinned unless it confirmed, so one that finishes pairing anyway counts
+     * as unapproved.
+     */
+    fun dropApproval(state: JSONObject) {
+        state.remove("pending")
+        state.remove("lastRequest")
+        (state.remove(UNCONFIRMED_BROWSER) as? String)?.let { unapprove(state, it) }
+    }
+
+    /** Forgets a browser's key and name. */
     fun unapprove(
         state: JSONObject,
         browserId: String,

@@ -125,6 +125,36 @@ test.each([
   expect(performance.now() - startedAt).toBeLessThan(50);
 });
 
+test.each([
+  ['a user name', 'https://www.bank.com@evil.example/login'],
+  [
+    'a user name after extra slashes',
+    'https:///www.bank.com@evil.example/login',
+  ],
+  ['a user name and password', 'https://www.bank.com:443@evil.example/'],
+  ['a backslash', 'https://evil.example\\.bank.com/'],
+  ['a right-to-left override', 'https://evil.example/\u202emoc.knab'],
+  ['a right-to-left mark', 'https://evil.example/\u200fmoc.knab'],
+  ['an isolate', 'https://evil.example/\u2067moc.knab'],
+])('an address that %s can disguise stays plain text', (_, address) => {
+  const [text] = show(pushed(`See ${address} now`));
+  expect(within(text!).queryByRole('link')).not.toBeInTheDocument();
+  expect(text!.textContent).toContain(address);
+});
+
+test('an @ or a colon later in an address still makes a link', () => {
+  const body = 'https://example.com/@ana?at=a@b.example#x:y';
+  const [text] = show(pushed(body));
+  expect(within(text!).getByRole('link')).toHaveAttribute('href', body);
+});
+
+test('text before a link can’t reverse how its address reads', () => {
+  const [text] = show(pushed('\u202ehttps://evil.example/moc.knab.www'));
+  expect(within(text!).getByRole('link')).toHaveStyle({
+    unicodeBidi: 'isolate',
+  });
+});
+
 test('web links in a notification open in a new tab too', () => {
   const [chat] = show(notification);
   const link = within(chat!).getByRole('link');

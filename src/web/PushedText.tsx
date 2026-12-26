@@ -2,6 +2,9 @@ import { useState } from 'react';
 
 // Two addresses joined by a comma are two links.
 const webLink = /https?:\/\/(?:(?!,https?:\/\/)[^\s<>"])+/g;
+/** What makes an address read as another site's: a user name, a backslash, or a character that turns its direction. */
+const disguised =
+  /^https?:\/+[^/?#]*@|[\\\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 const brackets: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
 
 /** A link as written, without the punctuation of the sentence around it. Reads long text in one pass. */
@@ -18,7 +21,7 @@ function trimmed(link: string): string {
     seen[mark] = (seen[mark] ?? 0) + 1;
   }
   const url = link.slice(0, end);
-  return URL.canParse(url) ? url : '';
+  return URL.canParse(url) && !disguised.test(url) ? url : '';
 }
 
 /** Text exactly as the phone or browser sent it, with its web links clickable. */

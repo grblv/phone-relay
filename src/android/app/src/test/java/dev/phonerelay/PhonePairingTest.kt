@@ -5,6 +5,7 @@ import com.nimbusds.jose.JWSObject
 import com.nimbusds.jose.crypto.ECDHDecrypter
 import com.nimbusds.jose.crypto.ECDSAVerifier
 import com.nimbusds.jose.jwk.Curve
+import com.nimbusds.jose.jwk.ECKey
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -274,8 +275,23 @@ class PhonePairingTest {
             platform.approveBrowser(pairing.setup)
             val requests = platform.requests.size
             assertEquals(BrowserConfirmation.STOPPED, pairing.confirmation.await(platform.now + PhonePairing.APPROVAL_LIFETIME_MILLIS))
-            assertEquals(60, platform.requests.size - requests)
+            assertEquals("every 5 seconds, and once at the end", 61, platform.requests.size - requests)
             assertEquals(0, platform.invalidations)
+        }
+
+    @Test
+    fun anApprovalThatRanOutWhileThePhoneWasOfflineIsStillSettled() =
+        runBlocking {
+            for (offlineFor in listOf(PhonePairing.APPROVAL_LIFETIME_MILLIS, PhonePairing.APPROVAL_LIFETIME_MILLIS * 3)) {
+                val platform = Platform()
+                val pairing = PhonePairing(platform)
+                platform.approveBrowser(pairing.setup)
+                val deadline = platform.now + PhonePairing.APPROVAL_LIFETIME_MILLIS
+                platform.now += offlineFor
+                platform.pairingRejection = ReceiverOperationRejected(410)
+                assertEquals(BrowserConfirmation.STOPPED, pairing.confirmation.await(deadline))
+                assertEquals("offline for $offlineFor", 1, platform.approvalsLapsed)
+            }
         }
 
     @Test
@@ -342,7 +358,7 @@ class PhonePairingTest {
             val approved = platform.state!!.getJSONObject(PairingProtocol.APPROVED_BROWSERS)
             assertEquals(platform.browser.toPublicJWK().toJSONString(), approved.getJSONObject("browser").toString())
 
-            fun session(key: com.nimbusds.jose.jwk.ECKey) = recipientSession("browser" to key)
+            fun session(key: ECKey) = recipientSession("browser" to key)
             assertEquals(
                 1,
                 EnrolledInstallation.of(
@@ -419,6 +435,9 @@ class PhonePairingTest {
                 }
                 assertEquals(SetupPhase.ENROLLED, setup.saved().phase)
                 assertEquals(true, EnrolledInstallation.of(platform.state)!!.publishesContent)
+                assertEquals(false, platform.approves())
+                platform.rejection = null
+                platform.approveAgain(setup)
             }
         }
 
@@ -470,27 +489,207 @@ class PhonePairingTest {
         }
 
     @Test
-    fun localApprovalDiscardRetainsLastRequestAndDoesNotOfferEnrollmentDiscard() =
+    fun aDiscardedApprovalThatTheBrowserStillFinishesLeavesItUnapproved() =
         runBlocking {
             val platform = Platform()
-            val setup = PhonePairing(platform).setup
+            val pairing = PhonePairing(platform)
+            val setup = pairing.setup
             platform.loseAcknowledgement = true
             val enrollment = (setup.preview(platform.enrollment()) as ScanOutcome.Ready).preview
             setup.approve(enrollment)
-            assertEquals(SetupPhase.FAILED, setup.discardApproval().phase)
+            assertEquals("only an approval can be discarded", SetupPhase.FAILED, setup.discardApproval().phase)
             assertEquals(SetupPhase.PENDING, setup.saved().phase)
             platform.loseAcknowledgement = false
             setup.retry()
             val approval = (setup.preview(platform.approval()) as ScanOutcome.Ready).preview
             platform.loseAcknowledgement = true
-            setup.approve(approval)
+            setup.approve(approval, "Work laptop")
+            assertEquals(true, platform.approves())
             val requests = platform.requests.size
             assertEquals(SetupPhase.ENROLLED, setup.discardApproval().phase)
             assertEquals(requests, platform.requests.size)
-            platform.loseAcknowledgement = false
-            // The remote approval survived the local discard; lastRequest still finds it.
-            assertEquals(SetupPhase.AWAIT_BROWSER, setup.retry().phase)
-            assertEquals(0, platform.invalidations)
+            assertEquals(false, platform.approves())
+            assertEquals(null, EnrolledInstallation.of(platform.state)!!.browserName("browser"))
+
+            // The receiver had accepted it, so the browser can finish.
+            platform.browserStatus = "paired"
+            platform.sessionChange = { it.put("recipients", recipientSession("browser" to platform.browser).getJSONArray("recipients")) }
+            assertEquals(SetupPhase.ENROLLED, setup.retry().phase)
+            pairing.management.refresh()
+            assertEquals(listOf("browser"), pairing.management.status.value.unapprovedBrowserIds)
+            assertThrows(UnapprovedRecipientException::class.java) {
+                EnrolledInstallation.of(platform.state)!!
+                    .publicationRecipients(recipientSession("browser" to platform.browser), synced = true)
+            }
+            Unit
+        }
+
+    @Test
+    fun anApprovalDeliveredInTheBackgroundCanStillBeDiscardedAndTheBrowserPairedAgain() =
+        runBlocking {
+            val platform = Platform()
+            val pairing = PhonePairing(platform)
+            platform.enroll(pairing.setup)
+            assertEquals("nothing to discard", SetupPhase.FAILED, pairing.setup.discardApproval().phase)
+            platform.rejection = IOException("Synthetic offline receiver")
+            pairing.setup.approve((pairing.setup.preview(platform.approval()) as ScanOutcome.Ready).preview)
+            // The screen still offers the discard while a sync delivers the approval.
+            platform.rejection = null
+            PhonePairing(platform).recovery.recover()
+            assertEquals(false, platform.state!!.has("pending"))
+            assertEquals(SetupPhase.ENROLLED, pairing.setup.discardApproval().phase)
+            assertEquals(false, platform.approves())
+            platform.approveAgain(pairing.setup)
+        }
+
+    @Test
+    fun aSecondBrowserWaitsUntilTheFirstApprovalHasEndedAndNeverLeavesItsKeyBehind() =
+        runBlocking {
+            val second = ECKeyGenerator(Curve.P_256).keyID("second").generate()
+            val platform = Platform()
+            val setup = PhonePairing(platform).setup
+            platform.approveBrowser(setup)
+            platform.statuses["request"] = "approved"
+            platform.browserStatus = "pending"
+            val sent = platform.sent.size
+
+            suspend fun approveSecond() = setup.approve((setup.preview(platform.approval(second, "second")) as ScanOutcome.Ready).preview)
+            platform.background = false
+            assertEquals(ScanRefusal.APPROVAL_OPEN, approveSecond().failure?.refusal)
+            assertEquals(sent, platform.sent.size)
+            assertEquals(listOf(true, false), listOf(platform.approves(), platform.approves("second")))
+
+            platform.expired.add("request")
+            assertEquals(SetupPhase.AWAIT_BROWSER, approveSecond().phase)
+            assertEquals(listOf(false, true), listOf(platform.approves(), platform.approves("second")))
+
+            // The first one confirmed instead: both stay.
+            platform.background = true
+            val other = Platform()
+            val otherSetup = PhonePairing(other).setup
+            other.approveBrowser(otherSetup)
+            other.statuses["request"] = "paired"
+            other.browserStatus = "pending"
+            otherSetup.approve((otherSetup.preview(other.approval(second, "second")) as ScanOutcome.Ready).preview)
+            assertEquals(listOf(true, true), listOf(other.approves(), other.approves("second")))
+        }
+
+    /** Everything that asks the receiver how the last approval ended. */
+    private val approvalChecks: Map<String, suspend (Platform, PhonePairing) -> Unit> =
+        mapOf(
+            "confirmation" to { platform, pairing -> pairing.confirmation.await(platform.now + 1) },
+            "setup" to { platform, pairing ->
+                platform.background = false
+                pairing.setup.retry()
+                platform.background = true
+            },
+            "sync" to { _, pairing -> pairing.recovery.recover() },
+            "browsers" to { _, pairing -> pairing.management.refresh() },
+        )
+
+    @Test
+    fun anApprovalThatEndsWithoutPairingIsForgottenAndTheBrowserCanBePairedAgain() =
+        runBlocking {
+            val ends: Map<String, (Platform) -> Unit> =
+                mapOf(
+                    "expired" to { platform -> platform.pairingRejection = ReceiverOperationRejected(410) },
+                    "removed" to { platform -> platform.pairingRejection = ReceiverOperationRejected(404) },
+                    "cancelled" to { platform -> platform.browserStatus = "cancelled" },
+                )
+            for ((end, finish) in ends) {
+                for ((asker, ask) in approvalChecks) {
+                    val name = "$end, $asker"
+                    val platform = Platform()
+                    val pairing = PhonePairing(platform)
+                    platform.approveBrowser(pairing.setup)
+                    assertEquals(name, true, platform.approves())
+                    finish(platform)
+                    ask(platform, pairing)
+                    assertEquals(name, false, platform.approves())
+                    platform.pairingRejection = null
+                    platform.approveAgain(pairing.setup)
+                }
+            }
+        }
+
+    @Test
+    fun anApprovalThatEndsWithoutPairingLetsSyncingResumeOnceAndAConfirmedOneDoesNotNeedTo() =
+        runBlocking {
+            for ((asker, ask) in approvalChecks) {
+                for (paired in listOf(false, true)) {
+                    val platform = Platform()
+                    val pairing = PhonePairing(platform)
+                    platform.approveBrowser(pairing.setup)
+                    ask(platform, pairing)
+                    assertEquals("still open, $asker", 0, platform.approvalsLapsed)
+                    if (paired) platform.browserStatus = "paired" else platform.pairingRejection = ReceiverOperationRejected(410)
+                    repeat(2) { ask(platform, pairing) }
+                    assertEquals("paired $paired, $asker", if (paired) 0 else 1, platform.approvalsLapsed)
+                }
+            }
+            for (refused in listOf(false, true)) {
+                val platform = Platform()
+                val pairing = PhonePairing(platform)
+                platform.enroll(pairing.setup)
+                val preview = (pairing.setup.preview(platform.approval()) as ScanOutcome.Ready).preview
+                platform.rejection = ReceiverOperationRejected(if (refused) 409 else 500)
+                pairing.setup.approve(preview)
+                if (!refused) pairing.setup.discardApproval()
+                assertEquals("refused $refused", 1, platform.approvalsLapsed)
+            }
+        }
+
+    @Test
+    fun anApprovalTheBrowserMayStillConfirmStaysAndAConfirmedOneIsKeptForGood() =
+        runBlocking {
+            val open: Map<String, (Platform) -> Unit> =
+                mapOf(
+                    "waiting" to {},
+                    "unavailable" to { platform -> platform.pairingRejection = ReceiverOperationRejected(503) },
+                    "login refused" to { platform -> platform.pairingRejection = ReceiverOperationRejected(401, loginRefused = true) },
+                )
+            for ((asker, ask) in approvalChecks) {
+                val platform = Platform()
+                val pairing = PhonePairing(platform)
+                platform.approveBrowser(pairing.setup)
+                for ((state, apply) in open) {
+                    apply(platform)
+                    ask(platform, pairing)
+                    assertEquals("$state, $asker", true, platform.approves())
+                }
+                platform.pairingRejection = null
+                platform.browserStatus = "paired"
+                ask(platform, pairing)
+                // A receiver restored from a backup no longer knows the request.
+                platform.pairingRejection = ReceiverOperationRejected(404)
+                for (check in approvalChecks.values) check(platform, pairing)
+                assertEquals("paired, $asker", true, platform.approves())
+            }
+        }
+
+    @Test
+    fun revokingAnotherBrowserEndsAnApprovalUnlessItsBrowserHadConfirmed() =
+        runBlocking {
+            for (confirmed in listOf(false, true)) {
+                for (acknowledged in listOf(false, true)) {
+                    val platform = Platform()
+                    val pairing = PhonePairing(platform)
+                    platform.enroll(pairing.setup)
+                    val other = ECKeyGenerator(Curve.P_256).keyID("other").generate()
+                    platform.state!!.getJSONObject(PairingProtocol.APPROVED_BROWSERS)
+                        .put("other", JSONObject(other.toPublicJWK().toJSONString()))
+                    platform.sessionChange = { it.put("recipients", recipientSession("other" to other).getJSONArray("recipients")) }
+                    pairing.management.refresh()
+                    if (!acknowledged) platform.rejection = IOException("Synthetic offline receiver")
+                    pairing.setup.approve((pairing.setup.preview(platform.approval()) as ScanOutcome.Ready).preview)
+                    platform.rejection = null
+                    if (confirmed) platform.browserStatus = "paired"
+                    pairing.management.revoke("other")
+                    assertEquals(BrowserManagementReadiness.READY, pairing.management.status.value.readiness)
+                    assertEquals("confirmed $confirmed, acknowledged $acknowledged", confirmed, platform.approves())
+                    if (!confirmed) platform.approveAgain(pairing.setup)
+                }
+            }
         }
 
     @Test
@@ -625,6 +824,9 @@ class PhonePairingTest {
         /** The QR's suggested browser name; null leaves it out. */
         var description: Any? = null
         var allowed = true
+
+        /** False as for Android's setup screen, which has the owner's consent and nothing else. */
+        var background = true
         var loseAcknowledgement = false
         var rejection: Exception? = null
         var browserStatus = "pending"
@@ -638,10 +840,17 @@ class PhonePairingTest {
         var onPause: () -> Unit = {}
         val pauses = mutableListOf<Long>()
         var sessionChange: (JSONObject) -> Unit = {}
-        private var request: JSONObject? = null
+        private val codes = mutableMapOf<String, JSONObject>()
+
+        /** Pairing requests that are over at the receiver, by ID: it answers 410. */
+        val expired = mutableSetOf<String>()
+
+        /** The status of the requests other than the last one scanned. */
+        val statuses = mutableMapOf<String, String>()
         var invalidations = 0
         var enrollments = 0
         var approvalsFinished = 0
+        var approvalsLapsed = 0
         val sent = mutableListOf<String>()
         val requests = mutableListOf<String>()
 
@@ -656,15 +865,29 @@ class PhonePairingTest {
             assertEquals(SetupPhase.AWAIT_BROWSER, setup.approve(preview).phase)
         }
 
-        fun approval(): String {
+        /** Whether the phone would sync to the browser with the key it showed. */
+        fun approves(browserId: String = "browser") = state!!.getJSONObject(PairingProtocol.APPROVED_BROWSERS).has(browserId)
+
+        /** Scans the same browser's code again and approves it, as after an attempt that failed. */
+        suspend fun approveAgain(setup: PhoneSetup) {
+            browserStatus = "pending"
+            val preview = (setup.preview(approval()) as ScanOutcome.Ready).preview
+            assertEquals(SetupPhase.AWAIT_BROWSER, setup.approve(preview).phase)
+            assertEquals(true, approves())
+        }
+
+        fun approval(
+            key: ECKey = browser,
+            requestId: String = "request",
+        ): String {
             val code =
                 JSONObject().put("protocol", PairingProtocol.VERSION).put("type", "pair-browser")
                     .put("owner", codeOwner).put("origin", origin).put("installation", state!!.getString("installation"))
-                    .put("browserId", "browser").put("requestId", "request")
-                    .put("publicKey", JSONObject(browser.toPublicJWK().toJSONString())).put("secret", "s".repeat(43))
+                    .put("browserId", key.keyID).put("requestId", requestId)
+                    .put("publicKey", JSONObject(key.toPublicJWK().toJSONString())).put("secret", "s".repeat(43))
                     .put("commitment", PairingProtocol.digest("s".repeat(43)))
                     .put("confirmationCommitment", PairingProtocol.digest("c".repeat(43))).put("expiresAt", now + 300_000)
-            request = JSONObject(code.toString())
+            codes[requestId] = JSONObject(code.toString())
             description?.let { code.put("description", it) }
             return code.toString()
         }
@@ -693,7 +916,7 @@ class PhonePairingTest {
 
         override fun requireConsent() = check(allowed)
 
-        override fun authorized() = allowed
+        override fun authorized() = allowed && background
 
         override fun now() = now
 
@@ -716,6 +939,10 @@ class PhonePairingTest {
 
         override suspend fun approvalFinished() {
             approvalsFinished++
+        }
+
+        override suspend fun approvalLapsed() {
+            approvalsLapsed++
         }
 
         override suspend fun sign(command: JSONObject) = PairingProtocol.sign(command, phone.toECPrivateKey())
@@ -746,7 +973,16 @@ class PhonePairingTest {
             }
             if (path.contains("/pairings/")) {
                 pairingRejection?.let { throw it }
-                return JSONObject(request!!.toString()).put("status", browserStatus).put("serverNow", now).also(liveChange)
+                val id = path.substringAfterLast('/')
+                if (id in expired) throw ReceiverOperationRejected(410)
+                val code = codes[id] ?: throw ReceiverOperationRejected(404)
+                return JSONObject(code.toString()).put("status", statuses[id] ?: browserStatus).put("serverNow", now).also(liveChange)
+            }
+            if (path.endsWith("/revocations")) {
+                // As the receiver does: an approval the browser has not confirmed ends with any revocation.
+                if (browserStatus == "approved") browserStatus = "cancelled"
+                val jws = body!!.getString("jws")
+                return JSONObject().put("jws", jws).put("browserId", state.getJSONObject("revocation").getString("browserId"))
             }
             check(this.state?.has("pending") == true)
             sent.add(body!!.getString("jws"))
@@ -754,7 +990,9 @@ class PhonePairingTest {
             if (path.endsWith("/approvals")) browserStatus = "approved"
             afterTransmission()
             if (loseAcknowledgement) error("Lost acknowledgement containing secret details")
-            if (path.endsWith("/approvals")) return JSONObject().put("requestId", if (badAcknowledgement) "other" else "request")
+            if (path.endsWith("/approvals")) {
+                return JSONObject().put("requestId", if (badAcknowledgement) "other" else state.getString("lastRequest"))
+            }
             return JSONObject().put(
                 "phone",
                 JSONObject().put("installation", if (badAcknowledgement) "other" else state.getString("installation"))

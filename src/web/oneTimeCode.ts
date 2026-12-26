@@ -1,5 +1,6 @@
 const codeWord = /\b(?:codes?|passcodes?|otp|pin|verification|one[- ]time)\b/i;
-const link = /\S*(?:\/\/|\w\.\w[\w.-]*\/|@)\S*/g;
+/** Tested word by word: a pattern for the whole word would take seconds on crafted text. */
+const link = /\/\/|\w\.\w[\w.-]*\/|@/;
 /** A number with everything written against it, and the numbers that go on after a space. */
 const number = /\S*\d\S*(?: \d\S*)*/g;
 /** The number itself, past a label such as "OTP:" and Google's "G-", and before a sentence that lacks its space. */
@@ -33,7 +34,7 @@ const otherAfter = new RegExp(
 export function oneTimeCode(text: string): string | undefined {
   // Codes come in short messages, and long text would be slow to search.
   if (text.length > 1_000 || !codeWord.test(text)) return undefined;
-  const plain = text.replace(link, ' ');
+  const plain = text.replace(/\S+/g, (word) => (link.test(word) ? ' ' : word));
   const codes = new Set<string>();
   for (const { 0: match, index } of plain.matchAll(number)) {
     const written = candidate.exec(match)?.[1] ?? '';

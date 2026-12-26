@@ -61,6 +61,7 @@ vi.mock('../../src/web/mirroringEnvironment', () => ({
         boundary.profile = profile;
         return true;
       },
+      announceRevocation: () => {},
       onChange: () => () => {},
       forget: boundary.forgetPairing,
     };

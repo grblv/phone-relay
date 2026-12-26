@@ -88,6 +88,7 @@ class HomeStatusTest {
                 MirroringReadiness.AWAITING_SYNC to Pair(StatusTone.WAITING, null),
                 MirroringReadiness.AWAITING_LISTENER to Pair(StatusTone.WAITING, null),
                 MirroringReadiness.RECIPIENT_CHANGE_PENDING to Pair(StatusTone.WAITING, null),
+                MirroringReadiness.AWAITING_BROWSER to Pair(StatusTone.WAITING, null),
                 MirroringReadiness.CLEANUP_PENDING to Pair(StatusTone.WAITING, null),
                 MirroringReadiness.UNLOCK_REQUIRED to Pair(StatusTone.WAITING, null),
                 MirroringReadiness.RESETTING to Pair(StatusTone.WAITING, null),

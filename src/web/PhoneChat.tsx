@@ -205,6 +205,8 @@ function Field({
       rows={1}
       aria-label="Text or link"
       placeholder="Text or link"
+      // Firefox would save the text to disk to restore the session.
+      autoComplete="off"
       value={text}
       // Not disabled, which would take the focus away.
       readOnly={readOnly}

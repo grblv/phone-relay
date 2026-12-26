@@ -187,8 +187,6 @@ class SetupActivity : ComponentActivity() {
                 val live = setup.retry()
                 status.value =
                     when {
-                        // An old request that ran out needs no explanation, only a new scan.
-                        live.failure?.refused == true -> saved
                         // An approval that never left the phone makes this the browser paired before.
                         pairOnly && live.phase == SetupPhase.PAIRED -> saved
                         else -> settled(live)
@@ -215,7 +213,7 @@ class SetupActivity : ComponentActivity() {
             val live = setup.retry()
             status.value =
                 when {
-                    live.phase == SetupPhase.ENROLLED || live.failure?.refused == true -> {
+                    live.phase == SetupPhase.ENROLLED -> {
                         // The browser gave up, or the code ran out.
                         SetupStatus(SetupPhase.ENROLLED, waiting.origin, failure = SetupFailure(unfinished = true))
                     }
@@ -516,7 +514,7 @@ internal fun ComponentActivity.openNotificationAccess() {
  * phone refuses a new enrollment code while it holds an identity, so this is the only way to enroll it again.
  */
 internal fun ComponentActivity.confirmSetUpAgain(): Dialog =
-    confirmSheet(getString(R.string.setup_again_title), getString(R.string.setup_again_text), R.string.home_phone_set_up_again) {
+    confirmSheet(getString(R.string.setup_again_title), getString(R.string.disconnect_text), R.string.home_phone_set_up_again) {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) { PhoneRegistration.disconnect(applicationContext) }

@@ -177,6 +177,7 @@ internal fun mirroringHomeStatus(
         MirroringReadiness.AWAITING_SYNC -> status(R.string.home_mirroring_syncing, StatusTone.WAITING, loading = true)
         MirroringReadiness.AWAITING_LISTENER -> status(R.string.home_mirroring_listener, StatusTone.WAITING)
         MirroringReadiness.RECIPIENT_CHANGE_PENDING -> status(R.string.home_mirroring_recipients, StatusTone.WAITING)
+        MirroringReadiness.AWAITING_BROWSER -> status(R.string.home_mirroring_browser, StatusTone.WAITING)
         MirroringReadiness.CLEANUP_PENDING -> status(R.string.home_mirroring_cleanup, StatusTone.WAITING)
         MirroringReadiness.UNLOCK_REQUIRED -> status(R.string.home_mirroring_unlock, StatusTone.WAITING)
         MirroringReadiness.RESETTING -> status(R.string.home_mirroring_resetting, StatusTone.WAITING)

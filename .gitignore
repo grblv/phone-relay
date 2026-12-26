@@ -19,6 +19,7 @@ src/android/**/build/
 src/android/local.properties
 *.jks
 *.keystore
+*.p12
 
 # Private tailnet receiver state and operator enrollment material
 src/tailnet/runtime/
@@ -29,3 +30,5 @@ enrollment-code.png
 
 # Receiver host settings for scripts/receiver
 deploy.env
+deploy.env.*
+!deploy.env.example

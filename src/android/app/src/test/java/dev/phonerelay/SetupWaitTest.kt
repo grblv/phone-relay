@@ -60,7 +60,11 @@ class SetupWaitTest {
         val receiver = ReceiverConnections.current!!
         var request = "approved"
         ReceiverConnections.current = { path, body ->
-            if (path == "/api/mirroring/pairings/request") JSONObject().put("status", request) else receiver(path, body)
+            if (path == "/api/mirroring/pairings/request") {
+                JSONObject().put("requestId", "request").put("status", request)
+            } else {
+                receiver(path, body)
+            }
         }
         val waiting = context.getString(R.string.setup_pair_waiting)
         val controller = Robolectric.buildActivity(SetupActivity::class.java, SetupActivity.pairBrowser(context)).setup()

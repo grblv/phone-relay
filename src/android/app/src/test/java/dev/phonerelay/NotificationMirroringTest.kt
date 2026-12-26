@@ -531,6 +531,32 @@ class NotificationMirroringTest {
         }
 
     @Test
+    fun aTestNotificationHeldUpByAnUnconfirmedBrowserSaysSoAndIsUploadedAfterwards() =
+        runBlocking {
+            val platform = Platform()
+            platform.enabled = true
+            val mirror = NotificationMirroring(platform)
+            platform.testPostResult = TestNotificationStage.POSTED
+            mirror.sendTestNotification()
+            platform.sources = listOf(MirroringSource("test", "Phone Relay", "Test", "Sample", 1, testAttempt = platform.testAttempt))
+            platform.testObservation = TestNotificationStage.AWAITING_UPLOAD
+            platform.sourcePackages = mapOf("test" to "io.github.grblv.phonerelay")
+            platform.failure = BrowserUnconfirmedException()
+            repeat(2) {
+                mirror.sourceChanged()
+                assertEquals(
+                    TestNotificationStatus(TestNotificationStage.BLOCKED, MirroringReadiness.AWAITING_BROWSER),
+                    mirror.testStatus.value,
+                )
+            }
+
+            platform.failure = null
+            mirror.retryNow()
+            mirror.sourceChanged()
+            assertEquals(TestNotificationStage.UPLOADED, mirror.testStatus.value.stage)
+        }
+
+    @Test
     fun syncNowReplacesEveryResultAndLiftedWaitWithSyncingAtOnce() =
         runBlocking {
             val answers =
@@ -540,6 +566,7 @@ class NotificationMirroringTest {
                     MirroringReadiness.CREDENTIALS_REJECTED to { failure = ReceiverOperationRejected(401, loginRefused = true) },
                     MirroringReadiness.PAYLOAD_TOO_LARGE to { failure = NotificationCapacityException() },
                     MirroringReadiness.UNAPPROVED_RECIPIENT to { failure = UnapprovedRecipientException() },
+                    MirroringReadiness.AWAITING_BROWSER to { failure = BrowserUnconfirmedException() },
                     MirroringReadiness.UNLOCK_REQUIRED to { storageAvailable = false },
                     MirroringReadiness.AWAITING_LISTENER to { connected = false },
                 )

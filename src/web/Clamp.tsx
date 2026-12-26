@@ -55,7 +55,12 @@ const Body = styled.div({
     overflow: 'hidden',
   },
   '& p': { margin: 0, whiteSpace: 'pre-wrap' },
-  '& a': { color: 'inherit', textUnderlineOffset: 3 },
+  '& a': {
+    color: 'inherit',
+    textUnderlineOffset: 3,
+    // Text around a link must not turn its address around.
+    unicodeBidi: 'isolate',
+  },
 });
 const More = styled.button({
   minHeight: 32,

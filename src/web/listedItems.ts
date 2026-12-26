@@ -68,7 +68,7 @@ export function listedItems(
         ...listedItem(record),
         appId: canMute && record.appId ? record.appId : undefined,
       })),
-    /** Older notifications the phone left out, and how many of the newest it had room for beside every pushed text. */
+    /** Notifications the phone left out, too old or unreadable, and how many of the newest it had room for beside every pushed text. */
     omitted,
     newest:
       notificationLimits.records -

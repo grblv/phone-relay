@@ -596,6 +596,7 @@ test('signed destruction works without account credentials, survives retries and
         profile = value;
         return true;
       },
+      announceRevocation: () => {},
       onChange: () => () => {},
       forget: async () => {
         throw new Error('Reset test does not forget browser profiles');
@@ -3149,7 +3150,7 @@ test.skipIf(!process.env.BOUNDED_INTEROP_DIRECTORY)(
               ),
             ).toBe(true);
             await page
-              .getByText('1 older notification omitted', { exact: false })
+              .getByText('1 notification omitted', { exact: false })
               .waitFor();
             if (phase === 1 && page === profiles[0]!.page)
               await page.screenshot({
@@ -3524,6 +3525,8 @@ test('HTTP origin/host/content-type defenses, no-store headers and absent debug/
     (await call('/enroll', {}, token, { 'content-type': 'text/plain' })).status,
   ).toBe(415);
   const valid = await call('/session');
+  expect(valid.headers.get('cross-origin-opener-policy')).toBe('same-origin');
+  expect(valid.headers.get('cross-origin-resource-policy')).toBe('same-origin');
   expect(valid.headers.get('cache-control')).toBe('no-store');
   expect(valid.headers.get('content-security-policy')).toContain(
     "frame-ancestors 'none'",
@@ -3531,6 +3534,30 @@ test('HTTP origin/host/content-type defenses, no-store headers and absent debug/
   expect((await call('/snapshots', {})).status).toBe(401);
   for (const path of ['/publish', '/bootstrap', '/expire', '/cleanup'])
     expect((await call(path, {})).status).toBe(404);
+});
+
+test('another site’s page can’t use the API, though it may link to the dashboard', async () => {
+  const from = (site: string) => ({ 'sec-fetch-site': site });
+  // A page's plain GET names no origin, and Tailscale adds the owner's login to it.
+  for (const site of ['cross-site', 'same-site', 'none'])
+    for (const path of ['/session', '/texts?after=unchanged'])
+      expect((await call(path, undefined, token, from(site))).status).toBe(403);
+  expect(
+    (await call('/session', undefined, token, from('same-origin'))).status,
+  ).toBe(200);
+  const page = await new Promise<number>((resolve, reject) => {
+    httpRequest(
+      endpoint,
+      { headers: { host: new URL(origin).host, ...from('cross-site') } },
+      (response) => {
+        response.resume();
+        resolve(response.statusCode!);
+      },
+    )
+      .on('error', reject)
+      .end();
+  });
+  expect(page).toBe(200);
 });
 
 async function pairedBrowser() {
@@ -3656,6 +3683,15 @@ test("the phone's session tells when each browser was paired and last seen", asy
     (await phoneSession()).recipientTimes[browser.browserId].lastSeenAt,
   ).toBe(now);
 
+  // Reading the notifications alone counts too.
+  for (const path of ['/snapshots', '/records/none']) {
+    now += 61_000;
+    await call(`${path}?browserId=${browser.browserId}`);
+    expect(
+      (await phoneSession()).recipientTimes[browser.browserId].lastSeenAt,
+    ).toBe(now);
+  }
+
   // A browser that is not a recipient leaves nothing behind.
   const waiting = (await pending()).code;
   await call(`/session?browserId=${waiting.browserId}`);
@@ -3748,7 +3784,7 @@ test('a committed write wakes held sessions even when its client disconnects fir
   expect(performance.now() - startedAt).toBeLessThan(1500);
 });
 
-test('held browser sessions are capped and answered immediately beyond the cap', async () => {
+test('held browser sessions are capped and answered immediately beyond the cap, and leave the phone its own places', async () => {
   await stop();
   await start({ wait: { holdMs: 5000, heldLimit: 2 } });
   const path = '/session?browserId=';
@@ -3761,7 +3797,17 @@ test('held browser sessions are capped and answered immediately beyond the cap',
   const beyond = await call(`${path}&after=${version}`);
   expect(performance.now() - startedAt).toBeLessThan(1000);
   expect(beyond.body.version).toBe(version);
+  // The phone's wait has room of its own.
+  let answered = false;
+  const { version: listing } = (await call('/texts')).body;
+  const phoneWaits = call(`/texts?after=${listing}`)
+    .catch(() => null)
+    .finally(() => {
+      answered = true;
+    });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(answered).toBe(false);
   await stop();
-  await Promise.all(holds);
+  await Promise.all([...holds, phoneWaits]);
   await start();
 });
