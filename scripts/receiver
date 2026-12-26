@@ -11,8 +11,7 @@
 #   scripts/receiver prune    [--keep N] [--dry-run] [--yes]
 #
 # Settings come from the git-ignored deploy.env (see deploy.env.example).
-# Deploying, rolling back and pruning change the live receiver: run them only
-# with the owner's approval.
+# Deploying, rolling back and pruning change the live receiver.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -179,7 +178,7 @@ cmd_install() {
   remote_tty install
   cat <<EOF
 
-Host prepared. Next steps, each a separate owner-approved action:
+Host prepared. Next steps:
   1. Point private HTTPS at the receiver (tailnet only, never Funnel), which
      deploy checks:
        ssh -t $RECEIVER_SSH 'sudo tailscale serve --bg http://127.0.0.1:$RECEIVER_PORT'
@@ -287,7 +286,7 @@ PLAN
   [[ $(field pulled_base "$build") == yes ]] && pulled=', pulled for this deploy'
   cat <<EVIDENCE
 
-Deployed $tag. Evidence (paste into a validation record; update the deployment status):
+Deployed $tag. For your records:
 
 - Built from \`$tag\` ($subject): app package from a clean \`git archive\` with
   rootless Podman, $size bytes, SHA-256 \`$sha\`. The host verified it and built
@@ -374,7 +373,7 @@ EOF
     die "rollback failed; $current restored"
   fi
   remote record "$previous" rollback
-  echo "Rolled back to $previous. Record it and update the deployment status."
+  echo "Rolled back to $previous."
 }
 
 cmd_prune() {

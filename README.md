@@ -66,6 +66,11 @@ Sign the phone, the server and your computers in to the same Tailscale account.
    [First deployment](src/tailnet/README.md#first-deployment).
 3. **Install the app.** On the phone, download the APK from the
    [latest release](https://github.com/grblv/phone-relay/releases/latest) and open it.
+   If Android doesn't allow apps from your browser yet, tap **Settings**, turn on **Allow
+   from this source** and go back.
+   [Google Play Protect](https://support.google.com/android/answer/2812853) may offer to
+   scan the app first. In some countries it blocks downloaded apps that read notifications;
+   then try `adb install` from a computer.
 
    To build it yourself instead, install the [Android tools](DEVELOPMENT.md#android-tools),
    turn on USB debugging, connect the phone and run:
@@ -87,6 +92,9 @@ Sign the phone, the server and your computers in to the same Tailscale account.
 5. **Open Phone Relay** and follow its five steps: scan the enrollment code, pair a
    browser, choose your apps, allow notification access and wait for the first sync. Your
    notifications then appear in the dashboard.
+
+If Android won't let you allow notification access, see
+[When nothing arrives](#when-nothing-arrives).
 
 If you leave partway, the app continues where you stopped.
 [Android and dashboard setup](src/tailnet/README.md#android-and-dashboard-setup) covers
@@ -139,7 +147,10 @@ browser; to use Phone Relay again, set the phone up again.
 - After restarting the phone, unlock it once.
 - If you force-stopped the app, open it again.
 - If Android won't let you allow notification access, open **Settings → Apps → Phone
-  Relay**, then **Allow restricted settings** in the overflow menu.
+  Relay**, then **Allow restricted settings** in the ⋮ menu, as
+  [Google describes](https://support.google.com/android/answer/12623953). On Android 13, go
+  there from Android's settings: **Open app info** in the app can lead to a page without
+  that menu.
 - **Send test notification**, in **Settings**, shows how far a notification gets.
 
 Reinstalling the app or clearing its data means setting the phone up again, with a new code

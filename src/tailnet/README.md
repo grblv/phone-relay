@@ -50,7 +50,8 @@ sequenceDiagram
 
 The receiver is trusted for availability, request lifetime and time. It gets no key to
 content: it sees routing, timing and size, and can delay or drop data. The protocol is
-self-reviewed, not externally audited. Its wire contracts are in `contracts.ts`.
+self-reviewed, not externally audited. [The API](API.md) lists its requests, and
+`contracts.ts` defines their types.
 
 It also serves the dashboard's JavaScript, and a browser runs what it gets. Whoever
 controls the receiver could serve changed code that, from the next page load, reads every
@@ -157,7 +158,9 @@ MagicDNS and HTTPS certificates enabled, and must be signed in as the owner, not
 Podman must be 4.4 or newer; `podman --version` shows it. `install` gets it for the host
 through pacman or dnf; on another distribution install it and `curl` first.
 
-The script can't enter an SSH password. This must succeed without asking for one:
+Run `ssh user@receiver-host true` once and answer `yes`, so that the workstation accepts the
+host's key. The script can't enter an SSH password, so this must then succeed without asking
+for one:
 
 ```bash
 ssh -o BatchMode=yes user@receiver-host true
@@ -173,6 +176,7 @@ with `ssh-copy-id user@receiver-host`.
    ssh user@receiver-host 'tailscale whois "$(tailscale ip -4)"'
    ```
 
+   - `RECEIVER_SSH` is the same `user@receiver-host` that you used above.
    - `RECEIVER_ORIGIN` is `https://` and the name under `Machine`.
    - `RECEIVER_OWNER_LOGIN` is the name under `User`, your Tailscale login.
    - `RECEIVER_OWNER_ID` is any name of 1 to 128 letters, digits, `_` or `-`; it is bound
