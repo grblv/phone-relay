@@ -7,10 +7,6 @@ import {
   pairingLifetimeMs,
   protocol,
   notificationLimits,
-  textToPhoneLimits,
-  dismissalLimits,
-  muteLimits,
-  phoneWait,
   type Approval,
   type Enrollment,
   type EnrollmentCode,
@@ -23,11 +19,10 @@ import {
   type BrowserRevocation,
   type PhoneReset,
   type TextCollection,
-  type TextToPhone,
-  type WaitingMute,
   type WaitingTexts,
 } from './contracts.js';
 import { digest, keyIdentity, requireValue } from './validation.js';
+import { WaitingForPhone, type LeftForPhone } from './waitingForPhone.js';
 
 type PhoneRow = {
   id: string;
@@ -50,18 +45,9 @@ type RequestRow = {
 
 // All mutation validation and acknowledgement state commit in one SQLite transaction.
 // No readable notification data, account tokens, QR secrets or private keys enter this store.
-/** Leaves out what no longer fits into one answer, counted over all its calls. */
-function withinOneAnswer() {
-  let room: number = phoneWait.listedCharacters;
-  return <T>(entries: T[]) =>
-    entries.filter((entry) => {
-      room -= JSON.stringify(entry).length + 1;
-      return room >= 0;
-    });
-}
-
 export class PairingStore {
   private readonly db: DatabaseSync;
+  private readonly waiting: WaitingForPhone;
   constructor(
     file: string,
     private readonly origin: string,
@@ -133,20 +119,11 @@ export class PairingStore {
         id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL,
         epoch INTEGER NOT NULL, open INTEGER NOT NULL, started_at INTEGER NOT NULL
       );
-      CREATE TABLE IF NOT EXISTS phone_texts (
-        id TEXT PRIMARY KEY, browser_id TEXT NOT NULL, sent_at INTEGER NOT NULL, jwe TEXT
-      );
-      CREATE TABLE IF NOT EXISTS phone_dismissals (
-        id TEXT PRIMARY KEY, browser_id TEXT NOT NULL, record TEXT NOT NULL,
-        revision INTEGER NOT NULL, sent_at INTEGER NOT NULL, jwe TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS phone_mutes (
-        id TEXT PRIMARY KEY, browser_id TEXT NOT NULL, sent_at INTEGER NOT NULL, jwe TEXT NOT NULL
-      );
       DROP TABLE IF EXISTS battery_registration;
       DROP TABLE IF EXISTS battery_requests;
       DROP TABLE IF EXISTS battery_latest;
     `);
+    this.waiting = new WaitingForPhone(this.db, now);
     // Recipients stored before pairing times were recorded lack both columns.
     const recipientColumns = new Set(
       this.db
@@ -269,8 +246,9 @@ export class PairingStore {
   /** Empties every table that belongs to the enrolled phone, so the next one inherits nothing. */
   private forgetPhoneData() {
     this.db.exec(
-      'DELETE FROM recipients; DELETE FROM pairings; DELETE FROM revocations; DELETE FROM notification_records; DELETE FROM notification_snapshot; DELETE FROM notification_publication; DELETE FROM phone_texts; DELETE FROM phone_dismissals; DELETE FROM phone_mutes;',
+      'DELETE FROM recipients; DELETE FROM pairings; DELETE FROM revocations; DELETE FROM notification_records; DELETE FROM notification_snapshot; DELETE FROM notification_publication;',
     );
+    this.waiting.clear();
   }
 
   // Operator-only operation: deliberately not reachable from the HTTP interface.
@@ -602,15 +580,7 @@ export class PairingStore {
       this.db
         .prepare('DELETE FROM recipients WHERE installation=? AND browser_id=?')
         .run(phone.id, command.browserId);
-      this.db
-        .prepare('DELETE FROM phone_texts WHERE browser_id=?')
-        .run(command.browserId);
-      this.db
-        .prepare('DELETE FROM phone_dismissals WHERE browser_id=?')
-        .run(command.browserId);
-      this.db
-        .prepare('DELETE FROM phone_mutes WHERE browser_id=?')
-        .run(command.browserId);
+      this.waiting.forget(command.browserId);
       // An unconfirmed proof reserves an older generation; it cannot activate after this cutover.
       this.db
         .prepare(
@@ -694,10 +664,7 @@ export class PairingStore {
   browserView(browserId: string | null): {
     recipients: { browserId: string; publicKey: PublicKey }[];
     pairing: { requestId: string; status: string } | null;
-    texts: TextToPhone[];
-    dismissals: { id: string; jwe: string }[];
-    mutes: WaitingMute[];
-  } {
+  } & ReturnType<WaitingForPhone['forBrowser']> {
     const phone = this.phoneRow();
     if (!browserId || !phone)
       return {
@@ -717,7 +684,6 @@ export class PairingStore {
         'SELECT id, status FROM pairings WHERE installation=? AND browser_id=? ORDER BY rowid DESC LIMIT 1',
       )
       .get(phone.id, browserId);
-    const fitting = withinOneAnswer();
     return {
       recipients: recipient
         ? [{ browserId, publicKey: JSON.parse(String(recipient.key)) }]
@@ -725,213 +691,35 @@ export class PairingStore {
       pairing: pairing
         ? { requestId: String(pairing.id), status: String(pairing.status) }
         : null,
-      texts: fitting(
-        this.db
-          .prepare(
-            'SELECT id, sent_at FROM phone_texts WHERE browser_id=? ORDER BY sent_at DESC, rowid DESC',
-          )
-          .all(browserId)
-          .map((row) => ({
-            id: String(row.id),
-            sentAt: Number(row.sent_at),
-            expired: Number(row.sent_at) <= this.textsExpiredBefore(),
-          })),
-      ),
-      dismissals: fitting(
-        this.waitingDismissals()
-          .filter((dismissal) => dismissal.browserId === browserId)
-          .map(({ id, jwe }) => ({ id, jwe })),
-      ),
-      mutes: fitting(
-        this.waitingMutes()
-          .filter((mute) => mute.browserId === browserId)
-          .map(({ id, jwe }) => ({ id, jwe })),
-      ),
+      ...this.waiting.forBrowser(browserId),
     };
   }
 
-  private textsExpiredBefore() {
-    return this.now() - textToPhoneLimits.lifetimeMs;
+  expireWaiting() {
+    this.waiting.expire();
   }
 
-  /** Deletes the content of texts the phone never collected, and later their markers. */
-  expireTexts() {
-    this.db
-      .prepare(
-        'UPDATE phone_texts SET jwe=NULL WHERE jwe IS NOT NULL AND sent_at<=?',
-      )
-      .run(this.textsExpiredBefore());
-    this.db
-      .prepare('DELETE FROM phone_texts WHERE sent_at<=?')
-      .run(this.now() - textToPhoneLimits.markerMs);
-    this.db
-      .prepare('DELETE FROM phone_dismissals WHERE sent_at<=?')
-      .run(this.textsExpiredBefore());
-    this.db
-      .prepare('DELETE FROM phone_mutes WHERE sent_at<=?')
-      .run(this.textsExpiredBefore());
-  }
-
-  leaveText(text: { id: string; browserId: string; jwe: string }) {
+  /** Keeps a text, dismissal or mute from a paired browser for the phone. */
+  leave<K extends keyof LeftForPhone>(kind: K, left: LeftForPhone[K]) {
     return this.transaction(() => {
-      this.requireRecipient(text.browserId);
-      this.expireTexts();
-      const known = this.db
-        .prepare('SELECT browser_id FROM phone_texts WHERE id=?')
-        .get(text.id);
-      requireValue(
-        !known || known.browser_id === text.browserId,
-        409,
-        'Text identity already used',
-      );
-      if (known) return { waiting: true };
-      const { count } = this.db
-        .prepare(
-          'SELECT count(*) AS count FROM phone_texts WHERE browser_id=? AND jwe IS NOT NULL',
-        )
-        .get(text.browserId)!;
-      requireValue(
-        Number(count) < textToPhoneLimits.waiting,
-        409,
-        'Too many texts wait for the phone',
-      );
-      this.db
-        .prepare('INSERT INTO phone_texts VALUES(?, ?, ?, ?)')
-        .run(text.id, text.browserId, this.now(), text.jwe);
-      return { waiting: true };
-    });
-  }
-
-  leaveDismissal(dismissal: {
-    id: string;
-    browserId: string;
-    record: string;
-    revision: number;
-    jwe: string;
-  }) {
-    return this.leave('dismissals', dismissalLimits.waiting, dismissal, () =>
-      this.db
-        .prepare('INSERT INTO phone_dismissals VALUES(?, ?, ?, ?, ?, ?)')
-        .run(
-          dismissal.id,
-          dismissal.browserId,
-          dismissal.record,
-          dismissal.revision,
-          this.now(),
-          dismissal.jwe,
-        ),
-    );
-  }
-
-  leaveMute(mute: WaitingMute & { browserId: string }) {
-    return this.leave('mutes', muteLimits.waiting, mute, () =>
-      this.db
-        .prepare('INSERT INTO phone_mutes VALUES(?, ?, ?, ?)')
-        .run(mute.id, mute.browserId, this.now(), mute.jwe),
-    );
-  }
-
-  /** Inserts what a paired browser leaves for the phone, once per ID and at most `limit` at a time. */
-  private leave(
-    kind: 'dismissals' | 'mutes',
-    limit: number,
-    { id, browserId }: { id: string; browserId: string },
-    insert: () => void,
-  ) {
-    return this.transaction(() => {
-      this.requireRecipient(browserId);
-      this.expireTexts();
-      const known = this.db
-        .prepare(`SELECT browser_id FROM phone_${kind} WHERE id=?`)
-        .get(id);
-      requireValue(
-        !known || known.browser_id === browserId,
-        409,
-        'Identity already used',
-      );
-      if (known) return { waiting: true };
-      const { count } = this.db
-        .prepare(
-          `SELECT count(*) AS count FROM phone_${kind} WHERE browser_id=?`,
-        )
-        .get(browserId)!;
-      requireValue(
-        Number(count) < limit,
-        409,
-        `${limit} ${kind} already wait for the phone.`,
-      );
-      insert();
+      this.requireRecipient(left.browserId);
+      this.waiting.leave(kind, left);
       return { waiting: true };
     });
   }
 
   removeText(browserId: string, id: string) {
     this.requireRecipient(browserId);
-    this.db
-      .prepare('DELETE FROM phone_texts WHERE id=? AND browser_id=?')
-      .run(id, browserId);
+    this.waiting.removeText(browserId, id);
     return { removed: true };
   }
 
-  /**
-   * Every browser's waiting texts, then dismissals, then mutes, each oldest first. What doesn't fit follows once the
-   * phone has these.
-   */
   waitingForPhone(): Omit<WaitingTexts, 'version'> {
-    const fitting = withinOneAnswer();
-    return {
-      texts: fitting(this.waitingTexts()),
-      dismissals: fitting(this.waitingDismissals()),
-      mutes: fitting(this.waitingMutes()),
-    };
-  }
-
-  private waitingDismissals(): WaitingTexts['dismissals'] {
-    return this.db
-      .prepare(
-        'SELECT id, browser_id, record, revision, jwe FROM phone_dismissals WHERE sent_at>? ORDER BY sent_at, rowid',
-      )
-      .all(this.textsExpiredBefore())
-      .map((row) => ({
-        id: String(row.id),
-        browserId: String(row.browser_id),
-        record: String(row.record),
-        revision: Number(row.revision),
-        jwe: String(row.jwe),
-      }));
-  }
-
-  private waitingMutes(): WaitingTexts['mutes'] {
-    return this.db
-      .prepare(
-        'SELECT id, browser_id, jwe FROM phone_mutes WHERE sent_at>? ORDER BY sent_at, rowid',
-      )
-      .all(this.textsExpiredBefore())
-      .map((row) => ({
-        id: String(row.id),
-        browserId: String(row.browser_id),
-        jwe: String(row.jwe),
-      }));
-  }
-
-  private waitingTexts(): { id: string; browserId: string }[] {
-    return this.db
-      .prepare(
-        'SELECT id, browser_id FROM phone_texts WHERE sent_at>? ORDER BY sent_at, rowid',
-      )
-      .all(this.textsExpiredBefore())
-      .map((row) => ({
-        id: String(row.id),
-        browserId: String(row.browser_id),
-      }));
+    return this.waiting.forPhone();
   }
 
   readText(id: string) {
-    const row = this.db
-      .prepare('SELECT jwe FROM phone_texts WHERE id=? AND sent_at>?')
-      .get(id, this.textsExpiredBefore());
-    requireValue(row, 404, 'Waiting text not found');
-    return { jwe: String(row.jwe) };
+    return this.waiting.readText(id);
   }
 
   collectTexts(command: TextCollection) {
@@ -941,13 +729,7 @@ export class PairingStore {
         409,
         'Wrong phone installation',
       );
-      // Texts, dismissals and mutes share one acknowledgement; their IDs are random UUIDs.
-      const collect = [
-        this.db.prepare('DELETE FROM phone_texts WHERE id=?'),
-        this.db.prepare('DELETE FROM phone_dismissals WHERE id=?'),
-        this.db.prepare('DELETE FROM phone_mutes WHERE id=?'),
-      ];
-      for (const id of command.ids) for (const table of collect) table.run(id);
+      this.waiting.collect(command.ids);
       return { collected: true };
     });
   }
@@ -1160,7 +942,7 @@ export class PairingStore {
   /** Operator/runtime maintenance, never dependent on an authenticated browser or phone request. */
   maintainNotifications() {
     return this.transaction(() => {
-      this.expireTexts();
+      this.waiting.expire();
       let deleted = 0;
       const snapshot = this.db
         .prepare('SELECT accepted_at FROM notification_snapshot WHERE id=1')

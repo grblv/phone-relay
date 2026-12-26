@@ -85,8 +85,11 @@ change receiver state. Do not reconstruct its signed bytes for retries.
 `server.ts` retains owner authentication, host/origin enforcement, request limits,
 unsigned pairing operations, dispatch and responses. `PairingStore` retains
 transactional enrollment authority, current installation/recipient/generation
-checks, exact retries and publication consistency. Notification grammar is private
-to the Phone command module, not a second independently called interface.
+checks, exact retries and publication consistency. For the store, `WaitingForPhone`
+(`waitingForPhone.ts`) owns the texts, dismissals and mutes that browsers left for the
+phone: how many may wait, what is listed, and when they are deleted.
+Notification grammar is private to the Phone command module, not a second independently
+called interface.
 
 ## Local checks
 

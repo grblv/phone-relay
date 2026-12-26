@@ -111,13 +111,13 @@ test('a refused request carries the receiver’s reason', async () => {
     vi.fn(
       async () =>
         new Response(
-          JSON.stringify({ error: 'Too many texts wait for the phone' }),
+          JSON.stringify({ error: '20 texts already wait for the phone.' }),
           { status: 409 },
         ),
     ),
   );
   await expect(request('/texts', {})).rejects.toThrow(
-    'Too many texts wait for the phone',
+    '20 texts already wait for the phone.',
   );
   vi.stubGlobal(
     'fetch',

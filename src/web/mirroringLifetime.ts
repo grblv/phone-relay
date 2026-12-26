@@ -15,8 +15,6 @@ import {
   protocol,
   sessionWait,
   textToPhoneLimits,
-  type DismissalContent,
-  type MuteContent,
   type PairingSession,
   type ReceiverBuild,
   type WaitingDismissal,
@@ -46,6 +44,7 @@ import {
   type TextsView,
 } from './textToPhone.js';
 import { waitForChanges, type WaitEvent } from './versionWait.js';
+import { WaitingRequests } from './waitingRequests.js';
 
 type Vault = Pick<
   BrowserPairingVault,
@@ -174,20 +173,24 @@ export class MirroringLifetime {
   );
   /** The texts to the phone this tab has written or read, by ID. */
   private readonly knownTexts = new Map<string, string>();
-  /** Dismissals sent from this tab that no session has listed yet, by `record:revision`, and when the receiver took them. */
-  private readonly sentDismissals = new Map<
-    string,
-    { dismissal: WaitingDismissal; takenAt?: number }
-  >();
-  /** The dismissals the last session listed. */
-  private listedDismissals: readonly WaitingDismissal[] = [];
-  /** Mutes sent from this tab that no session has listed yet, by `appId`, and when the receiver took them. */
-  private readonly sentMutes = new Map<string, { takenAt?: number }>();
-  /** The apps whose mutes the last session listed, by `appId`. */
-  private listedMutes: readonly string[] = [];
-  /** The listed dismissals and mutes this tab has opened, by ID. */
-  private readonly knownDismissals = new Map<string, DismissalContent>();
-  private readonly knownMutes = new Map<string, MuteContent>();
+  private readonly dismissals = new WaitingRequests<WaitingDismissal>(
+    ({ record, revision }) => `${record}:${revision}`,
+    async (...sealed) => {
+      const { record, revision, sentAt } = await openDismissal(...sealed);
+      return { item: { record, revision }, sentAt };
+    },
+    () => ++this.order,
+    (dismissals) => this.show({ dismissals }),
+  );
+  private readonly mutes = new WaitingRequests<string>(
+    (appId) => appId,
+    async (...sealed) => {
+      const { appId, sentAt } = await openMute(...sealed);
+      return { item: appId, sentAt };
+    },
+    () => ++this.order,
+    (mutes) => this.show({ mutes }),
+  );
   private readonly sentTexts: SentTexts;
   /** Texts this tab is pushing, until the receiver has answered or the owner withdraws them. */
   private readonly pushing = new Set<string>();
@@ -267,20 +270,15 @@ export class MirroringLifetime {
     this.knownTexts.clear();
     this.pushing.clear();
     this.unsettledTexts.clear();
-    this.sentDismissals.clear();
-    this.listedDismissals = [];
-    this.knownDismissals.clear();
-    this.sentMutes.clear();
-    this.listedMutes = [];
-    this.knownMutes.clear();
     this.checkChain = { failed: false };
     this.loopChain = { failed: false };
     this.snapshots.clear('unpaired');
+    // After the records, or their hidden rows would return.
+    this.dismissals.clear();
+    this.mutes.clear();
     this.show({
       pairing: empty.pairing,
       texts: empty.texts,
-      dismissals: empty.dismissals,
-      mutes: empty.mutes,
       ...(this.debugConnection ? { connectionDebug: undefined } : {}),
     });
   }
@@ -673,6 +671,7 @@ export class MirroringLifetime {
   }
   private async readNotifications(read: SessionReader, poll: boolean) {
     const epoch = this.epoch;
+    const current = () => this.current(epoch);
     let observed: { profile: PairedBrowser; generation: number } | undefined;
     try {
       const row = await this.load(epoch);
@@ -740,20 +739,26 @@ export class MirroringLifetime {
           },
           // Hidden first, or a reload would flash their cards. The rest return once the new records are shown.
           beforeShow: async (key, now) => {
-            const [dismissals, mutes] = await Promise.all([
-              this.waitingDismissals(epoch, session, key, now),
-              this.waitingMutes(epoch, session, key, now),
+            const reading = { key, now, current };
+            await Promise.all([
+              this.dismissals.preview(session.dismissals, reading),
+              this.mutes.preview(session.mutes, reading),
             ]);
             this.assert(epoch);
-            this.listedDismissals = dismissals;
-            this.showWaitingDismissals();
-            this.showMutes([...this.view.mutes, ...mutes]);
           },
         },
       });
-      await this.settleMutes(epoch, session);
+      const reading = {
+        key: this.snapshots.textKey,
+        now: this.snapshots.serverNow(),
+        current,
+      };
+      const { startedAt } = session;
+      await Promise.all([
+        this.dismissals.settle(session.dismissals, startedAt, reading),
+        this.mutes.settle(session.mutes, startedAt, reading),
+      ]);
       await this.showTexts(epoch, profile, session);
-      await this.showDismissals(epoch, session);
       if (result === 'read' && this.current(epoch))
         this.connectionEvent(
           'Snapshot verification completed',
@@ -860,108 +865,6 @@ export class MirroringLifetime {
   private showTextItems(items: readonly TextItem[]) {
     this.show({ texts: { ...this.view.texts, items } });
   }
-  /**
-   * Lists what the receiver holds for the phone, and what this tab sent that it hasn't listed yet. A session read
-   * after the receiver took a dismissal and without it means the phone has dealt with it, so its record shows again.
-   */
-  private async showDismissals(epoch: number, session: ReadSession) {
-    const { startedAt } = session;
-    const listed = await this.waitingDismissals(epoch, session);
-    if (!this.current(epoch)) return;
-    const mark = ({ record, revision }: WaitingDismissal) =>
-      `${record}:${revision}`;
-    const marks = new Set(listed.map(mark));
-    const current = new Set(
-      this.view.notifications.records.map(({ id, revision }) =>
-        mark({ record: id, revision }),
-      ),
-    );
-    for (const [sent, { takenAt = startedAt }] of this.sentDismissals)
-      if (marks.has(sent) || !current.has(sent) || takenAt < startedAt)
-        this.sentDismissals.delete(sent);
-    this.listedDismissals = listed;
-    this.showWaitingDismissals();
-  }
-  private showWaitingDismissals() {
-    const dismissals = [
-      ...this.listedDismissals,
-      ...[...this.sentDismissals.values()].map(({ dismissal }) => dismissal),
-    ];
-    if (JSON.stringify(dismissals) !== JSON.stringify(this.view.dismissals))
-      this.show({ dismissals });
-  }
-  /**
-   * Opens the dismissals or mutes a session lists for this browser. Any device with the owner's login can leave one, and
-   * the receiver can list an old one again, so only those this browser sealed within a day may hide anything.
-   */
-  private async opened<T extends { sentAt: number }>(
-    epoch: number,
-    listed: readonly { id: string; jwe: string }[] = [],
-    open: (key: string, id: string, jwe: string) => Promise<T>,
-    known: Map<string, T>,
-    key = this.snapshots.textKey,
-    now = this.snapshots.serverNow(),
-  ): Promise<T[]> {
-    await Promise.all(
-      listed.map(async ({ id, jwe }) => {
-        if (known.has(id) || !key) return;
-        try {
-          const content = await open(key, id, jwe);
-          if (this.current(epoch)) known.set(id, content);
-        } catch {}
-      }),
-    );
-    return listed
-      .flatMap(({ id }) => known.get(id) ?? [])
-      .filter(
-        ({ sentAt }) => Math.abs(now - sentAt) < textToPhoneLimits.lifetimeMs,
-      );
-  }
-  /** The records named by the dismissals the receiver holds for the phone. */
-  private async waitingDismissals(
-    epoch: number,
-    { dismissals }: ReadSession,
-    key?: string,
-    now?: number,
-  ): Promise<WaitingDismissal[]> {
-    return (
-      await this.opened(
-        epoch,
-        dismissals,
-        openDismissal,
-        this.knownDismissals,
-        key,
-        now,
-      )
-    ).map(({ record, revision }) => ({ record, revision }));
-  }
-  /** The apps named by the mutes the receiver holds for the phone. */
-  private async waitingMutes(
-    epoch: number,
-    { mutes }: ReadSession,
-    key?: string,
-    now?: number,
-  ) {
-    return (
-      await this.opened(epoch, mutes, openMute, this.knownMutes, key, now)
-    ).map(({ appId }) => appId);
-  }
-  /** Hides the apps whose mutes still wait, by the same ordering as dismissals; the others are listed again. */
-  private async settleMutes(epoch: number, session: ReadSession) {
-    const waiting = await this.waitingMutes(epoch, session);
-    if (!this.current(epoch)) return;
-    const { startedAt } = session;
-    for (const [appId, { takenAt = startedAt }] of this.sentMutes)
-      if (waiting.includes(appId) || takenAt < startedAt)
-        this.sentMutes.delete(appId);
-    this.listedMutes = waiting;
-    this.showMutes([...waiting, ...this.sentMutes.keys()]);
-  }
-  private showMutes(appIds: readonly string[]) {
-    const mutes = [...new Set(appIds)];
-    if (JSON.stringify(mutes) !== JSON.stringify(this.view.mutes))
-      this.show({ mutes });
-  }
   /** What sealing for the phone needs. After a sleep, that includes reading the receiver's time again. */
   private async sealing(epoch: number) {
     if (!this.snapshots.hasClock()) {
@@ -986,23 +889,11 @@ export class MirroringLifetime {
     return { profile, key, now: this.snapshots.serverNow() };
   }
   /** Asks the phone to dismiss the record at the revision the owner saw. Its row goes at once. */
-  dismiss = async ({
-    id: record,
-    revision,
-  }: {
-    id: string;
-    revision: number;
-  }) => {
+  dismiss = ({ id: record, revision }: { id: string; revision: number }) => {
     const epoch = this.epoch;
     const dismissal = { record, revision };
     const hash = this.snapshots.recordHash(record, revision);
-    const mark = `${record}:${revision}`;
-    const sent: { dismissal: WaitingDismissal; takenAt?: number } = {
-      dismissal,
-    };
-    this.sentDismissals.set(mark, sent);
-    this.show({ dismissals: [...this.view.dismissals, dismissal] });
-    try {
+    return this.dismissals.leave(dismissal, async () => {
       const { profile, key, now } = await this.sealing(epoch);
       if (!hash) throw new Error('It has changed or was removed.');
       const id = crypto.randomUUID();
@@ -1019,44 +910,18 @@ export class MirroringLifetime {
         ...dismissal,
         jwe,
       });
-      sent.takenAt = ++this.order;
-    } catch (error) {
-      if (this.current(epoch)) {
-        // Only the answer was lost: the receiver has it.
-        if (
-          this.listedDismissals.some(
-            (item) => item.record === record && item.revision === revision,
-          )
-        )
-          return;
-        this.sentDismissals.delete(mark);
-        this.showWaitingDismissals();
-      }
-      throw error;
-    }
+    });
   };
   /** Asks the phone to mute the app. All of its cards go at once. */
-  mute = async (appId: string) => {
+  mute = (appId: string) => {
     const epoch = this.epoch;
-    const sent: { takenAt?: number } = {};
-    this.sentMutes.set(appId, sent);
-    this.showMutes([...this.view.mutes, appId]);
-    try {
+    return this.mutes.leave(appId, async () => {
       const { profile, key, now } = await this.sealing(epoch);
       const id = crypto.randomUUID();
       const jwe = await sealMute(profile, key, id, appId, now);
       const { browserId } = profile;
       await this.send(epoch, '/mutes', { browserId, id, jwe });
-      sent.takenAt = ++this.order;
-    } catch (error) {
-      if (this.current(epoch)) {
-        // Only the answer was lost: the receiver has it.
-        if (this.listedMutes.includes(appId)) return;
-        this.sentMutes.delete(appId);
-        this.showMutes([...this.listedMutes, ...this.sentMutes.keys()]);
-      }
-      throw error;
-    }
+    });
   };
   /** Leaves `text` for the phone. Pushing the same `id` again never sends it twice. */
   pushText = async (id: string, text: string) => {
@@ -1250,9 +1115,8 @@ export class MirroringLifetime {
     // The phone may have dealt with a text, a dismissal or a mute already, which leaves no change to wait for.
     const unsettled =
       this.unsettledTexts.size > 0 ||
-      [...this.sentDismissals.values(), ...this.sentMutes.values()].some(
-        ({ takenAt }) => takenAt !== undefined,
-      );
+      this.dismissals.unsettled ||
+      this.mutes.unsettled;
     const known =
       !unsettled && this.version?.browserId === browserId
         ? this.version.value

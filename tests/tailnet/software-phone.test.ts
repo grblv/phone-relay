@@ -14,6 +14,7 @@ import {
   newBrowserIdentity,
 } from '../../src/web/mirroringPairing.js';
 import type { PairedBrowser } from '../../src/web/mirroringPairing.js';
+import { listedItems } from '../../src/web/listedItems.js';
 import { MirroringLifetime } from '../../src/web/mirroringLifetime.js';
 import { ReceiverError } from '../../src/web/mirroringRequest.js';
 import {
@@ -277,7 +278,9 @@ test('one browser has at most 20 texts waiting, and can remove one', async () =>
   );
   for (const text of texts.slice(0, 20))
     expect((await call('/texts', text)).status).toBe(200);
-  expect((await call('/texts', texts[20])).status).toBe(409);
+  const refused = await call('/texts', texts[20]);
+  expect(refused.status).toBe(409);
+  expect(refused.body.error).toBe('20 texts already wait for the phone.');
   expect((await call('/texts', await sealed(other.browserId))).status).toBe(
     200,
   );
@@ -1055,10 +1058,14 @@ test('only a paired browser leaves a well-formed dismissal, at most 200 at once'
 test('a dismissal the phone never collected goes after a day', async () => {
   const phone = await enrolledPhone();
   const { browserId } = await pairBrowser(phone);
-  await call('/dismissals', await dismissal(browserId));
+  const sent = await dismissal(browserId);
+  await call('/dismissals', sent);
   ahead = 24 * hour;
   expect(await waitingDismissals()).toEqual([]);
   expect(await listedDismissals(browserId)).toEqual([]);
+  // Nothing of it is left, so it counts as new.
+  await call('/dismissals', sent);
+  expect(await waitingDismissals()).toEqual([sent]);
 });
 
 test("the phone's listing is held on its own wait, far longer than a browser session's", async () => {
@@ -1175,10 +1182,45 @@ test('only a paired browser leaves a well-formed mute, at most 200 at once', asy
 test('a mute the phone never collected goes after a day', async () => {
   const phone = await enrolledPhone();
   const { browserId } = await pairBrowser(phone);
-  await call('/mutes', await sealed(browserId));
+  const sent = await sealed(browserId);
+  await call('/mutes', sent);
   ahead = 24 * hour;
   expect(await waitingMutes()).toEqual([]);
   expect(await listedMutes(browserId)).toEqual([]);
+  // Nothing of it is left, so it counts as new.
+  await call('/mutes', sent);
+  expect(await waitingMutes()).toEqual([sent]);
+});
+
+test('daily maintenance deletes what the phone never collected, also when nobody asks for it', async () => {
+  const phone = await enrolledPhone();
+  const { browserId } = await pairBrowser(phone);
+  const text = await sealed(browserId);
+  await call('/texts', text);
+  await call('/dismissals', await dismissal(browserId));
+  await call('/mutes', await sealed(browserId));
+  ahead = 24 * hour;
+  receiver.store.maintainNotifications();
+  // Back to when nothing was too old to list, so only what was deleted is missing.
+  ahead = 0;
+  const { dismissals, mutes } = (await call('/texts')).body;
+  expect({ dismissals, mutes }).toEqual({ dismissals: [], mutes: [] });
+  expect((await call(`/texts/${text.id}`)).body.jwe).not.toBe(text.jwe);
+});
+
+test('a browser can’t replace what another browser left under the same ID', async () => {
+  const phone = await enrolledPhone();
+  const { browserId } = await pairBrowser(phone);
+  const other = await pairBrowser(phone);
+  for (const path of ['/texts', '/dismissals', '/mutes']) {
+    const sent = await dismissal(browserId);
+    const taken = { ...(await dismissal(other.browserId)), id: sent.id };
+    expect((await call(path, sent)).status).toBe(200);
+    expect((await call(path, taken)).status).toBe(409);
+  }
+  const { texts, dismissals, mutes } = (await call('/texts')).body;
+  for (const left of [texts, dismissals, mutes])
+    expect(left).toEqual([expect.objectContaining({ browserId })]);
 });
 
 test('the phone and the browser can read their listings, and the phone acknowledge its own, however much waits', async () => {
@@ -1335,6 +1377,47 @@ test('the dashboard seals a dismissal for the phone and keeps the row hidden unt
   expect(tab.getSnapshot().dismissals).toEqual([]);
   tab.close();
   reloaded.close();
+});
+
+test('a dismissed row stays hidden until the records without it are shown', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await syncs(phone, browser, [chat, mail]);
+  const tab = dashboard(browser);
+  await tab.check();
+  const { id, revision } = tab
+    .getSnapshot()
+    .notifications.records.find((record) => record.id === 'chat')!;
+  await tab.dismiss({ id, revision });
+  await tab.check();
+  const [waiting] = (await call('/texts')).body.dismissals;
+
+  // The phone drops the record and acknowledges between two of the browser's reads.
+  await syncs(phone, browser, [mail]);
+  await call('/texts/collected', await phone.collected([waiting.id]));
+  const shown = shownBy(tab);
+  await tab.check();
+  expect(tab.getSnapshot().dismissals).toEqual([]);
+  expect(new Set(shown.flat())).toEqual(new Set(['mail']));
+  tab.close();
+});
+
+test('dismissed and muted rows stay hidden while the owner forgets the pairing', async () => {
+  const phone = await enrolledPhone();
+  const browser = await pairBrowser(phone);
+  await syncs(phone, browser, [...noisy, mail]);
+  const tab = dashboard(browser);
+  await tab.check();
+  const { id, revision } = tab
+    .getSnapshot()
+    .notifications.records.find((record) => record.id === 'mail')!;
+  await tab.dismiss({ id, revision });
+  await tab.mute('chat-app');
+  const shown = shownBy(tab);
+  await tab.forget();
+  expect(shown).not.toEqual([]);
+  expect(shown.flat()).toEqual([]);
+  tab.close();
 });
 
 test('a dismissal the phone acknowledged without dropping the record shows its row again', async () => {
@@ -1528,16 +1611,13 @@ async function leaveSealed(
   ).toBe(200);
 }
 
-/** Every set of records the tab lists from now on, without those of a muted app. */
+/** Every set of items the tab lists from now on. */
 function shownBy(tab: MirroringLifetime) {
   const shown: string[][] = [];
   tab.subscribe(() => {
-    const { notifications, mutes } = tab.getSnapshot();
-    shown.push(
-      notifications.records
-        .filter(({ appId }) => !mutes.includes(appId!))
-        .map(({ id }) => id),
-    );
+    const { notifications, dismissals, mutes } = tab.getSnapshot();
+    const { items } = listedItems(notifications, dismissals, mutes);
+    shown.push(items.map(({ id }) => id));
   });
   return shown;
 }

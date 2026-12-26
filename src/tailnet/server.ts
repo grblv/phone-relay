@@ -234,7 +234,7 @@ export function createPairingReceiver(
           const after = url.searchParams.get('after');
           waitVersion(after);
           if (browserId) store.seen(browserId);
-          store.expireTexts();
+          store.expireWaiting();
           await hold(response, after, () => browserSession(browserId).version);
           if (response.destroyed || response.writableEnded) return;
           return json({ ...browserSession(browserId), serverNow: now() });
@@ -260,7 +260,7 @@ export function createPairingReceiver(
         if (request.method === 'GET' && route === '/texts') {
           const after = url.searchParams.get('after');
           waitVersion(after);
-          store.expireTexts();
+          store.expireWaiting();
           await hold(
             response,
             after,
@@ -322,11 +322,11 @@ export function createPairingReceiver(
           );
         }
         if (route === '/texts')
-          return json(store.leaveText(validateText(data)));
+          return json(store.leave('texts', validateText(data)));
         if (route === '/dismissals')
-          return json(store.leaveDismissal(validateDismissal(data)));
+          return json(store.leave('dismissals', validateDismissal(data)));
         if (route === '/mutes')
-          return json(store.leaveMute(validateMute(data)));
+          return json(store.leave('mutes', validateMute(data)));
         if (/^\/texts\/[\w-]{1,100}\/remove$/.test(route))
           return json(
             store.removeText(identifier(data.browserId), route.split('/')[2]!),
