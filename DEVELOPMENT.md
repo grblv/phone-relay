@@ -109,7 +109,7 @@ without a nonce.
 
 ## Debugging the browser connection
 
-Load the signed-in private dashboard with `?debugConnection=1` to opt into a
+Load the private dashboard with `?debugConnection=1` to opt into a
 collapsible **Connection debug · this tab** part of the **Settings** dialog. It keeps the last 100 fixed-label
 events in memory, newest first, with UTC timestamps and request durations: session
 checks, long-poll waits, failures, retries/recovery, visibility cancellation and
@@ -144,7 +144,10 @@ Both browser selections exercise pending and paired non-extractable keys through
 full browser restart. The rendered setup also checks expired-confirmation recovery
 and denied origin storage. Desktop Chromium/Firefox persistent profiles are tested;
 private-session/site-data loss requires fresh approval, not exported-key recovery.
-Safari and Android API 26/27 runtime behavior are not established by this trial.
+Safari is untested.
+
+Parts of the Android app have been tried on an Android 8.0 emulator, but never on a real
+Android 8 phone or on Android 8.1.
 
 `npm run test:image` builds the app package and, from it, the
 [receiver image](src/tailnet/README.md#receiver-image) with Podman (or Docker, or

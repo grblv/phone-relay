@@ -71,8 +71,8 @@ export function mirroringRequest(authorized: () => boolean) {
         const { done, value } = await reader.read();
         if (done) break;
         size += value.byteLength;
-        // Per chunk, only the cheap authorization check: sign-out stops the read at
-        // once, and the durable `current` check runs once the body is complete.
+        // Per chunk, only the cheap authorization check: the end of the owner session stops the
+        // read at once, and the durable `current` check runs once the body is complete.
         if (size > notificationLimits.requestBytes || !authorized())
           throw new ReceiverError('Receiver response rejected.', true);
         chunks.push(value);
