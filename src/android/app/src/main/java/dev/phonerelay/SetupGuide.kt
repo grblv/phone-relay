@@ -64,6 +64,7 @@ internal enum class SetupButton(
     DISCARD(R.string.pairing_discard),
     OPEN_ACCESS(R.string.home_action_open_access),
     OPEN_APP_INFO(R.string.setup_open_app_info),
+    OPEN_APP_LIST(R.string.setup_open_app_list),
     GO_HOME(R.string.setup_go_home),
 }
 
@@ -141,14 +142,14 @@ internal fun accessPage(
     cameBack: Boolean,
     sdk: Int = Build.VERSION.SDK_INT,
 ): SetupPage {
-    val restricted = cameBack && sdk >= Build.VERSION_CODES.TIRAMISU
-    return SetupPage(
-        SetupStep.ACCESS,
-        text(R.string.setup_access_text),
-        if (restricted) text(R.string.setup_access_blocked) else null,
-        SetupButton.OPEN_ACCESS,
-        if (restricted) SetupButton.OPEN_APP_INFO else null,
-    )
+    val (problem, secondary) =
+        when {
+            !cameBack || sdk < Build.VERSION_CODES.TIRAMISU -> null to null
+            // On Android 13, app info has Allow restricted settings only when it is opened from the app list.
+            sdk == Build.VERSION_CODES.TIRAMISU -> text(R.string.setup_access_blocked_app_list) to SetupButton.OPEN_APP_LIST
+            else -> text(R.string.setup_access_blocked) to SetupButton.OPEN_APP_INFO
+        }
+    return SetupPage(SetupStep.ACCESS, text(R.string.setup_access_text), problem, SetupButton.OPEN_ACCESS, secondary)
 }
 
 /** [slow]: the wait has gone on long enough to offer the home screen, which follows the sync as well. */

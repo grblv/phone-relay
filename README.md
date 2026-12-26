@@ -148,9 +148,7 @@ browser; to use Phone Relay again, set the phone up again.
 - If you force-stopped the app, open it again.
 - If Android won't let you allow notification access, open **Settings → Apps → Phone
   Relay**, then **Allow restricted settings** in the ⋮ menu, as
-  [Google describes](https://support.google.com/android/answer/12623953). On Android 13, go
-  there from Android's settings: **Open app info** in the app can lead to a page without
-  that menu.
+  [Google describes](https://support.google.com/android/answer/12623953).
 - **Send test notification**, in **Settings**, shows how far a notification gets.
 
 Reinstalling the app or clearing its data means setting the phone up again, with a new code

@@ -1,8 +1,10 @@
 package dev.phonerelay
 
 import android.Manifest
+import android.content.Intent
 import android.graphics.Rect
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -108,6 +110,20 @@ class SetupScreenTest {
             assertFalse(guide.shown(R.id.setup_cancel))
             assertTrue(guide.shown(R.id.setup_primary))
             assertTrue(guide.shown(R.id.setup_picture))
+        }
+
+    @Test
+    fun theWayToRestrictedSettingsOpensTheAppListOnAndroid13AndAppInfoOnNewerOnes() =
+        withGuide { guide, _ ->
+            fun opened(sdk: Int): Intent {
+                guide.show(accessPage(cameBack = true, sdk = sdk))
+                guide.findViewById<Button>(R.id.setup_secondary).performClick()
+                return shadowOf(guide).nextStartedActivity
+            }
+            assertEquals(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS, opened(sdk = 33).action)
+            val appInfo = opened(sdk = 34)
+            assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, appInfo.action)
+            assertEquals("package:${context.packageName}", appInfo.dataString)
         }
 
     @Test

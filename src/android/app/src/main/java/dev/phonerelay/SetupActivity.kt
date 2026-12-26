@@ -366,6 +366,7 @@ class SetupActivity : ComponentActivity() {
             }
             SetupButton.OPEN_APP_INFO ->
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+            SetupButton.OPEN_APP_LIST -> startActivity(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS))
             SetupButton.GO_HOME -> goHome()
         }
     }

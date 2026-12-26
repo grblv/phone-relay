@@ -65,6 +65,7 @@
     <string name="setup_continue">Continue</string>
     <string name="setup_access_text">Turn on Phone Relay in Android’s settings, then come back.</string>
     <string name="setup_access_blocked">If Android blocked it, open app info and choose Allow restricted settings in the ⋮ menu. Then try again.</string>
+    <string name="setup_access_blocked_app_list">If Android blocked it, open Android’s app list, choose Phone Relay, then Allow restricted settings in the ⋮ menu. Then try again.</string>
     <string name="setup_sync_title">First sync</string>
     <string name="setup_sync_text">Sending your notifications to your receiver…</string>
     <string name="setup_link_phone">Phone</string>
@@ -72,6 +73,7 @@
     <string name="setup_link_browser">Browser</string>
     <string name="setup_scan">Scan code</string>
     <string name="setup_open_app_info">Open app info</string>
+    <string name="setup_open_app_list">Open app list</string>
     <string name="setup_go_home">Go to home screen</string>
     <string name="setup_scan_unreadable">Phone Relay can’t use that code. Check that it’s the right one, then scan again.</string>
     <string name="setup_scan_enrollment_needed">That code is from a browser. Scan the enrollment code from your receiver first.</string>

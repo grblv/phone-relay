@@ -125,10 +125,22 @@ class SetupGuideTest {
     fun notificationAccessExplainsRestrictedSettingsOnlyAfterComingBackWithoutItOnAnAndroidThatHasThem() {
         assertNull(accessPage(cameBack = false, sdk = 36).problem())
         assertNull(accessPage(cameBack = true, sdk = 32).problem())
-        val blocked = accessPage(cameBack = true, sdk = 33)
+        val blocked = accessPage(cameBack = true, sdk = 34)
         assertTrue(blocked.problem()!!.contains("Allow restricted settings"))
         assertEquals(SetupButton.OPEN_ACCESS, blocked.primary)
         assertEquals(SetupButton.OPEN_APP_INFO, blocked.secondary)
+    }
+
+    @Test
+    fun onAndroid13RestrictedSettingsAreReachedThroughTheAppList() {
+        val blocked = accessPage(cameBack = true, sdk = 33)
+        assertEquals(
+            "If Android blocked it, open Android’s app list, choose Phone Relay, " +
+                "then Allow restricted settings in the ⋮ menu. Then try again.",
+            blocked.problem(),
+        )
+        assertEquals(SetupButton.OPEN_ACCESS, blocked.primary)
+        assertEquals("Open app list", context.getString(blocked.secondary!!.label))
     }
 
     @Test

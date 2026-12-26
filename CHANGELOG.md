@@ -9,6 +9,8 @@
 - The status no longer flickers from **Synced** to **Syncing…** and back when you open the app, and
   a problem stays in view while the app tries again by itself.
 - A phone the receiver no longer recognizes gets one notification about it, not one a day.
+- On Android 13, setup now leads to **Allow restricted settings** through Android's app list. It
+  used to open app info directly, where Android 13 leaves that menu out.
 
 ### 🖥️ Receiver and dashboard
 
