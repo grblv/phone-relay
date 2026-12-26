@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Receiver-host half of scripts/receiver. It is streamed over SSH (or copied for
 # interactive `install`) and runs as the receiver's user. It prints statuses,
-# counters and hashes only: never configuration values, keys or payloads.
+# counters and hashes only: never configuration values, keys or payloads. Only
+# `enroll` writes a secret, the QR code image, to its output.
 #
 # Environment (set by scripts/receiver): RECEIVER_DATA_DIR, RECEIVER_ORIGIN,
 # RECEIVER_PORT, RECEIVER_SMOKE_PORT, RECEIVER_UNIT.
@@ -363,6 +364,29 @@ JS
   echo "backup $target/$name"
 }
 
+# Issues an enrollment code and writes its QR code image to stdout, keeping no copy here.
+# With --replace, the phone that uses it may replace the enrolled one.
+cmd_enroll() {
+  local tag=$1 id=''
+  valid_tag "$tag"
+  trap 'rm -f "$data"/enrollment-code.{json,png}' EXIT
+  rm -f "$data"/enrollment-code.{json,png}
+  local in_image=(podman run --rm -i --network=none --read-only --cap-drop=all
+    --security-opt no-new-privileges --userns=keep-id
+    -v "$data:/config:z" -v "$data/state:/data:z" --entrypoint node "$image_name:$tag")
+  if [[ ${2:-} == --replace ]]; then
+    id=$("${in_image[@]}" --input-type=module - <<'JS'
+import { DatabaseSync } from 'node:sqlite';
+const db = new DatabaseSync('/data/receiver.sqlite', { readOnly: true });
+console.log(db.prepare('SELECT id FROM phones WHERE active = 1').get()?.id ?? '');
+db.close();
+JS
+    )
+  fi
+  "${in_image[@]}" /app/provision.mjs /config/container-config.json ${id:+"$id"} >&2
+  cat "$data/enrollment-code.png"
+}
+
 cmd_switch() {
   local tag=$1 unit_b64=$2 rc=0 started tmp running
   valid_tag "$tag"
@@ -497,7 +521,7 @@ cmd_install() {
 command=${1:?command required}
 shift
 case $command in
-preflight | unit | previous | base | receive | build | ensure-image | smoke | snapshot | backup | switch | record | status | prune | install)
+preflight | unit | previous | base | receive | build | ensure-image | smoke | snapshot | backup | switch | record | status | prune | install | enroll)
   "cmd_${command//-/_}" "$@"
   ;;
 *) die "unknown command: $command" ;;

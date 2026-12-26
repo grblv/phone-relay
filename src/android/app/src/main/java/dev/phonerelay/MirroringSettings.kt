@@ -85,10 +85,10 @@ internal class TestProgress(
         context.getString(details) + (blocker?.let { "\n\n" + context.getString(it.messageResource) } ?: "")
 }
 
-/** [syncing]: a sync is under way, unlike the wait of up to hours for the next try after a failed one. */
+/** [readiness] tells an upload under way from the wait after a failed one, which can last hours and stays the status during a retry. */
 internal fun testNotificationProgress(
     status: TestNotificationStatus,
-    syncing: Boolean = true,
+    readiness: MirroringReadiness = MirroringReadiness.AWAITING_SYNC,
 ): TestProgress {
     val none = StepState.NOT_REACHED
     val done = StepState.DONE
@@ -122,7 +122,16 @@ internal fun testNotificationProgress(
         TestNotificationStage.NOT_OBSERVED -> progress(done, stopped, none, R.string.mirroring_test_reason_unobserved)
         TestNotificationStage.NOT_INCLUDED -> progress(done, done, stopped, R.string.mirroring_test_reason_not_included)
         TestNotificationStage.AWAITING_UPLOAD ->
-            progress(done, done, if (syncing) StepState.IN_PROGRESS else StepState.WAITING, R.string.mirroring_test_reason_pending)
+            progress(
+                done,
+                done,
+                if (readiness in setOf(MirroringReadiness.AWAITING_SYNC, MirroringReadiness.SYNCED)) {
+                    StepState.IN_PROGRESS
+                } else {
+                    StepState.WAITING
+                },
+                R.string.mirroring_test_reason_pending,
+            )
         TestNotificationStage.UPLOAD_FAILED -> progress(done, done, stopped, R.string.mirroring_test_reason_upload_failed)
         TestNotificationStage.UPLOADED -> progress(done, done, done, R.string.mirroring_test_reason_uploaded)
     }

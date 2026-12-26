@@ -41,11 +41,20 @@ class MirroringSettingsTest {
         for ((stage, steps) in expected) {
             assertEquals(stage.name, steps, testNotificationProgress(TestNotificationStatus(stage)).steps)
         }
-        // After a failed sync the upload only waits for the next try.
-        assertEquals(
-            listOf(done, done, StepState.WAITING),
-            testNotificationProgress(TestNotificationStatus(TestNotificationStage.AWAITING_UPLOAD), syncing = false).steps,
-        )
+        // After a failed sync the upload only waits for the next try. The last success stays the status during a sync.
+        for ((readiness, upload) in mapOf(
+            MirroringReadiness.FAILED to StepState.WAITING,
+            MirroringReadiness.UNAPPROVED_RECIPIENT to StepState.WAITING,
+            MirroringReadiness.PAYLOAD_TOO_LARGE to StepState.WAITING,
+            MirroringReadiness.AWAITING_SYNC to active,
+            MirroringReadiness.SYNCED to active,
+        )) {
+            assertEquals(
+                readiness.name,
+                listOf(done, done, upload),
+                testNotificationProgress(TestNotificationStatus(TestNotificationStage.AWAITING_UPLOAD), readiness).steps,
+            )
+        }
     }
 
     @Test

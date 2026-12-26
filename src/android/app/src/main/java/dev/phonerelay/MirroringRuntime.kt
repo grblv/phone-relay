@@ -40,7 +40,7 @@ class MirroringRuntime private constructor(private val context: Context) {
     private val synced = Channel<Unit>(Channel.CONFLATED)
     private val mutableReceivedTextVersion = MutableStateFlow(0L)
 
-    /** Advances when a text arrives. */
+    /** Advances when a text arrives, and after each sync: a text may be gone by then while the status stays the same. */
     val receivedTextVersion: StateFlow<Long> = mutableReceivedTextVersion
 
     private val mutableMuteVersion = MutableStateFlow(0L)
@@ -158,6 +158,7 @@ class MirroringRuntime private constructor(private val context: Context) {
 
     /** Follows each sync, as a phone that can't sync can't collect either. An unlock syncs, so it starts the waiting. */
     private fun collectTexts() {
+        mutableReceivedTextVersion.update { it + 1 }
         if (watchingTexts?.isActive == true) {
             passedWhilePaused.trySend(Unit)
             if (mirror.status.value.readiness == MirroringReadiness.SYNCED) synced.trySend(Unit)

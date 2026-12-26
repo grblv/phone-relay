@@ -80,6 +80,26 @@ class RegistrationCheckerTest {
         }
 
     @Test
+    fun aPhoneTheReceiverNoLongerKnowsKeepsSayingSoDuringEachCheckAndPromptsOnce() =
+        runBlocking {
+            val fixture = Fixture()
+            fixture.gateway.confirmFailure = ConnectionCheckException(setUpLostProblem)
+            fixture.checker.check(ConnectionCheck.PERIODIC)
+            val during = mutableListOf<ConnectionStatus>()
+            fixture.gateway.beforeConfirm = { during += fixture.checker.status.value }
+
+            fixture.checker.check(ConnectionCheck.APP_OPEN)
+            assertEquals(setUpLostProblem, fixture.alerts.active)
+            fixture.checker.check(ConnectionCheck.PERIODIC)
+            assertEquals(1, fixture.alerts.shown.size)
+            assertEquals(List(2) { ConnectionStatus.Failed(setUpLostProblem) }, during)
+
+            fixture.gateway.confirmFailure = null
+            assertEquals(ConnectionStatus.Registered, fixture.checker.check(ConnectionCheck.APP_OPEN))
+            assertNull(fixture.alerts.active)
+        }
+
+    @Test
     fun settingUpAgainClearsThePromptAndStartsANewEpisode() =
         runBlocking {
             val fixture = Fixture()
@@ -87,6 +107,9 @@ class RegistrationCheckerTest {
             fixture.gateway.owner = null
             fixture.checker.check(ConnectionCheck.PERIODIC)
             fixture.gateway.owner = "owner"
+            fixture.gateway.beforeConfirm = {
+                assertEquals(ConnectionStatus.Unregistered, fixture.checker.status.value)
+            }
 
             assertEquals(ConnectionStatus.Registered, fixture.checker.check(ConnectionCheck.APP_OPEN))
             assertNull(fixture.alerts.active)

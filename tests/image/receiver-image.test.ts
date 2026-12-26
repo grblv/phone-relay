@@ -16,6 +16,7 @@ import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 
 // Builds the app package the way the workstation does, builds the runtime image
@@ -440,6 +441,43 @@ test('provisioning writes private enrollment outputs beside the configuration', 
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
   );
 });
+
+test.skipIf(engine !== 'podman')(
+  'the host issues an enrollment code without keeping it, and replaces a phone only when told to',
+  async () => {
+    const data = join(directory, 'host');
+    await mkdir(join(data, 'state'), { mode: 0o700 });
+    await copyFile(
+      join(configDirectory, 'config.json'),
+      join(data, 'container-config.json'),
+    );
+    // Left behind by hand, it would block the next code.
+    await writeFile(join(data, 'enrollment-code.png'), 'old');
+    const enroll = (...args: string[]) => {
+      const { status, stdout, stderr } = onHost(['enroll', tag, ...args]);
+      // Check the format only; never print the payload.
+      return { status, png: stdout.slice(1, 4) === 'PNG', stderr };
+    };
+    const kept = async () =>
+      (await readdir(data)).filter((name) => name.startsWith('enrollment'));
+
+    expect(enroll()).toMatchObject({ status: 0, png: true });
+    expect(await kept()).toEqual([]);
+
+    const database = new DatabaseSync(join(data, 'state/receiver.sqlite'));
+    database.exec("INSERT INTO phones(id, key, active) VALUES('a', '{}', 1)");
+    database.close();
+
+    const refused = enroll();
+    expect(refused).toMatchObject({ status: 1, png: false });
+    expect(refused.stderr).toContain('Explicit current installation required');
+    expect(await kept()).toEqual([]);
+
+    expect(enroll('--replace')).toMatchObject({ status: 0, png: true });
+    expect(await kept()).toEqual([]);
+  },
+  60_000,
+);
 
 test.skipIf(engine !== 'podman')(
   'the host build reports the image ID and the hashes of what the image runs',

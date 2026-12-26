@@ -74,7 +74,7 @@ class MirroringActivity : ComponentActivity() {
                     master.isEnabled = reset in setOf(PhoneResetStatus.NONE, PhoneResetStatus.UNAVAILABLE)
                     master.setChecked(runtime.platform.switchedOn)
                     showStatus(state, reset)
-                    progress.show(testNotificationProgress(test, syncing = state.readiness == MirroringReadiness.AWAITING_SYNC))
+                    progress.show(testNotificationProgress(test, state.readiness))
                 }
             }
         }

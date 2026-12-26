@@ -15,7 +15,7 @@ internal val setUpLostProblem =
 /** The receiver confirmed this phone's enrollment under [owner]. */
 data class RegistrationReceipt(val owner: String)
 
-/** [requiresSetup] means only a new enrollment fixes it; other problems clear on a later successful check. */
+/** [requiresSetup] means the owner has to set the phone up again, unless a later check succeeds after all. */
 data class ConnectionProblem(val reason: String, val requiresSetup: Boolean, val retryable: Boolean)
 
 open class ConnectionCheckException(val problem: ConnectionProblem, cause: Throwable? = null) : Exception(problem.reason, cause)
@@ -69,6 +69,12 @@ class RegistrationChecker(
     private data class Session(val owner: String, val generation: Long)
 
     private val mutex = Mutex()
+
+    /**
+     * The last check found no enrollment on this phone, so the next one it finds is new.
+     * shortcut: forgotten with the process, so a lost setup can show until the first check after a new one; save it if that matters.
+     */
+    private var enrollmentMissing = false
     private val stateLock = Any()
     private val mutableStatus = MutableStateFlow(localStatus())
     val status: StateFlow<ConnectionStatus> = mutableStatus.asStateFlow()
@@ -104,15 +110,17 @@ class RegistrationChecker(
                 synchronized(stateLock) {
                     val previous = store.read()
                     if (owner == null) {
+                        enrollmentMissing = true
                         return@withLock if (previous.expectedOwner == null) {
                             publish(ConnectionStatus.NotEnrolled)
                         } else {
                             report(setUpLostProblem, reason)
                         }
                     }
-                    // A new owner, or setting up again after the enrollment was lost, starts a new episode.
+                    // A receiver that no longer knows this phone starts no new episode: that problem stays until it says otherwise.
                     val state =
-                        if (previous.expectedOwner != owner || previous.problem?.requiresSetup == true) {
+                        if (previous.expectedOwner != owner || enrollmentMissing) {
+                            enrollmentMissing = false
                             alerts.clear()
                             store.update {
                                 it.copy(

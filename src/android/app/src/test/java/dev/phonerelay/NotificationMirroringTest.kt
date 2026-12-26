@@ -586,6 +586,98 @@ class NotificationMirroringTest {
         }
 
     @Test
+    fun aSyncTheOwnerDidNotAskForLeavesTheLastSyncedTimeUntilItEnds() =
+        runBlocking {
+            val platform = Platform()
+            platform.enabled = true
+            val mirror = NotificationMirroring(platform)
+
+            suspend fun statusesOfAPass(): List<Pair<MirroringReadiness, Long?>> {
+                platform.acknowledgement = CompletableDeferred()
+                val pending = async { mirror.sourceChanged() }
+                yield()
+                val during = mirror.status.value
+                platform.acknowledgement!!.complete(Unit)
+                pending.await()
+                return listOf(during, mirror.status.value).map { it.readiness to it.acceptedAt }
+            }
+            val syncing = MirroringReadiness.AWAITING_SYNC to null
+            assertEquals(listOf(syncing, MirroringReadiness.SYNCED to 1234L), statusesOfAPass())
+            platform.acceptedAt = 5678
+            assertEquals(listOf(MirroringReadiness.SYNCED to 1234L, MirroringReadiness.SYNCED to 5678L), statusesOfAPass())
+            mirror.syncNow()
+            assertEquals(listOf(syncing, MirroringReadiness.SYNCED to 5678L), statusesOfAPass())
+        }
+
+    @Test
+    fun aRetryLeavesTheFailureInViewUntilItEndsButAWaitThatIsOverGivesWayToSyncing() =
+        runBlocking {
+            val results =
+                mapOf<MirroringReadiness, Platform.() -> Unit>(
+                    MirroringReadiness.FAILED to { failure = ReceiverOperationRejected(500) },
+                    MirroringReadiness.CREDENTIALS_REJECTED to { failure = ReceiverOperationRejected(401, loginRefused = true) },
+                    MirroringReadiness.PAYLOAD_TOO_LARGE to { failure = NotificationCapacityException() },
+                    MirroringReadiness.UNAPPROVED_RECIPIENT to { failure = UnapprovedRecipientException() },
+                    MirroringReadiness.AWAITING_BROWSER to { failure = BrowserUnconfirmedException() },
+                )
+            val waits =
+                mapOf<MirroringReadiness, Platform.() -> Unit>(
+                    MirroringReadiness.UNLOCK_REQUIRED to { storageAvailable = false },
+                    MirroringReadiness.AWAITING_LISTENER to { connected = false },
+                    MirroringReadiness.ACCESS_REQUIRED to { access = false },
+                    MirroringReadiness.PAIRING_REQUIRED to { paired = false },
+                    MirroringReadiness.RECIPIENT_CHANGE_PENDING to { recipientChange = true },
+                )
+            for ((readiness, cause) in results + waits) {
+                val platform = Platform()
+                platform.enabled = true
+                platform.cause()
+                val mirror = NotificationMirroring(platform)
+                mirror.sourceChanged()
+                val last = mirror.status.value
+                assertEquals(readiness, last.readiness)
+
+                platform.failure = null
+                platform.storageAvailable = true
+                platform.connected = true
+                platform.access = true
+                platform.paired = true
+                platform.recipientChange = false
+                mirror.ownerAsked()
+                platform.acknowledgement = CompletableDeferred()
+                val pending = async { mirror.sourceChanged() }
+                yield()
+                val during = mirror.status.value
+                if (readiness in results) {
+                    assertEquals(last, during)
+                } else {
+                    assertEquals("$readiness", MirroringReadiness.AWAITING_SYNC, during.readiness)
+                }
+                platform.acknowledgement!!.complete(Unit)
+                pending.await()
+                assertEquals("$readiness", MirroringReadiness.SYNCED, mirror.status.value.readiness)
+            }
+        }
+
+    @Test
+    fun aFilteredTestNotificationSaysSoDuringASyncThatLeavesTheLastSyncedTime() =
+        runBlocking {
+            val platform = Platform()
+            platform.enabled = true
+            val mirror = NotificationMirroring(platform)
+            mirror.sourceChanged()
+            platform.excludedPackages = setOf("io.github.grblv.phonerelay")
+            mirror.sendTestNotification()
+            platform.acknowledgement = CompletableDeferred()
+            val pending = async { mirror.sourceChanged() }
+            yield()
+            assertEquals(MirroringReadiness.SYNCED, mirror.status.value.readiness)
+            assertEquals(TestNotificationStage.FILTERED_APP, mirror.testStatus.value.stage)
+            platform.acknowledgement!!.complete(Unit)
+            pending.await()
+        }
+
+    @Test
     fun syncNowDoesNotClaimToSyncWhatCannotSync() =
         runBlocking {
             val blocked =

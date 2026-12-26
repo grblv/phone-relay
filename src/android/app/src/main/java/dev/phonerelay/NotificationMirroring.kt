@@ -220,18 +220,19 @@ private val BACKOFF_READINESS =
         MirroringReadiness.AWAITING_BROWSER,
     )
 
-/** The results and waits that a new sync answers again. */
-private val ANSWERED_BY_SYNC =
+/** How a sync can end. */
+private val SYNC_RESULTS =
     setOf(
         MirroringReadiness.SYNCED,
         MirroringReadiness.FAILED,
         MirroringReadiness.CREDENTIALS_REJECTED,
         MirroringReadiness.PAYLOAD_TOO_LARGE,
         MirroringReadiness.UNAPPROVED_RECIPIENT,
-        MirroringReadiness.UNLOCK_REQUIRED,
-        MirroringReadiness.AWAITING_LISTENER,
         MirroringReadiness.AWAITING_BROWSER,
     )
+
+/** The results and waits that a new sync answers again. */
+private val ANSWERED_BY_SYNC = SYNC_RESULTS + setOf(MirroringReadiness.UNLOCK_REQUIRED, MirroringReadiness.AWAITING_LISTENER)
 
 /** Current-state observation and truthful acknowledgement behind one native seam. */
 class NotificationMirroring(private val platform: MirroringPlatform) {
@@ -535,7 +536,13 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
                                 it.id, "", "", it.text, it.pushedAt, pushedText = true, browserId = it.browserId, dismissable = true,
                             )
                         }
-                show(MirroringReadiness.AWAITING_SYNC)
+                // The last result stays until this sync ends, or the status would flicker at every opening and notification.
+                val last = status.value
+                if (last.readiness in SYNC_RESULTS) {
+                    show(last.readiness, last.acceptedAt)
+                } else {
+                    show(MirroringReadiness.AWAITING_SYNC)
+                }
                 publishingTest = testAttempt?.takeIf { attempt -> sources.any { it.testAttempt == attempt } }
                 if (testAttempt != null) testIncluded = publishingTest != null
                 if (publishingTest != null && testStatus.value.stage != TestNotificationStage.UPLOADED) {

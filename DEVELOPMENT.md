@@ -155,8 +155,9 @@ the engine named by `CONTAINER_ENGINE`), and runs it with deployment-style
 hardening and a loopback-only published port. It checks the package's contents and
 manifest, the dashboard, access rejections, file privacy, provisioning and
 graceful stop. With Podman it builds through the receiver host's own steps and
-checks that tampered packages are refused and a missing image is rebuilt. Run it
-on its own; `npm test` does not include it.
+checks that tampered packages are refused, a missing image is rebuilt and an
+enrollment code leaves no copy on the host. Run it on its own; `npm test` does not
+include it.
 
 `npm run test:interop` generates fresh Android JVM fixtures for ordinary, silent,
 rich and maximum-size publications, then replays them through the receiver and

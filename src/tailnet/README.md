@@ -136,9 +136,7 @@ Podman through pacman or dnf; on another distribution install it first.
    scripts/receiver deploy
    ```
 
-5. Issue a phone enrollment code with the command `install` printed, using the deployed
-   tag, and continue with
-   [Android and dashboard setup](#android-and-dashboard-setup).
+Then [install the app and enroll the phone](../../README.md#setup).
 
 [Receiver image](#receiver-image) explains each step and the later commands. To run the
 receiver from source instead, use the configuration below.
@@ -292,19 +290,25 @@ host's private data directory and the private origin. The host runs the receiver
 as a rootless Podman Quadlet user service rendered from
 `src/tailnet/deploy/phone-relay-receiver.container.in`.
 
-| Command                                | Effect                                                                                                                                                                                       |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `install [--dry-run]`                  | Prepares a host: Podman (pacman or dnf, with sudo), a subuid/subgid range, lingering, private directories and, if missing, `container-config.json`. Prints the Serve and provisioning steps. |
-| `deploy [--dry-run] [--yes]`           | Packages the pushed, clean `HEAD`, copies the package, builds the image on the host, smoke-tests it, backs up the database, switches the unit and verifies; rolls back on failure.           |
-| `status`                               | Read-only: service, running image, private HTTPS checks, database counters and whether the installed unit matches the template.                                                              |
-| `rollback [--dry-run] [--yes]`         | Switches to the previously recorded image with the same backup and verification, rebuilding it from its kept package if it is missing.                                                       |
-| `prune [--keep N] [--dry-run] [--yes]` | Removes images, packages, archives and backups of releases outside the newest N (default 3), the current and the previous.                                                                   |
+| Command                                | Effect                                                                                                                                                                             |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `install [--dry-run]`                  | Prepares a host: Podman (pacman or dnf, with sudo), a subuid/subgid range, lingering, private directories and, if missing, `container-config.json`. Prints the next steps.         |
+| `deploy [--dry-run] [--yes]`           | Packages the pushed, clean `HEAD`, copies the package, builds the image on the host, smoke-tests it, backs up the database, switches the unit and verifies; rolls back on failure. |
+| `enroll [--dry-run] [--yes]`           | Issues a phone enrollment code and opens its QR code on the workstation. If a phone is enrolled, asks before issuing one that can replace it.                                      |
+| `status`                               | Read-only: service, running image, private HTTPS checks, database counters and whether the installed unit matches the template.                                                    |
+| `rollback [--dry-run] [--yes]`         | Switches to the previously recorded image with the same backup and verification, rebuilding it from its kept package if it is missing.                                             |
+| `prune [--keep N] [--dry-run] [--yes]` | Removes images, packages, archives and backups of releases outside the newest N (default 3), the current and the previous.                                                         |
 
 `--dry-run` changes nothing on the host. For `deploy` it builds the package
 locally and prints the plan, with the package's size and hash and whether the host
 already has the base, and the unit diff.
-Without `--yes`, every changing command asks for confirmation. Deploying, rolling
-back and pruning change the live receiver.
+Without `--yes`, every changing command asks for confirmation; `enroll` asks only when a
+phone is already enrolled. Deploying, rolling back and pruning change the live receiver.
+
+`enroll` opens the image with `xdg-open`, from the `xdg-utils` package; without it, open the
+file it names yourself. The code is a secret until it is used or expires, so the host keeps
+no copy, and the workstation's is deleted when you press Enter. Issuing a code cancels the
+previous one. An enrolled phone stays enrolled until you approve the code in Phone Relay.
 
 `deploy` refuses a dirty working tree, an unpushed commit and a missing host
 configuration. Its steps are:
@@ -349,10 +353,11 @@ and publish only to host loopback. Never publish `3000:3000` without an address:
 that exposes the receiver on every host interface. Rootless Podman's
 `--userns=keep-id` keeps the database owned by the host user with its 0600/0700
 modes; Docker uses `--user "$(id -u):$(id -g)"` instead. On SELinux hosts, the
-shared `:z` label lets the service and the script's snapshot containers use the
+shared `:z` label lets the service and the script's own containers use the
 same database directory.
 
-Provisioning runs as a one-off container that mounts the configuration's
+For a receiver deployed with the script, use `scripts/receiver enroll`. By hand,
+provisioning runs as a one-off container that mounts the configuration's
 directory read-write, because it writes the enrollment outputs beside the
 configuration and issues the code in the live database. Append the current
 installation ID for a replacement, as above:
@@ -382,10 +387,10 @@ cannot be enabled or disabled: the `[Install]` section enables startup at each
 1. Connect the phone to the owner's Tailscale account and open Phone Relay. Until
    its first sync the app guides you through these steps in place of the home
    screen. There is no sign-in: the phone takes the owner ID and the receiver's
-   `https://host.tailnet.ts.net` address from the enrollment code. Scan the operator
-   PNG, grant camera access, check that the address shown is your receiver's, and
-   explicitly approve while unlocked. That check is what stops someone else's code.
-   No image is saved.
+   `https://host.tailnet.ts.net` address from the enrollment code. Scan the code
+   (`scripts/receiver enroll` shows it for a deployed receiver), grant camera access,
+   check that the address shown is your receiver's, and explicitly approve while
+   unlocked. That check is what stops someone else's code. No image is saved.
 2. Open the dashboard on that same private origin from a device signed in to the
    owner's Tailscale account, and choose
    **Pair this browser**. The app shows the address. Scan the QR in Phone Relay and approve the displayed

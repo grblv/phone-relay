@@ -139,6 +139,30 @@ class PushTextScreenTest {
     }
 
     @Test
+    fun aTextDismissedInABrowserLeavesTheChatWhileTheProblemShownStaysTheSame() {
+        val runtime = MirroringRuntime.get(context)
+        runBlocking { platform.pushText("Buy milk", null) }
+        val later = System.currentTimeMillis() + 3_600_000
+        platform.retryState = MirroringRetryState(failures = 3, notBefore = later, failure = "Synthetic failure")
+
+        fun sync() {
+            runtime.changed()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            settle()
+        }
+        val screen = open()
+        sync()
+        val problem = runtime.mirror.status.value
+        assertEquals(MirroringReadiness.FAILED, problem.readiness)
+        assertEquals(1, screen.rows.childCount)
+
+        runBlocking { platform.removePushedText(platform.pushedTexts().single().id) }
+        sync()
+        assertEquals(problem, runtime.mirror.status.value)
+        assertEquals(0, screen.rows.childCount)
+    }
+
+    @Test
     fun theFieldTakesNoTypingWhileItsTextIsPushed() {
         val screen = open()
         screen.field.setText("hello")

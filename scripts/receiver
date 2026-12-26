@@ -5,6 +5,7 @@
 #
 #   scripts/receiver install  [--dry-run]
 #   scripts/receiver deploy   [--dry-run] [--yes]
+#   scripts/receiver enroll   [--dry-run] [--yes]
 #   scripts/receiver status
 #   scripts/receiver rollback [--dry-run] [--yes]
 #   scripts/receiver prune    [--keep N] [--dry-run] [--yes]
@@ -28,7 +29,7 @@ die() {
 }
 
 usage() {
-  sed -n '6,10p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '6,11p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -183,13 +184,8 @@ Host prepared. Next steps, each a separate owner-approved action:
      deploy checks:
        ssh -t $RECEIVER_SSH 'sudo tailscale serve --bg http://127.0.0.1:$RECEIVER_PORT'
   2. scripts/receiver deploy
-  3. Issue a phone enrollment code (writes enrollment-code.json/.png beside the
-     configuration; never print or share them):
-       ssh -t $RECEIVER_SSH 'podman run --rm --read-only --cap-drop=all \\
-         --security-opt no-new-privileges --userns=keep-id \\
-         -v $RECEIVER_DATA_DIR:/config:z -v $RECEIVER_DATA_DIR/state:/data:z \\
-         --entrypoint node localhost/$image_name:<tag> \\
-         /app/provision.mjs /config/container-config.json'
+  3. Install the app, then show the phone an enrollment code:
+       scripts/receiver enroll
 EOF
 }
 
@@ -308,6 +304,35 @@ $(grep -E '^(interruption_ms|check|main|service|== )' <<<"$switch_output" | sed 
 EVIDENCE
 }
 
+cmd_enroll() {
+  load_settings
+  local pre tag snap png replace=()
+  pre=$(remote preflight)
+  guard_host "$pre"
+  tag=$(tag_field current_tag "$pre")
+  [[ -n $tag ]] || die "no receiver on the host yet; run deploy"
+  snap=$(snapshot "$tag")
+  [[ -n $snap ]] || die "cannot read the receiver's database"
+  if [[ $snap == *'"phone":{'* ]]; then
+    echo "A phone is already enrolled. Approving the new code in Phone Relay replaces it and removes its paired browsers."
+    replace=(--replace)
+  else
+    echo "No phone is enrolled."
+  fi
+  [[ $dry_run == 1 ]] && return 0
+  ((${#replace[@]} == 0)) || confirm "Issue a code that can replace it?"
+  work=$(mktemp -d "${TMPDIR:-/var/tmp}/phone-relay-enroll.XXXXXX")
+  trap 'rm -rf "$work"' EXIT
+  png=$work/enrollment-code.png
+  remote enroll "$tag" "${replace[@]}" >"$png"
+  # An Enter pressed while the code was being issued must not delete it.
+  while read -r -t 0 && read -r; do :; done
+  echo "Scan the code in Phone Relay within ten minutes, then press Enter here to delete it: $png"
+  xdg-open "$png" & # some viewers keep it running until they close
+  # Without input to wait for, keep the image as long as the code lasts.
+  read -r || sleep 600
+}
+
 cmd_status() {
   load_settings
   local out current
@@ -385,7 +410,7 @@ while (($#)); do
   shift
 done
 case $command in
-install | deploy | status | rollback | prune) "cmd_$command" ;;
+install | deploy | enroll | status | rollback | prune) "cmd_$command" ;;
 -h | --help | help) usage ;;
 *) die "unknown command: $command" ;;
 esac

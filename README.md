@@ -70,9 +70,16 @@ Sign the phone, the Linux machine and your computers in to the same Tailscale ac
    adb install -r app/build/outputs/apk/debug/app-debug.apk
    ```
 
-4. **Open Phone Relay** and follow its five steps: scan the enrollment code from your
-   receiver, pair a browser, choose your apps, allow notification access and wait for the
-   first sync. Your notifications then appear in the dashboard.
+4. **Show the enrollment code** on your computer. Run this from the repository's folder;
+   the code lasts ten minutes:
+
+   ```bash
+   scripts/receiver enroll
+   ```
+
+5. **Open Phone Relay** and follow its five steps: scan the enrollment code, pair a
+   browser, choose your apps, allow notification access and wait for the first sync. Your
+   notifications then appear in the dashboard.
 
 If you leave partway, the app continues where you stopped.
 [Android and dashboard setup](src/tailnet/README.md#android-and-dashboard-setup) covers
@@ -128,7 +135,8 @@ browser; to use Phone Relay again, set the phone up again.
   Relay**, then **Allow restricted settings** in the overflow menu.
 - **Send test notification**, in **Settings**, shows how far a notification gets.
 
-Reinstalling the app or clearing its data means setting the phone up again.
+Reinstalling the app or clearing its data means setting the phone up again, with a new code
+from `scripts/receiver enroll`.
 
 ### Show sensitive notifications
 

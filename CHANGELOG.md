@@ -2,7 +2,19 @@
 
 ## Unreleased
 
+### 📱 App
+
+#### 🐛 Bug fixes
+
+- The status no longer flickers from **Synced** to **Syncing…** and back when you open the app, and
+  a problem stays in view while the app tries again by itself.
+- A phone the receiver no longer recognizes gets one notification about it, not one a day.
+
 ### 🖥️ Receiver and dashboard
+
+#### ✨ Features
+
+- `scripts/receiver enroll` shows the enrollment code on your computer, and deletes it afterwards.
 
 #### 🐛 Bug fixes
 
