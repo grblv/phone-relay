@@ -45,6 +45,12 @@ A mirrored notification or pushed text from the phone that the dashboard shows t
 A listed item the owner dismissed in a paired browser, which the phone then removes, so no browser lists it: a notification as a swipe would, a pushed text from the phone's list. A dismissal applies only to the content the owner saw: an item the phone has since published anew is not dismissed, and nothing restores one.
 _Avoid_: Cleared, deleted, seen, hidden
 
+### Browser requests
+
+**Browser request**:
+Something a paired browser leaves for the phone to act on: a pushed text to the phone, a dismissal or a mute. It waits at the receiver until the phone has dealt with it, for at most 24 hours.
+_Avoid_: Phone command, message, waiting text
+
 ### Distribution
 
 **App release**:

@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
-import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,19 +24,15 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** One process-local runner coalesces source events; source plaintext is never queued on disk. */
 class MirroringRuntime private constructor(private val context: Context) {
     val platform = AndroidMirroringPlatform(context.applicationContext)
-    val mirror = NotificationMirroring(platform)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var running = false
     private var dirty = false
     private val mutableInventoryVersion = MutableStateFlow(0L)
     val inventoryVersion: StateFlow<Long> = mutableInventoryVersion
-    private var watchingTexts: Job? = null
+    private var watching: Job? = null
 
     /** A pass while the wait pauses after a failure, which ends the pause: a delay doesn't count while the phone sleeps. */
     private val passedWhilePaused = Channel<Unit>(Channel.CONFLATED)
-
-    /** A sync the receiver accepted while a request waits there. */
-    private val synced = Channel<Unit>(Channel.CONFLATED)
     private val mutableReceivedTextVersion = MutableStateFlow(0L)
 
     /** Advances when a text arrives, and after each sync: a text may be gone by then while the status stays the same. */
@@ -47,6 +42,15 @@ class MirroringRuntime private constructor(private val context: Context) {
 
     /** Advances when a browser mutes an app. */
     val muteVersion: StateFlow<Long> = mutableMuteVersion
+
+    private val browserRequests: BrowserRequests =
+        BrowserRequests(
+            carriedOutMutes(context),
+            newPorts = { platform.browserRequestPorts { mutableReceivedTextVersion.update { it + 1 } } },
+            turnOff = ::mute,
+            sync = ::syncWithoutWaiting,
+        )
+    val mirror: NotificationMirroring = NotificationMirroring(platform, browserRequests::syncStarted, browserRequests::syncAccepted)
 
     init {
         MirroringRecoveryWorker.scheduleRenewal(context)
@@ -91,9 +95,9 @@ class MirroringRuntime private constructor(private val context: Context) {
                 ) {
                     if (!platform.syncOnlyWhileUnlocked) return
                     if (intent.action == Intent.ACTION_SCREEN_OFF) {
-                        watchingTexts?.cancel()
+                        watching?.cancel()
                     } else if (platform.waitsForBrowsers()) {
-                        collectTexts()
+                        collectRequests()
                     }
                 }
             },
@@ -138,7 +142,7 @@ class MirroringRuntime private constructor(private val context: Context) {
                     delay(300)
                     dirty = false
                     mirror.sourceChanged()
-                    collectTexts()
+                    collectRequests()
                     withContext(Dispatchers.IO) {
                         if (AndroidPhoneSecurityReset.get(context).refresh() != PhoneResetStatus.NONE) PhoneResetWorker.enqueue(context)
                     }
@@ -153,42 +157,28 @@ class MirroringRuntime private constructor(private val context: Context) {
         withContext(Dispatchers.Main.immediate) {
             if (platform.enabled && !platform.listenerConnected()) platform.requestListener()
             mirror.sourceChanged()
-            collectTexts()
+            collectRequests()
         }
 
     /** Follows each sync, as a phone that can't sync can't collect either. An unlock syncs, so it starts the waiting. */
-    private fun collectTexts() {
+    private fun collectRequests() {
         mutableReceivedTextVersion.update { it + 1 }
-        if (watchingTexts?.isActive == true) {
+        if (watching?.isActive == true) {
             passedWhilePaused.trySend(Unit)
-            if (mirror.status.value.readiness == MirroringReadiness.SYNCED) synced.trySend(Unit)
             return
         }
-        if (!platform.collectsTexts()) return
-        watchingTexts =
+        if (!platform.collectsRequests()) return
+        watching =
             scope.launch {
-                watchTexts(
+                browserRequests.watch(
                     inUse = platform::waitsForBrowsers,
                     pause = { millis ->
                         passedWhilePaused.tryReceive()
                         delay(minOf(millis, 3_000))
                         withTimeoutOrNull(millis - 3_000) { passedWhilePaused.receive() }
                     },
-                    synced = synced,
-                    elapsed = SystemClock::elapsedRealtime,
-                ) { after ->
-                    val collected =
-                        try {
-                            platform.collectTexts(after, changed = ::syncWithoutWaiting, mute = ::mute) {
-                                mutableReceivedTextVersion.update { it + 1 }
-                            }
-                        } catch (exception: Exception) {
-                            if (exception !is CancellationException) mirror.receiverAnswered(false)
-                            throw exception
-                        }
-                    if (mirror.receiverAnswered(true)) changed()
-                    collected
-                }
+                    collected = { failure -> if (mirror.receiverAnswered(failure == null)) changed() },
+                )
             }
     }
 

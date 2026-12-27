@@ -1142,6 +1142,36 @@ class NotificationMirroringTest {
             assertEquals(setOf("text"), platform.syncedTexts)
         }
 
+    @Test
+    fun aSyncIsReportedBeforeItReadsTheNotificationsAndOnceItIsAcceptedButACleanupIsNot() =
+        runBlocking {
+            val platform = Platform()
+            val reports = mutableListOf<String>()
+            val mirror =
+                NotificationMirroring(
+                    platform,
+                    syncStarted = { reports.add("started with ${platform.observations} read, ${platform.states.size} accepted") },
+                    syncAccepted = { reports.add("accepted with ${platform.observations} read, ${platform.states.size} accepted") },
+                )
+            mirror.settingsChanged(true)
+            mirror.sourceChanged()
+            assertEquals(listOf("started with 0 read, 0 accepted", "accepted with 1 read, 1 accepted"), reports)
+
+            reports.clear()
+            platform.failure = java.io.IOException("Synthetic receiver unavailable")
+            mirror.observationChanged()
+            mirror.sourceChanged()
+            assertEquals(listOf("started with 1 read, 1 accepted"), reports)
+
+            reports.clear()
+            platform.failure = null
+            platform.time += 30_000
+            mirror.settingsChanged(false)
+            mirror.sourceChanged()
+            assertEquals(listOf("synced", "stopped"), platform.states)
+            assertEquals(emptyList<String>(), reports)
+        }
+
     private class Platform : MirroringPlatform {
         var texts = emptyList<PushedText>()
         var syncedTexts: Set<String>? = null

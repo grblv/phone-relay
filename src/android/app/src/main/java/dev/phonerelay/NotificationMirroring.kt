@@ -234,8 +234,15 @@ private val SYNC_RESULTS =
 /** The results and waits that a new sync answers again. */
 private val ANSWERED_BY_SYNC = SYNC_RESULTS + setOf(MirroringReadiness.UNLOCK_REQUIRED, MirroringReadiness.AWAITING_LISTENER)
 
-/** Current-state observation and truthful acknowledgement behind one native seam. */
-class NotificationMirroring(private val platform: MirroringPlatform) {
+/**
+ * Current-state observation and truthful acknowledgement behind one native seam. A sync runs [syncStarted] before it reads
+ * the notifications, and [syncAccepted] once the receiver has them.
+ */
+class NotificationMirroring(
+    private val platform: MirroringPlatform,
+    private val syncStarted: () -> Unit = {},
+    private val syncAccepted: () -> Unit = {},
+) {
     /** Why mirroring does not run while the switch is not on. */
     private val notRunning get() = if (platform.undecided) MirroringReadiness.PAIRING_REQUIRED else MirroringReadiness.STOPPED
     private val mutableStatus = MutableStateFlow(MirroringStatus(if (platform.enabled) MirroringReadiness.AWAITING_SYNC else notRunning))
@@ -517,6 +524,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
                 }
                 if (current != generation || !platform.enabled || !platform.resetFinished()) return@withLock
                 platform.cleanup = null
+                syncStarted()
                 val observation = platform.activeNotifications(MirroringFilter(platform.excludedPackages, platform.skipSilentNotifications))
                 val texts = platform.pushedTexts()
                 // Pushed texts keep their place; the oldest notifications make room.
@@ -554,6 +562,7 @@ class NotificationMirroring(private val platform: MirroringPlatform) {
                     platform.publish(sources, "synced", observation.omitted + maxOf(0, observation.records.size - room), pairing) {
                         current == generation
                     }
+                syncAccepted()
                 platform.pushedTextsSynced(texts.map { it.id }.toSet())
                 if (current == generation && platform.resetFinished()) {
                     platform.retryState = MirroringRetryState()

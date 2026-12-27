@@ -24,12 +24,7 @@ import com.nimbusds.jose.crypto.ECDSAVerifier
 import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.ECKey
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -46,7 +41,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowSystemClock
-import java.io.File
 import java.io.IOException
 import java.time.Duration
 import javax.crypto.Mac
@@ -64,6 +58,10 @@ class SnapshotPublicationTest {
     private val browser = ECKeyGenerator(Curve.P_256).keyID("first").generate()
     private val receiver = PublicationReceiver(phone, browser)
     private lateinit var platform: AndroidMirroringPlatform
+    private lateinit var browserRequests: BrowserRequests
+
+    /** How many syncs [browserRequests] asked for. */
+    private var asked = 0
     private val notification = MirroringSource("record", "Synthetic", "Title", "Private body", 1)
 
     @Before
@@ -316,12 +314,13 @@ class SnapshotPublicationTest {
         shadowOf(platform.listener!!).addActiveNotification(posted)
     }
 
-    /** A dismissal the paired browser left at the receiver, sealed with the key this phone gave it. */
+    /** A dismissal of the [record] the paired browser last saw, left at the receiver and sealed with the key this phone gave it. */
     private fun leaveDismissal(
         record: String,
         revision: Long,
     ) {
-        val jwe = sealed("dismissal", "dismissal") { put("record", record).put("revision", revision) }
+        val seen = receiver.snapshots.flatMap { records(it) }.last { it.getString("id") == record }.getString("hash")
+        val jwe = sealed("dismissal", "dismissal") { put("record", record).put("revision", revision).put("hash", seen) }
         receiver.dismissals["dismissal"] =
             JSONObject().put("id", "dismissal").put("browserId", "first").put("record", record).put("revision", revision).put("jwe", jwe)
     }
@@ -350,17 +349,42 @@ class SnapshotPublicationTest {
     private fun leaveMute(
         packageName: String = context.packageName,
         id: String = "mute",
-        sentAt: Long = System.currentTimeMillis(),
     ) {
-        val jwe = sealed("mute", id) { put("appId", appId(packageName)).put("sentAt", sentAt) }
+        val jwe = sealed("mute", id) { put("appId", appId(packageName)) }
         receiver.mutes[id] = JSONObject().put("id", id).put("browserId", "first").put("jwe", jwe)
     }
 
-    /** Collects as the runtime does, and returns how often that asked for a sync. */
-    private fun collect(mirror: NotificationMirroring): Int {
-        var asked = 0
-        runBlocking { platform.collectTexts(null, changed = { asked++ }, mute = { mirror.setAppSelected(it, false) }) {} }
-        return asked
+    /** Mirroring with [browserRequests], connected as the runtime does it. */
+    private fun mirroring(): NotificationMirroring {
+        lateinit var mirror: NotificationMirroring
+        browserRequests =
+            BrowserRequests(
+                carriedOutMutes(context),
+                newPorts = { platform.browserRequestPorts {} },
+                turnOff = { mirror.setAppSelected(it, false) },
+                sync = { asked++ },
+            )
+        mirror = NotificationMirroring(platform, browserRequests::syncStarted, browserRequests::syncAccepted)
+        return mirror
+    }
+
+    /** Starts the app again: what it kept only in memory is gone. */
+    private fun restart(): NotificationMirroring {
+        val listener = platform.listener
+        platform = AndroidMirroringPlatform(context).also { it.listener = listener }
+        return mirroring()
+    }
+
+    private fun collect() = browserRequests.collectOnce()
+
+    /** Leaves a dismissal of [record], which was synced at [revision], and collects it. True once it is settled. */
+    private fun dismiss(
+        record: String,
+        revision: Long = 8,
+    ): Boolean {
+        leaveDismissal(record, revision)
+        collect()
+        return receiver.dismissals.isEmpty()
     }
 
     private fun titles() = platform.listener!!.activeNotifications.map { it.notification.extras.getString("android.title") }
@@ -369,9 +393,11 @@ class SnapshotPublicationTest {
     private fun sync(mirror: NotificationMirroring): List<String> {
         runBlocking { mirror.sourceChanged() }
         assertEquals(MirroringReadiness.SYNCED, mirror.status.value.readiness)
-        val records = verified(receiver.snapshots.last()).getJSONArray("records")
-        return (0 until records.length()).map { records.getJSONObject(it).getString("id") }
+        return records(receiver.snapshots.last()).map { it.getString("id") }
     }
+
+    private fun records(snapshot: String): List<JSONObject> =
+        verified(snapshot).getJSONArray("records").let { records -> (0 until records.length()).map(records::getJSONObject) }
 
     /** Makes the posted notification [id] throw when its title is read, as one holding its app's own classes can. */
     private fun makeUnreadable(id: Int) =
@@ -407,13 +433,13 @@ class SnapshotPublicationTest {
     fun aDismissalOfANotificationThatCanNoLongerBeReadWaitsForTheSyncThatLeavesItOut() {
         platform.enabled = true
         post(1) { setContentTitle("Ana") }
-        val mirror = NotificationMirroring(platform)
+        val mirror = mirroring()
         val record = sync(mirror).single()
         makeUnreadable(1)
-        assertFalse(platform.dismiss(record, 8, null) {})
+        assertFalse(dismiss(record))
         assertEquals(1, platform.listener!!.activeNotifications.size)
         assertEquals(emptyList<String>(), sync(mirror))
-        assertTrue(platform.dismiss(record, 8, null) {})
+        assertTrue(dismiss(record))
     }
 
     @Test
@@ -421,34 +447,19 @@ class SnapshotPublicationTest {
     fun aDismissalCancelsTheNotificationAtTheSyncedRevisionAndIsDoneOnceTheNextSyncDropsIt() {
         platform.enabled = true
         post(1) { setContentTitle("Ana").setContentText("Lunch?") }
-        val mirror = NotificationMirroring(platform)
+        val mirror = mirroring()
         val record = sync(mirror).single()
-        var changed = 0
         // The owner saw an older revision.
-        assertTrue(platform.dismiss(record, 7, null) { changed++ })
+        assertTrue(dismiss(record, revision = 7))
         assertEquals(1, platform.listener!!.activeNotifications.size)
-        assertFalse(platform.dismiss(record, 8, null) { changed++ })
+        assertFalse(dismiss(record))
         assertEquals(0, platform.listener!!.activeNotifications.size)
-        assertEquals(1, changed)
+        assertEquals(1, asked)
         // Not done, and not cancelled again, until a sync drops the record.
-        assertFalse(platform.dismiss(record, 8, null) { changed++ })
-        assertEquals(1, changed)
+        assertFalse(dismiss(record))
+        assertEquals(1, asked)
         assertEquals(emptyList<String>(), sync(mirror))
-        assertTrue(platform.dismiss(record, 8, null) { changed++ })
-    }
-
-    @Test
-    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
-    fun aDismissalOfAnotherRecordAtTheSameRevisionIsDoneWithoutCancellingAnything() {
-        platform.enabled = true
-        post(1) { setContentTitle("Ana") }
-        val mirror = NotificationMirroring(platform)
-        val record = sync(mirror).single()
-        assertTrue(platform.dismiss(record, 8, "0".repeat(64)) {})
-        assertEquals(listOf("Ana"), titles())
-        val signed = verified(receiver.snapshots.last()).getJSONArray("records").getJSONObject(0).getString("hash")
-        assertFalse(platform.dismiss(record, 8, signed) {})
-        assertEquals(emptyList<String>(), titles())
+        assertTrue(dismiss(record))
     }
 
     @Test
@@ -456,16 +467,15 @@ class SnapshotPublicationTest {
     fun aNotificationThatChangedSinceTheLastSyncSurvivesADismissalOfWhatTheOwnerSaw() {
         platform.enabled = true
         post(1) { setContentTitle("Ana").setContentText("Lunch?") }
-        val mirror = NotificationMirroring(platform)
+        val mirror = mirroring()
         val record = sync(mirror).single()
         post(1) { setContentTitle("Ana").setContentText("Are you there?") }
-        var changed = 0
-        assertFalse(platform.dismiss(record, 8, null) { changed++ })
+        assertFalse(dismiss(record))
         assertEquals(listOf("Ana"), titles())
         // The sync that lists its new content is wanted, and settles the dismissal.
-        assertEquals(1, changed)
+        assertEquals(1, asked)
         assertEquals(listOf(record), sync(mirror))
-        assertTrue(platform.dismiss(record, 8, null) { changed++ })
+        assertTrue(dismiss(record))
         assertEquals(listOf("Ana"), titles())
     }
 
@@ -474,14 +484,14 @@ class SnapshotPublicationTest {
     fun aDismissalWaitsForADisconnectedListenerHoweverLongThatTakes() {
         platform.enabled = true
         post(1) { setContentTitle("Ana") }
-        val record = sync(NotificationMirroring(platform)).single()
+        val record = sync(mirroring()).single()
         val listener = platform.listener
         platform.listener = null
-        assertFalse(platform.dismiss(record, 8, null) {})
+        assertFalse(dismiss(record))
         ShadowSystemClock.advanceBy(Duration.ofMinutes(5))
-        assertFalse(platform.dismiss(record, 8, null) {})
+        assertFalse(dismiss(record))
         platform.listener = listener
-        assertFalse(platform.dismiss(record, 8, null) {})
+        assertFalse(dismiss(record))
         assertEquals(emptyList<String>(), titles())
     }
 
@@ -490,38 +500,15 @@ class SnapshotPublicationTest {
     fun aRestartedAppAppliesADismissalBeforeItsFirstSync() {
         platform.enabled = true
         post(1) { setContentTitle("Ana") }
-        val record = sync(NotificationMirroring(platform)).single()
-        val listener = platform.listener
-        platform = AndroidMirroringPlatform(context)
-        platform.listener = listener
+        val record = sync(mirroring()).single()
+        val mirror = restart()
         leaveDismissal(record, 8)
-        runBlocking { platform.collectTexts(null, mute = {}) {} }
+        collect()
         assertEquals(emptyList<String>(), titles())
         assertEquals(setOf("dismissal"), receiver.dismissals.keys)
-        sync(NotificationMirroring(platform))
-        runBlocking { platform.collectTexts(null, mute = {}) {} }
+        sync(mirror)
+        collect()
         assertEquals(emptySet<String>(), receiver.dismissals.keys)
-    }
-
-    @Test
-    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
-    fun aNotificationPostedAgainUnchangedEndsItsDismissalAndCanBeDismissedAgain() {
-        platform.enabled = true
-        post(1) { setContentTitle("Ana").setWhen(1_000) }
-        val mirror = NotificationMirroring(platform)
-        val record = sync(mirror).single()
-        assertFalse(platform.dismiss(record, 8, null) {})
-        assertEquals(emptyList<String>(), titles())
-        post(1) { setContentTitle("Ana").setWhen(1_000) }
-        // Without a sync since, nobody knows yet whether the record went.
-        ShadowSystemClock.advanceBy(Duration.ofMinutes(5))
-        assertFalse(platform.dismiss(record, 8, null) {})
-        assertEquals(listOf(record), sync(mirror))
-        assertTrue(platform.dismiss(record, 8, null) {})
-        assertEquals(listOf("Ana"), titles())
-        // The owner's next attempt cancels it again.
-        assertFalse(platform.dismiss(record, 8, null) {})
-        assertEquals(emptyList<String>(), titles())
     }
 
     @Test
@@ -529,17 +516,17 @@ class SnapshotPublicationTest {
     fun theProcessorStaysAwakeUntilTheSyncADismissalStartedIsReflected() {
         platform.enabled = true
         post(1) { setContentTitle("Ana") }
-        val mirror = NotificationMirroring(platform)
+        val mirror = mirroring()
         val record = sync(mirror).single()
         leaveDismissal(record, 8)
-        runBlocking { platform.collectTexts(null, mute = {}) {} }
+        collect()
         val lock = ShadowPowerManager.getLatestWakeLock()!!
         assertTrue(lock.isHeld)
         // Another listing handled before that sync doesn't end it.
-        runBlocking { platform.collectTexts(null, mute = {}) {} }
+        collect()
         assertTrue(lock.isHeld)
         sync(mirror)
-        runBlocking { platform.collectTexts(null, mute = {}) {} }
+        collect()
         assertEquals(emptySet<String>(), receiver.dismissals.keys)
         assertFalse(lock.isHeld)
     }
@@ -621,8 +608,8 @@ class SnapshotPublicationTest {
         post(1) { setContentTitle("Ana").setGroup("chats").setWhen(2_000) }
         post(2) { setContentTitle("1 new message").setGroup("chats").setGroupSummary(true).setWhen(1_000) }
         post(3) { setContentTitle("Ben").setGroup("other").setWhen(500) }
-        val records = sync(NotificationMirroring(platform))
-        assertFalse(platform.dismiss(records.first(), 8, null) {})
+        val records = sync(mirroring())
+        assertFalse(dismiss(records.first()))
         assertEquals(listOf("Ben"), titles())
     }
 
@@ -630,8 +617,8 @@ class SnapshotPublicationTest {
     fun aDismissedPushedTextLeavesThePhonesList() {
         platform.enabled = true
         platform.pushText("Buy milk")
-        val record = sync(NotificationMirroring(platform)).single()
-        assertFalse(platform.dismiss(record, 8, null) {})
+        val record = sync(mirroring()).single()
+        assertFalse(dismiss(record))
         assertEquals(emptyList<PushedText>(), runBlocking { platform.pushedTexts() })
     }
 
@@ -641,10 +628,11 @@ class SnapshotPublicationTest {
         platform.enabled = true
         post(1) { setContentTitle("Ana") }
         post(2) { setContentTitle("Song").setOngoing(true) }
-        val mirror = NotificationMirroring(platform)
+        val mirror = mirroring()
         assertEquals(2, sync(mirror).size)
         leaveMute()
-        assertEquals(1, collect(mirror))
+        collect()
+        assertEquals(1, asked)
         assertEquals(setOf(context.packageName), platform.excludedPackages)
         // Saved, not only in memory, before the receiver forgets the mute.
         assertEquals(setOf(context.packageName), AndroidMirroringPlatform(context).excludedPackages)
@@ -654,13 +642,15 @@ class SnapshotPublicationTest {
 
         receiver.onSnapshot = { throw IOException("Synthetic offline receiver") }
         runBlocking { mirror.sourceChanged() }
-        assertEquals(0, collect(mirror))
+        collect()
+        assertEquals(1, asked)
         assertEquals(setOf("mute"), receiver.mutes.keys)
 
         receiver.onSnapshot = {}
         mirror.syncNow()
         assertEquals(emptyList<String>(), sync(mirror))
-        assertEquals(0, collect(mirror))
+        collect()
+        assertEquals(1, asked)
         assertEquals(emptySet<String>(), receiver.mutes.keys)
         assertFalse(lock.isHeld)
         // The phone itself still shows them.
@@ -668,151 +658,20 @@ class SnapshotPublicationTest {
     }
 
     @Test
-    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
-    fun anAppTurnedOnAgainStaysOnThoughItsMuteStillWaits() {
-        platform.enabled = true
-        post(1) { setContentTitle("Ana") }
-        val mirror = NotificationMirroring(platform)
-        val record = sync(mirror).single()
-        leaveMute()
-        collect(mirror)
-        mirror.setAppSelected(context.packageName, true)
-        assertEquals(0, collect(mirror))
-        assertEquals(emptySet<String>(), platform.excludedPackages)
-        assertEquals(setOf("mute"), receiver.mutes.keys)
-        assertEquals(listOf(record), sync(mirror))
-        collect(mirror)
-        assertEquals(emptySet<String>(), receiver.mutes.keys)
-
-        // The acknowledgement was lost, so the receiver lists it again.
-        leaveMute()
-        assertEquals(0, collect(mirror))
-        assertEquals(emptySet<String>(), platform.excludedPackages)
-        assertEquals(emptySet<String>(), receiver.mutes.keys)
-        // Muting it anew works.
-        leaveMute(id = "another")
-        collect(mirror)
-        assertEquals(setOf(context.packageName), platform.excludedPackages)
-    }
-
-    private val remembered get() = carriedOutMutes(context)
-
-    /** Starts the app again: what it kept only in memory is gone. */
-    private fun restart(): NotificationMirroring {
-        val listener = platform.listener
-        platform = AndroidMirroringPlatform(context).also { it.listener = listener }
-        return NotificationMirroring(platform)
-    }
-
-    @Test
-    fun anAppTurnedOnAgainStaysOnAfterARestartThoughItsMuteStillWaits() {
-        platform.enabled = true
-        var mirror = NotificationMirroring(platform)
-        sync(mirror)
-        leaveMute()
-        collect(mirror)
-        mirror.setAppSelected(context.packageName, true)
-
-        mirror = restart()
-        // The receiver may not have a sync from after the mute yet, so it still waits for one.
-        assertEquals(1, collect(mirror))
-        assertEquals(emptySet<String>(), platform.excludedPackages)
-        assertEquals(setOf("mute"), receiver.mutes.keys)
-        sync(mirror)
-        collect(mirror)
-        assertEquals(emptySet<String>(), receiver.mutes.keys)
-    }
-
-    @Test
-    fun aMuteLeftAgainAfterMirroringWasOffAndTheAppRestartedDoesNotTurnTheAppOffAgain() {
-        platform.enabled = true
-        var mirror = NotificationMirroring(platform)
-        sync(mirror)
-        leaveMute()
-        collect(mirror)
-        sync(mirror)
-        collect(mirror)
-        assertEquals(emptySet<String>(), receiver.mutes.keys)
-        mirror.setAppSelected(context.packageName, true)
-        platform.enabled = false
-        mirror = restart()
-        platform.enabled = true
-
-        leaveMute()
-        collect(mirror)
-        assertEquals(emptySet<String>(), platform.excludedPackages)
-        // Muting it anew works.
-        leaveMute(id = "another")
-        collect(mirror)
-        assertEquals(setOf(context.packageName), platform.excludedPackages)
-    }
-
-    @Test
-    fun aCarriedOutMuteIsRememberedUntilADayAfterItWasSentWhichIsWhenThePhoneRefusesIt() {
-        platform.enabled = true
-        val mirror = NotificationMirroring(platform)
-        sync(mirror)
-        val now = System.currentTimeMillis()
-        val (dayOld, recent) = listOf(24L, 23L).map { now - Duration.ofHours(it).toMillis() }
-        remembered.edit().putLong("day-old", dayOld).putLong("recent", recent).commit()
-
-        // The phone's clock is behind the receiver's, so it accepts this one for longer than a day.
-        val ahead = now + Duration.ofHours(20).toMillis()
-        leaveMute(sentAt = ahead)
-        collect(mirror)
-        assertEquals(mapOf("recent" to recent, "mute" to ahead), remembered.all)
-    }
-
-    @Test
-    fun aMuteThatCouldNotBeRememberedIsSavedAtTheNextTryAndNotCarriedOutTwice() {
-        platform.enabled = true
-        val mirror = NotificationMirroring(platform)
-        sync(mirror)
-        val saved = File(context.dataDir, "shared_prefs/carried-out-mutes.xml")
-        // Stands in for a full disk: Android can't write a file where this folder is.
-        assertTrue(File(saved, "blocked").mkdirs())
-        val backup = File("$saved.bak").apply { writeText("") }
-        leaveMute()
-        assertThrows(IllegalStateException::class.java) { collect(mirror) }
-        assertEquals(setOf(context.packageName), platform.excludedPackages)
-        assertEquals(setOf("mute"), receiver.mutes.keys)
-
-        mirror.setAppSelected(context.packageName, true)
-        saved.deleteRecursively()
-        backup.delete()
-        collect(mirror)
-        assertEquals(emptySet<String>(), platform.excludedPackages)
-        assertTrue(saved.readText().contains("\"mute\""))
-    }
-
-    @Test
     fun disconnectingThePhoneForgetsTheMutesItCarriedOut() {
         platform.enabled = true
-        val mirror = NotificationMirroring(platform)
+        val mirror = mirroring()
         sync(mirror)
         leaveMute()
-        collect(mirror)
-        assertEquals(setOf("mute"), remembered.all.keys)
+        collect()
+        // Turning mirroring off keeps them: the receiver may list the mute again once it is back on.
+        platform.enabled = false
+        assertEquals(setOf("mute"), carriedOutMutes(context).all.keys)
         PhoneResetStore(context).run {
             begin { }
             finishLocal()
         }
-        assertEquals(emptySet<String>(), remembered.all.keys)
-    }
-
-    @Test
-    fun aMuteForAnAppThatIsNotInstalledChangesNothingAndIsAcknowledged() {
-        platform.enabled = true
-        val mirror = NotificationMirroring(platform)
-        sync(mirror)
-        leaveMute("com.example.gone")
-        // The receiver may still hold what the app showed before it was removed, so this waits for a sync too.
-        assertEquals(1, collect(mirror))
-        assertEquals(setOf("mute"), receiver.mutes.keys)
-        sync(mirror)
-        assertEquals(0, collect(mirror))
-        assertEquals(emptySet<String>(), platform.excludedPackages)
-        assertEquals(emptySet<String>(), receiver.mutes.keys)
+        assertEquals(emptySet<String>(), carriedOutMutes(context).all.keys)
     }
 
     @Test
@@ -820,13 +679,13 @@ class SnapshotPublicationTest {
         platform.enabled = true
         val apps = setOf("com.example.camera", "com.example.maps")
         apps.forEach { shadowOf(context.packageManager).installPackage(installed(it)) }
-        val mirror = NotificationMirroring(platform)
+        val mirror = mirroring()
         sync(mirror)
         apps.forEach { leaveMute(it, id = it.substringAfterLast('.')) }
-        collect(mirror)
+        collect()
         assertEquals(apps, platform.excludedPackages)
         sync(mirror)
-        collect(mirror)
+        collect()
         assertEquals(emptySet<String>(), receiver.mutes.keys)
     }
 
@@ -837,67 +696,18 @@ class SnapshotPublicationTest {
         }
 
     @Test
-    fun aMuteCutOffWhileItTurnsTheAppOffIsStillCarriedOutOnlyOnce() {
-        platform.enabled = true
-        val mirror = NotificationMirroring(platform)
-        sync(mirror)
-        var asked = 0
-        runBlocking {
-            lateinit var collecting: Job
-
-            suspend fun turnOff(packageName: String) =
-                withContext(Dispatchers.IO) {
-                    mirror.setAppSelected(packageName, false)
-                    // The screen turns off here, with Sync only while unlocked on.
-                    collecting.cancel()
-                }
-            collecting =
-                launch(start = CoroutineStart.LAZY) {
-                    platform.mute("mute", System.currentTimeMillis(), { context.packageName }, ::turnOff) { asked++ }
-                }
-            collecting.join()
-        }
-        assertEquals(setOf(context.packageName), platform.excludedPackages)
-        assertEquals(1, asked)
-        mirror.setAppSelected(context.packageName, true)
-        leaveMute()
-        collect(mirror)
-        assertEquals(emptySet<String>(), platform.excludedPackages)
-    }
-
-    @Test
     fun aMuteForAnAppThatIsAlreadyOffKeepsItOffAndIsAcknowledgedAfterTheNextSync() {
         platform.enabled = true
-        val mirror = NotificationMirroring(platform)
+        val mirror = mirroring()
         mirror.setAppSelected(context.packageName, false)
         sync(mirror)
         leaveMute()
-        assertEquals(1, collect(mirror))
+        collect()
+        assertEquals(1, asked)
         sync(mirror)
-        collect(mirror)
+        collect()
         assertEquals(setOf(context.packageName), platform.excludedPackages)
         assertEquals(emptySet<String>(), receiver.mutes.keys)
-    }
-
-    @Test
-    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
-    fun aSyncThatReadTheNotificationsBeforeAMuteDoesNotSettleIt() {
-        platform.enabled = true
-        post(1) { setContentTitle("Ana") }
-        val mirror = NotificationMirroring(platform)
-
-        fun mute() =
-            runBlocking {
-                platform.mute("mute", System.currentTimeMillis(), { context.packageName }, { mirror.setAppSelected(it, false) }) {}
-            }
-        // The receiver takes this snapshot, which still has the app's record.
-        receiver.onSnapshot = { assertFalse(mute()) }
-        runBlocking { mirror.sourceChanged() }
-        assertEquals(1, verified(receiver.snapshots.single()).getJSONArray("records").length())
-        receiver.onSnapshot = {}
-        assertFalse(mute())
-        assertEquals(emptyList<String>(), sync(mirror))
-        assertTrue(mute())
     }
 
     @Test
@@ -966,8 +776,9 @@ class SnapshotPublicationTest {
     @Test
     fun aListingFromTheReceiverKeepsTheProcessorAwakeOnlyWhileItIsHandled() {
         platform.enabled = true
+        mirroring()
         assertEquals(null, ShadowPowerManager.getLatestWakeLock())
-        assertEquals(Collected("v1"), runBlocking { platform.collectTexts(null, mute = {}) {} })
+        collect()
         val lock = ShadowPowerManager.getLatestWakeLock()!!
         assertEquals(1, shadowOf(lock).timesHeld)
         // Nothing to handle, as when a hold ends unchanged every 10 minutes.

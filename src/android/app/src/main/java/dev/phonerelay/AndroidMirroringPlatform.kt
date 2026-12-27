@@ -17,7 +17,6 @@ import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import com.nimbusds.jose.util.Base64URL
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -39,12 +38,6 @@ internal fun publicationAllowed(
     signsWhileLocked: () -> Boolean,
 ): Boolean = userUnlocked && (!deviceLocked || !syncOnlyWhileUnlocked && signsWhileLocked())
 
-/**
- * The mutes this phone carried out, by ID, with when their browser sent them. The receiver can list one again, and that
- * must not undo what the owner chose since, also after a restart or while mirroring was off.
- */
-internal fun carriedOutMutes(context: Context) = context.getSharedPreferences("carried-out-mutes", Context.MODE_PRIVATE)
-
 /** Android observation, Keystore and HTTPS are hidden from the screens. */
 class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform {
     private val settings = context.getSharedPreferences("notification-mirroring", Context.MODE_PRIVATE)
@@ -62,10 +55,6 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
     private val publicationLock = Any()
     private val appIcons = NotificationAppIcons(context.packageManager)
     private var publicationGeneration = 0L
-
-    /** How often this process has read the active notifications, and the read its last accepted sync published. */
-    private var observations = 0L
-    private var syncedObservation = 0L
 
     init {
         // Recover the crash window between durable intent and local deletion, before reading any retry content.
@@ -255,15 +244,15 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
 
     fun unlocked() = receivedTextNotifications.unlocked()
 
-    fun collectsTexts() = enabled && hasAccess() && storageAvailable()
+    fun collectsRequests() = enabled && hasAccess() && storageAvailable()
 
     /**
-     * Whether to keep a request waiting at the receiver for what browsers send: whenever the phone may sync, locked
+     * Whether to keep a held request at the receiver for what browsers send: whenever the phone may sync, locked
      * too, so a text, a dismissal or a mute doesn't wait for the next sync. With **Sync only while unlocked** on, only while
      * the screen is on and unlocked, since the screen goes off before the phone locks.
      */
     fun waitsForBrowsers() =
-        collectsTexts() &&
+        collectsRequests() &&
             (
                 !syncOnlyWhileUnlocked ||
                     context.getSystemService(PowerManager::class.java).isInteractive &&
@@ -274,56 +263,6 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
     private val handling by lazy {
         context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PhoneRelay:browsers")
             .apply { setReferenceCounted(false) }
-    }
-
-    /** Each record this process dismissed whose sync hasn't settled it yet, with [observations] at that time. */
-    private val dismissedAfter = mutableMapOf<String, Long>()
-
-    /** The mutes this process carried out or found carried out, by ID, each with [observations] at that time. */
-    private val mutedAfter = mutableMapOf<String, Long>()
-
-    private val carriedOutMutes = carriedOutMutes(context)
-
-    /** Also forgets the mutes so old that the phone refuses them anyway. */
-    private fun rememberMute(
-        id: String,
-        sentAt: Long,
-    ) {
-        val expired = System.currentTimeMillis() - ReceivedText.LIFETIME_MILLIS
-        val old = carriedOutMutes.all.filterValues { it as Long <= expired }.keys
-        check(carriedOutMutes.edit().apply { old.forEach(::remove) }.putLong(id, sentAt).commit())
-    }
-
-    /**
-     * Dismisses [record] if the snapshot last synced has it at [revision], with [hash] unless that is null, and it still
-     * shows what that snapshot says. The receiver chooses revisions, so only the hash proves what the owner saw.
-     * True once the dismissal is settled; until then a sync has to come first, and [changed] asks for it.
-     */
-    internal fun dismiss(
-        record: String,
-        revision: Long,
-        hash: String?,
-        changed: () -> Unit,
-    ): Boolean {
-        synchronized(publicationLock) {
-            val synced = runCatching { NotificationPublication.synced(checkpoints.read()) }.getOrNull()
-            if (synced != null) {
-                val shown = synced[record]?.takeIf { it.revision == revision && (hash == null || it.hash == hash) }
-                val dismissed = dismissedAfter[record]
-                // A sync since the dismissal still has the record when its app posted it again unchanged, or Android refused.
-                if (shown == null || dismissed != null && syncedObservation > dismissed) {
-                    dismissedAfter.remove(record)
-                    return true
-                }
-                if (dismissed != null) return false
-                val pushedText = PushedTexts(pushedTextStore).current().any { it.id == record }
-                if (pushedText) changePushedTexts { it.remove(record) }
-                if (pushedText || cancelNotification(record, shown)) dismissedAfter[record] = observations
-            }
-        }
-        // Outside the lock: the sync it starts takes the lock itself.
-        changed()
-        return false
     }
 
     /**
@@ -350,105 +289,72 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         return true
     }
 
-    /**
-     * Turns off the app that [installed] finds, if any, once for each mute [id]. True once a sync that began since has been
-     * accepted; [changed] asks for it.
-     */
-    internal suspend fun mute(
-        id: String,
-        sentAt: Long,
-        installed: () -> String?,
-        turnOff: suspend (packageName: String) -> Unit,
-        changed: () -> Unit,
-    ): Boolean {
-        synchronized(publicationLock) { mutedAfter[id]?.let { return syncedObservation > it } }
-        // A restart loses whether a sync since the mute was accepted, so one already carried out waits for the next.
-        val packageName = if (id in carriedOutMutes) null else installed()
-        // The screen turning off can cancel this. Cut off halfway, it would turn the app off a second time later.
-        withContext(NonCancellable) {
-            packageName?.let { turnOff(it) }
-            // Before the rest, so that the next collection tries a failed save again.
-            rememberMute(id, sentAt)
-            // Only now: a sync that read the notifications before may still hold the app's records.
-            synchronized(publicationLock) { mutedAfter[id] = observations }
-            changed()
-        }
-        return false
-    }
-
     /** The package name of every installed app, by the identity that browsers know it by. */
     private fun packagesByIdentity(): Map<String, String> {
         val identities = opaqueIdentities()
         return context.packageManager.getInstalledApplications(0).associate { identities("app:${it.packageName}") to it.packageName }
     }
 
-    /** Collects what browsers left at the receiver; [after] makes it wait there for the next change. */
-    suspend fun collectTexts(
-        after: String?,
-        changed: () -> Unit = {},
-        mute: suspend (packageName: String) -> Unit,
-        received: () -> Unit,
-    ): Collected =
-        withContext(Dispatchers.IO) {
-            check(collectsTexts())
-            val identities = PairingIdentityStore(context)
-            val enrolled = checkNotNull(EnrolledInstallation.of(identities.read())) { "Pair first" }
-            val installation = enrolled.installation
-            eraseOldTexts()
-            // A restarted app may collect before its first sync.
-            this@AndroidMirroringPlatform.enrolled = enrolled
-            try {
-                TextCollector(
-                    object : TextCollectionPorts {
-                        /** Read once for all mutes in a listing: the keystore computes each identity. */
-                        private val packages by lazy { packagesByIdentity() }
+    /**
+     * What one collection of browser requests works with, once old texts are erased. Throws when this phone can't collect.
+     * [received] runs after each text that arrives.
+     */
+    fun browserRequestPorts(received: () -> Unit): BrowserRequestPorts {
+        check(collectsRequests())
+        val identities = PairingIdentityStore(context)
+        val enrolled = checkNotNull(EnrolledInstallation.of(identities.read())) { "Pair first" }
+        val installation = enrolled.installation
+        eraseOldTexts()
+        // A restarted app may collect before its first sync.
+        this.enrolled = enrolled
+        return object : BrowserRequestPorts {
+            /** Read once for all mutes in a listing: the keystore computes each identity. */
+            private val packages by lazy { packagesByIdentity() }
 
-                        override fun installation() = enrolled
+            override fun installation() = enrolled
 
-                        override fun pairedBrowsers() = this@AndroidMirroringPlatform.pairedBrowsers().keys
+            override fun pairedBrowsers() = this@AndroidMirroringPlatform.pairedBrowsers().keys
 
-                        override fun textKey(browserId: String) = textKeyBytes(installation, browserId)
+            override fun textKey(browserId: String) = textKeyBytes(installation, browserId)
 
-                        override fun sign(command: JSONObject) = PairingProtocol.sign(command, identities.signingKey(installation))
+            override fun sign(command: JSONObject) = PairingProtocol.sign(command, identities.signingKey(installation))
 
-                        override fun knows(id: String) = ReceivedTexts(receivedTextStore).knows(id)
+            override fun knows(id: String) = ReceivedTexts(receivedTextStore).knows(id)
 
-                        override fun receive(text: ReceivedText) {
-                            // One lock with the save, so turning mirroring off can't erase the text before it shows.
-                            synchronized(publicationLock) {
-                                changeReceivedTexts { it.add(text) }
-                                // Read now: the request may have waited since before the browser got its name.
-                                receivedTextNotifications.show(text, this@AndroidMirroringPlatform.pairedBrowsers()[text.browserId])
-                            }
-                            received()
-                        }
-
-                        override fun dismiss(
-                            record: String,
-                            revision: Long,
-                            hash: String?,
-                        ) = this@AndroidMirroringPlatform.dismiss(record, revision, hash, changed)
-
-                        override suspend fun mute(
-                            id: String,
-                            appId: String,
-                            sentAt: Long,
-                        ) = this@AndroidMirroringPlatform.mute(id, sentAt, { packages[appId] }, mute, changed)
-
-                        override suspend fun call(
-                            path: String,
-                            body: JSONObject?,
-                        ) = PairingReceiverClient(enrolled.origin)
-                            .call(path, body, HELD_READ_TIMEOUT_MILLIS) { collectsTexts() && identities.current() }
-                            .also { handling.acquire(HANDLING_MILLIS) }
-                    },
-                ).collect(after)
-            } finally {
-                // The sync a dismissal or a mute starts keeps the lock, at most until it times out; otherwise the work is done.
-                val settled = synchronized(publicationLock) { (dismissedAfter.values + mutedAfter.values).all { syncedObservation > it } }
-                if (settled) handling.release()
+            override fun receive(text: ReceivedText) {
+                // One lock with the save, so turning mirroring off can't erase the text before it shows.
+                synchronized(publicationLock) {
+                    changeReceivedTexts { it.add(text) }
+                    // Read now: the held request may have waited since before the browser got its name.
+                    receivedTextNotifications.show(text, this@AndroidMirroringPlatform.pairedBrowsers()[text.browserId])
+                }
+                received()
             }
+
+            override fun synced() = runCatching { NotificationPublication.synced(checkpoints.read()) }.getOrNull()
+
+            override fun remove(
+                record: String,
+                shown: NotificationPublication.Reference,
+            ): Boolean {
+                val pushedText = PushedTexts(pushedTextStore).current().any { it.id == record }
+                if (pushedText) changePushedTexts { it.remove(record) }
+                return pushedText || cancelNotification(record, shown)
+            }
+
+            override fun installed(appId: String) = packages[appId]
+
+            override suspend fun call(
+                path: String,
+                body: JSONObject?,
+            ) = PairingReceiverClient(enrolled.origin)
+                .call(path, body, HELD_READ_TIMEOUT_MILLIS) { collectsRequests() && identities.current() }
+                .also { handling.acquire(HANDLING_MILLIS) }
+
+            // Not called while a sync that a dismissal or a mute started is under way: that keeps the lock until it times out.
+            override fun nothingAwaitsSync() = handling.release()
         }
+    }
 
     fun pushText(
         text: String,
@@ -537,7 +443,6 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
     private fun observe(filter: MirroringFilter): MirroringObservation {
         check(enabled && resetFinished() && hasAccess())
         val identities = opaqueIdentities()
-        synchronized(publicationLock) { observations++ }
         val listener = listener ?: error("Listener disconnected")
         val active = listener.activeNotifications ?: error("Listener disconnected")
         val rankings = listener.currentRanking
@@ -627,9 +532,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
         withContext(Dispatchers.IO) {
             val ports = publicationPorts()
             try {
-                SnapshotPublisher(ports).publish(records, state, omitted, (pairing as? ReceiverPairing)?.session, isCurrent).also {
-                    if (state == "synced") synchronized(publicationLock) { syncedObservation = observations }
-                }
+                SnapshotPublisher(ports).publish(records, state, omitted, (pairing as? ReceiverPairing)?.session, isCurrent)
             } catch (exception: ReceiverOperationRejected) {
                 // Read again: the owner may have approved the browser while this ran.
                 val awaitsBrowser =

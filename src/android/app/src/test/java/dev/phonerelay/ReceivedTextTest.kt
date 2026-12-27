@@ -131,8 +131,11 @@ class ReceivedTextTest {
         val header = JWEHeader.Builder(JWEAlgorithm.DIR, EncryptionMethod.A256GCM).keyID(browserId).build()
         waiting[id] =
             browserId to JWEObject(header, Payload(content.toString())).apply { encrypt(DirectEncrypter(key(browserId))) }.serialize()
-        runBlocking { platform.collectTexts(null, mute = {}) {} }
+        collect()
     }
+
+    private fun collect() =
+        BrowserRequests(carriedOutMutes(context), newPorts = { platform.browserRequestPorts {} }, turnOff = {}, sync = {}).collectOnce()
 
     private fun listed() = runBlocking { platform.receivedTexts().map { it.text } }
 
@@ -222,7 +225,7 @@ class ReceivedTextTest {
             assertTrue(store.read().toString().contains("Old words"))
         }
         keepOldText()
-        runBlocking { platform.collectTexts(null, mute = {}) {} }
+        collect()
         assertFalse(store.read().toString().contains("Old words"))
 
         keepOldText()

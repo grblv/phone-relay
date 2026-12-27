@@ -22,7 +22,7 @@ nice -n 15 ionice -c 3 src/android/gradlew -p src/android \
   --tests dev.phonerelay.SilentNotificationPublicationTest \
   --tests dev.phonerelay.RichNotificationPublicationTest \
   --tests dev.phonerelay.BoundedNotificationPublicationTest \
-  --tests dev.phonerelay.TextCollectorTest
+  --tests dev.phonerelay.BrowserRequestsTest
 
 for file in "$run"/{notification,silent,rich,text-opened}.json \
   "$run"/bounded/{keys,native-evidence,revocation-1,revocation-2}.json \
