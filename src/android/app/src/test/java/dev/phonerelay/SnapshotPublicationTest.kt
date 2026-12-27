@@ -8,6 +8,8 @@ import android.content.ComponentName
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.os.BadParcelableException
+import android.os.Build
+import android.os.Bundle
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
@@ -41,6 +43,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowSystemClock
+import org.robolectric.util.ReflectionHelpers
 import java.io.IOException
 import java.time.Duration
 import javax.crypto.Mac
@@ -426,6 +429,25 @@ class SnapshotPublicationTest {
         val observed = runBlocking { platform.activeNotifications(MirroringFilter(emptySet(), false)) }
         assertEquals(listOf("Ana"), observed.records.map { it.title })
         assertEquals(1, observed.omitted)
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun aCastCardIsLeftOutFromAndroid13WithoutBeingCountedAsMissing() {
+        platform.enabled = true
+        post(1) { setContentTitle("Security alert") }
+        post(2) { addExtras(Bundle().apply { putCharSequence("android.mediaRemoteDevice", "Living room TV") }) }
+        assertEquals(2, sync(NotificationMirroring(platform)).size)
+        // The fake receiver works with one Android version per class, so only the reported version changes.
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 33)
+        val observed =
+            try {
+                runBlocking { platform.activeNotifications(MirroringFilter(emptySet(), false)) }
+            } finally {
+                ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 28)
+            }
+        assertEquals(listOf("Security alert"), observed.records.map { it.title })
+        assertEquals(0, observed.omitted)
     }
 
     @Test

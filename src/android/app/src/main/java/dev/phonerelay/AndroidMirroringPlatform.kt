@@ -452,7 +452,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                 val ranking = Ranking()
                 val importance = if (rankings?.getRanking(it.key, ranking) == true) ranking.importance else null
                 it.user == android.os.Process.myUserHandle() && filter.includes(it.packageName, importance) &&
-                    !receivedTextNotifications.owns(it)
+                    !receivedTextNotifications.owns(it) && !isCastCard(it)
             }
         val records =
             personal.asSequence()
@@ -464,6 +464,17 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                 .mapNotNull { source(it, identities, redactedText) }.take(200).toList()
         return MirroringObservation(records, maxOf(0, personal.size - records.size))
     }
+
+    /**
+     * The controls Google Play services posts for media playing on another device. They have no text: Android shows
+     * the song from the media session. Older versions than 13 are left alone: there, this could be the read that
+     * fails for a notification that can't be read, and source() would no longer count it as missing.
+     * shortcut: the key is Android's EXTRA_MEDIA_REMOTE_DEVICE, which isn't in the public SDK; recheck it on each new Android version.
+     */
+    private fun isCastCard(notification: StatusBarNotification): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            // One notification's extras must not stop the others from syncing.
+            runCatching { notification.notification.extras.containsKey("android.mediaRemoteDevice") }.getOrDefault(false)
 
     /** Null when the notification's content can't be read: its app may have put anything in it, and the others still sync. */
     private fun source(

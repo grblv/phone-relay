@@ -10,7 +10,7 @@ Mirror a personal phone's notifications to paired browsers on a private web inte
 A representation of a phone notification in the last-synchronized notification snapshot, updated or removed when phone changes are synchronized. It represents a notification, not an individual message or a historical arrival.
 
 **Eligible notification**:
-An active phone notification permitted by the owner's current app selection and silent-notification setting. Eligibility does not guarantee inclusion in the bounded notification snapshot.
+An active phone notification permitted by the owner's current app selection and silent-notification setting. The controls Google Play services posts while media is cast to another device are not eligible. Eligibility does not guarantee inclusion in the bounded notification snapshot.
 
 **Muted app**:
 An app the owner has turned off for mirroring, on the phone or from a paired browser. None of its notifications are eligible, so every browser stops listing them, while the phone still shows and sounds them as usual. Only the phone can turn it back on.
