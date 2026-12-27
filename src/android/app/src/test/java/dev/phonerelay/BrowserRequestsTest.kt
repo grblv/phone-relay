@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
 
-/** Collects as a phone that is not in use does: once, without waiting for more. */
+/** Collects as a phone that is not in use does: without waiting for more. */
 internal fun BrowserRequests.collectOnce() {
     var failed: Exception? = null
     runBlocking { watch(inUse = { false }, pause = {}, collected = { failed = it }) }
@@ -68,6 +68,9 @@ class BrowserRequestsTest {
     private val off = mutableSetOf<String>()
     private var onTurnOff: suspend () -> Unit = {}
 
+    /** The dismissals and mutes the receiver still had each time the module said that nothing is left to acknowledge. */
+    private val leftAtTheEnd = mutableListOf<Set<String>>()
+
     /** How many syncs were asked for. */
     private var asked = 0
 
@@ -102,7 +105,9 @@ class BrowserRequestsTest {
 
             override fun installed(appId: String) = apps[appId]
 
-            override fun nothingAwaitsSync() {}
+            override fun nothingToAcknowledge() {
+                leftAtTheEnd.add(dismissals.keys + mutes.keys)
+            }
 
             override fun receive(text: ReceivedText) {
                 received.add(text)
@@ -137,6 +142,18 @@ class BrowserRequestsTest {
                         ).put("dismissals", JSONArray(dismissals.values)).put("mutes", JSONArray(mutes.values))
                     }
                 }
+            }
+        }
+
+    /** Has a sync accepted while each acknowledgement is under way. */
+    private val syncsWhileAcknowledging =
+        object : BrowserRequestPorts by phone {
+            override suspend fun call(
+                path: String,
+                body: JSONObject?,
+            ): JSONObject {
+                if (path.endsWith("/collected")) sync()
+                return phone.call(path, body)
             }
         }
 
@@ -283,6 +300,30 @@ class BrowserRequestsTest {
         watch(usedFor = 4)
         assertEquals(listOf(null, "v1", "v1", null), askedAfter)
         assertEquals(emptySet<String>(), mutes.keys)
+    }
+
+    @Test
+    fun whatASyncSettlesWhileARequestIsHeldStillHasToBeAcknowledged() {
+        dismissal("d")
+        mute("m")
+        onList = {
+            if (it == 2) {
+                sync()
+                awaitCancellation()
+            }
+            "v1"
+        }
+        watch(usedFor = 3)
+        assertEquals(listOf(emptySet<String>()), leftAtTheEnd)
+    }
+
+    @Test
+    fun whatASyncSettlesWhileACollectionEndsStillHasToBeAcknowledged() {
+        send("a")
+        dismissal("d")
+        ports = syncsWhileAcknowledging
+        watch(usedFor = 2)
+        assertEquals(listOf(emptySet<String>()), leftAtTheEnd)
     }
 
     @Test
@@ -570,6 +611,92 @@ class BrowserRequestsTest {
         }
         assertEquals(listOf("chat"), removed)
         assertEquals(setOf("d"), dismissals.keys)
+    }
+
+    @Test
+    fun aDismissalThatHasToWaitStillHasToBeAcknowledged() {
+        for (known in listOf(null, listing("signed"))) {
+            dismissal("d")
+            synced = known
+            onRemove = { false }
+            leftAtTheEnd.clear()
+            askedAfter.clear()
+            watch(usedFor = 2) { sync() }
+            assertEquals("$known", listOf(emptySet<String>()), leftAtTheEnd)
+        }
+    }
+
+    @Test
+    fun aDismissalThatASyncAlreadyRunningSettlesLeavesNothingToAcknowledge() {
+        dismissal("d")
+        onRemove = {
+            browserRequests.syncStarted()
+            false
+        }
+        watch(usedFor = 2) {
+            synced = emptyMap()
+            browserRequests.syncAccepted()
+        }
+        assertEquals(listOf(emptySet<String>()), leftAtTheEnd)
+    }
+
+    @Test
+    fun aDismissalThatHasToWaitAsksForOneSyncUntilOneIsAccepted() {
+        dismissal("d")
+        onRemove = { false }
+        collect()
+        collect()
+        assertEquals(1, asked)
+        // It is still tried again each time, and once it is carried out, that takes another sync to show.
+        onRemove = { true }
+        collect()
+        assertEquals(listOf("chat"), removed)
+        assertEquals(2, asked)
+    }
+
+    @Test
+    fun aPhoneThatDoesNotWaitStillAcknowledgesWhatASyncSettledMeanwhile() {
+        send("a")
+        dismissal("d")
+        ports = syncsWhileAcknowledging
+        watch(usedFor = 0)
+        assertEquals(emptySet<String>(), dismissals.keys)
+        assertEquals(listOf<String?>(null, null), askedAfter)
+    }
+
+    @Test
+    fun aPhoneThatDoesNotWaitTriesAgainWhenAnAcknowledgementFailedButASyncWasAccepted() {
+        send("a")
+        dismissal("d")
+        ports = syncsWhileAcknowledging
+        onList = {
+            acknowledge = it == 2
+            "v1"
+        }
+        watch(usedFor = 0, failures = 1)
+        assertEquals(emptySet<String>(), dismissals.keys)
+        assertEquals(listOf<String?>(null, null), askedAfter)
+    }
+
+    @Test
+    fun aDismissalThatHasToWaitAsksForASyncOfItsOwnAlsoForTheSameNotification() {
+        dismissal("d")
+        onRemove = { false }
+        collect()
+        dismissal("another")
+        collect()
+        collect()
+        assertEquals(2, asked)
+    }
+
+    @Test
+    fun anOutdatedDismissalDoesNotEndTheWaitOfAnotherForTheSameNotification() {
+        dismissal("d")
+        dismissal("outdated") { put("hash", "0".repeat(64)) }
+        onRemove = { false }
+        collect()
+        assertEquals(setOf("d"), dismissals.keys)
+        assertEquals(emptyList<Set<String>>(), leftAtTheEnd)
     }
 
     @Test

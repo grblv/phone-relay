@@ -11,6 +11,11 @@
 - A phone the receiver no longer recognizes gets one notification about it, not one a day.
 - On Android 13, setup now leads to **Allow restricted settings** through Android's app list. It
   used to open app info directly, where Android 13 leaves that menu out.
+- After you dismiss a notification or mute an app in the dashboard, the phone stays awake until it has
+  confirmed that to the receiver, for up to 10 seconds. It could go back to sleep just before.
+- The phone no longer asks the receiver over and over about a dismissal it can't carry out yet. That
+  could happen with **Sync only while unlocked** on, after the screen went off and before the phone
+  locked.
 - Casting to a TV no longer lists a Google Play services notification that says **Content
   unavailable**. The controls for casting are left out.
 

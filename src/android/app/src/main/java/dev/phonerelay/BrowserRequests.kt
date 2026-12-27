@@ -54,8 +54,11 @@ interface BrowserRequestPorts {
         body: JSONObject? = null,
     ): JSONObject
 
-    /** This collection is over, and nothing this process removed or turned off still waits for a sync. */
-    fun nothingAwaitsSync()
+    /**
+     * This collection is over, and a sync accepted before it began covers every dismissal and mute that asked for one. So
+     * nothing is left to acknowledge, unless this collection failed or was cut off.
+     */
+    fun nothingToAcknowledge()
 }
 
 /**
@@ -93,6 +96,9 @@ class BrowserRequests(
     /** Each record this process dismissed and has not settled yet, with [started] at that time. */
     private val dismissedAfter = mutableMapOf<String, Long>()
 
+    /** The dismissals that couldn't be carried out at once, by ID, each with [started] when it asked for a sync. */
+    private val waitingAfter = mutableMapOf<String, Long>()
+
     /** The mutes this process carried out or found carried out, by ID, each with [started] at that time. */
     private val mutedAfter = mutableMapOf<String, Long>()
 
@@ -113,7 +119,8 @@ class BrowserRequests(
      *
      * Something on the list may have to wait for this phone's next sync, and a request held for long may have lost its
      * connection without the phone noticing. So a sync the receiver accepts ends the held request when either applies and
-     * asks again.
+     * asks again. A phone that may not wait still collects once more when a sync accepted during the last collection may settle
+     * something on the list.
      */
     suspend fun watch(
         inUse: () -> Boolean,
@@ -133,7 +140,7 @@ class BrowserRequests(
             val wait =
                 try {
                     coroutineScope {
-                        val request = async { collect(seen?.version) }
+                        val request = async { collect(seen?.version, syncs) }
                         val replacement =
                             async { accepted.first { it > syncs && (awaitsSync() || elapsed() - asked >= REPLACE_AFTER_MILLIS) } }
                         select {
@@ -155,18 +162,27 @@ class BrowserRequests(
                     RETRY_MILLIS
                 }
             if (wait > 0 && inUse()) pause(wait)
-        } while (inUse())
+            // After a failure nobody knows what is on the list.
+        } while (inUse() || seen?.awaitsSync != false && accepted.value > syncs)
     }
 
-    /** Passing the last [Collected.version] as [after] makes the receiver answer only once something changed. */
-    private suspend fun collect(after: String?): Collected =
+    /**
+     * Passing the last [Collected.version] as [after] makes the receiver answer only once something changed. [syncs] is
+     * [accepted] from before this collection. What only a later sync settled counts as not acknowledged yet, because this
+     * collection may already have passed it by.
+     */
+    private suspend fun collect(
+        after: String?,
+        syncs: Long,
+    ): Collected =
         withContext(Dispatchers.IO) {
             val ports = newPorts()
             try {
                 Collector(ports).collect(after)
             } finally {
-                val settled = synchronized(lock) { (dismissedAfter.values + mutedAfter.values).all { accepted.value > it } }
-                if (settled) ports.nothingAwaitsSync()
+                val settledBefore =
+                    synchronized(lock) { (dismissedAfter.values + waitingAfter.values + mutedAfter.values).all { syncs > it } }
+                if (settledBefore) ports.nothingToAcknowledge()
             }
         }
 
@@ -206,7 +222,8 @@ class BrowserRequests(
             }
             for (entry in left("dismissals")) {
                 val (record, revision, hash) = dismissal(entry, installation) ?: continue
-                if (dismiss(record, revision, hash)) saved.put(entry.getString("id")) else awaitsSync = true
+                val id = entry.getString("id")
+                if (dismiss(id, record, revision, hash)) saved.put(id) else awaitsSync = true
             }
             for (entry in left("mutes")) {
                 val id = entry.getString("id")
@@ -227,6 +244,7 @@ class BrowserRequests(
          * True once the dismissal is settled.
          */
         private fun dismiss(
+            id: String,
             record: String,
             revision: Long,
             hash: String?,
@@ -237,13 +255,25 @@ class BrowserRequests(
                 val settled = dismissedAfter.settled(record)
                 // A sync since the dismissal still has the record when its app posted it again unchanged, or Android refused.
                 if (shown == null || settled == true) {
-                    synchronized(lock) { dismissedAfter.remove(record) }
+                    synchronized(lock) {
+                        dismissedAfter.remove(record)
+                        waitingAfter.remove(id)
+                    }
                     return true
                 }
                 if (settled == false) return false
-                if (ports.remove(record, shown)) dismissedAfter.note(record)
+                if (ports.remove(record, shown)) {
+                    dismissedAfter.note(record)
+                    sync()
+                    return false
+                }
             }
-            sync()
+            // Asks only once until a sync is accepted: the app collects again after each attempt to sync, also a failed one, and
+            // that collection would ask again.
+            if (waitingAfter.settled(id) != false) {
+                waitingAfter.note(id)
+                sync()
+            }
             return false
         }
 

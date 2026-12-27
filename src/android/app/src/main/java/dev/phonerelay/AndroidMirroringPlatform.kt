@@ -259,7 +259,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                     !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
             )
 
-    /** Keeps the processor up while a response from the receiver is handled on a locked phone. */
+    /** Keeps a locked phone's processor up while a response is handled, and until a dismissal or a mute in it is acknowledged. */
     private val handling by lazy {
         context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PhoneRelay:browsers")
             .apply { setReferenceCounted(false) }
@@ -351,8 +351,9 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
                 .call(path, body, HELD_READ_TIMEOUT_MILLIS) { collectsRequests() && identities.current() }
                 .also { handling.acquire(HANDLING_MILLIS) }
 
-            // Not called while a sync that a dismissal or a mute started is under way: that keeps the lock until it times out.
-            override fun nothingAwaitsSync() = handling.release()
+            // Not called while a dismissal or a mute still waits for the sync it asked for. The lock then lasts until a later
+            // collection could acknowledge it, or until it times out.
+            override fun nothingToAcknowledge() = handling.release()
         }
     }
 
@@ -607,7 +608,7 @@ class AndroidMirroringPlatform(private val context: Context) : MirroringPlatform
 /** The receiver holds the listing for up to 10 minutes; the margin covers a slow answer. */
 private const val HELD_READ_TIMEOUT_MILLIS = 10 * 60_000 + 30_000
 
-/** Handling a listing takes a few seconds, with the sync a dismissal or a mute starts. */
+/** Covers handling a listing, the sync a dismissal or a mute starts, the pause before the next request and the acknowledgement. */
 private const val HANDLING_MILLIS = 10_000L
 
 enum class UnlockedOnlyChoice { NOT_ENROLLED, CHOOSABLE, FIXED_ON }

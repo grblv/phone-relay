@@ -510,6 +510,10 @@ class SnapshotPublicationTest {
         val listener = platform.listener
         platform.listener = null
         assertFalse(dismiss(record))
+        val lock = ShadowPowerManager.getLatestWakeLock()!!
+        assertTrue(lock.isHeld)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(11))
+        assertFalse(lock.isHeld)
         ShadowSystemClock.advanceBy(Duration.ofMinutes(5))
         assertFalse(dismiss(record))
         platform.listener = listener
@@ -535,7 +539,21 @@ class SnapshotPublicationTest {
 
     @Test
     @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
-    fun theProcessorStaysAwakeUntilTheSyncADismissalStartedIsReflected() {
+    fun aDismissalThatNoSyncFollowsKeepsTheProcessorAwakeForTenSeconds() {
+        platform.enabled = true
+        post(1) { setContentTitle("Ana") }
+        leaveDismissal(sync(mirroring()).single(), 8)
+        collect()
+        val lock = ShadowPowerManager.getLatestWakeLock()!!
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(9))
+        assertTrue(lock.isHeld)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+        assertFalse(lock.isHeld)
+    }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun theProcessorStaysAwakeUntilADismissalIsAcknowledged() {
         platform.enabled = true
         post(1) { setContentTitle("Ana") }
         val mirror = mirroring()
@@ -563,12 +581,6 @@ class SnapshotPublicationTest {
         platform = runtime.platform
         platform.listener = listener
         platform.enabled = true
-
-        fun pass(seconds: Int) =
-            repeat(seconds) {
-                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
-                Thread.sleep(20)
-            }
 
         fun passUntil(done: () -> Boolean) = repeat(500) { if (!done()) pass(1) }
         post(1) { setContentTitle("Ana") }
@@ -765,6 +777,48 @@ class SnapshotPublicationTest {
         assertEquals(1, context.getSystemService(NotificationManager::class.java).activeNotifications.size)
         platform.enabled = false
     }
+
+    @Test
+    @Config(sdk = [28], shadows = [MirroringTestNotificationsTest.ListenerWithoutRanking::class])
+    fun aDismissalThatWaitsForTheListenerIsNotCollectedOverAndOver() {
+        runCatching { WorkManager.initialize(context, Configuration.Builder().build()) }
+        shadowOf(context).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        val listener = platform.listener
+        val runtime = MirroringRuntime.get(context)
+        platform = runtime.platform
+        platform.listener = listener
+        platform.enabled = true
+
+        post(1) { setContentTitle("Ana") }
+
+        fun collections() = receiver.requests.toList().count { it == "/api/mirroring/texts" }
+
+        fun passUntil(done: () -> Boolean) = repeat(500) { if (!done()) pass(1) }
+        // The screen is off and the phone not locked yet: it collects after each attempt to sync, but doesn't wait for more.
+        platform.syncOnlyWhileUnlocked = true
+        phone(interactive = false, locked = false)
+        runtime.changed()
+        passUntil { runtime.mirror.status.value.readiness == MirroringReadiness.SYNCED && collections() > 0 }
+        pass(5)
+        val record = verified(receiver.snapshots.single()).getJSONArray("records").getJSONObject(0).getString("id")
+        platform.listener = null
+        leaveDismissal(record, 8)
+        receiver.requests.clear()
+        runtime.changed()
+        // Once for the change, and once for the sync that the dismissal asked for, which can't run without the listener.
+        passUntil { collections() == 2 }
+        pass(30)
+        assertEquals(2, collections())
+        assertEquals(setOf("dismissal"), receiver.dismissals.keys)
+        platform.enabled = false
+    }
+
+    /** Lets the app run for [seconds] of its own time. */
+    private fun pass(seconds: Int) =
+        repeat(seconds) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            Thread.sleep(20)
+        }
 
     /** The phone's screen and lock, as Android reports them. */
     private fun phone(
