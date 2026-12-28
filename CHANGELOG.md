@@ -16,6 +16,8 @@
 - The phone no longer asks the receiver over and over about a dismissal it can't carry out yet. That
   could happen with **Sync only while unlocked** on, after the screen went off and before the phone
   locked.
+- Dismissing a notification in the dashboard no longer leaves it on the phone when an earlier dismissal of
+  it had expired while the phone was offline. You had to dismiss it twice.
 - Casting to a TV no longer lists a Google Play services notification that says **Content
   unavailable**. The controls for casting are left out.
 

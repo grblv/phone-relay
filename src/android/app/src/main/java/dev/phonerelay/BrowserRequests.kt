@@ -93,7 +93,10 @@ class BrowserRequests(
     private var started = 0L
     private val accepted = MutableStateFlow(0L)
 
-    /** Each record this process dismissed and has not settled yet, with [started] at that time. */
+    /**
+     * The dismissals this process carried out, by ID, each with [started] at that time. If they were noted by record, one
+     * that is never listed again would settle the next dismissal of that record.
+     */
     private val dismissedAfter = mutableMapOf<String, Long>()
 
     /** The dismissals that couldn't be carried out at once, by ID, each with [started] when it asked for a sync. */
@@ -252,18 +255,19 @@ class BrowserRequests(
             val synced = ports.synced()
             if (synced != null) {
                 val shown = synced[record]?.takeIf { it.revision == revision && (hash == null || it.hash == hash) }
-                val settled = dismissedAfter.settled(record)
+                val settled = dismissedAfter.settled(id)
                 // A sync since the dismissal still has the record when its app posted it again unchanged, or Android refused.
                 if (shown == null || settled == true) {
                     synchronized(lock) {
-                        dismissedAfter.remove(record)
                         waitingAfter.remove(id)
+                        // If the record is still there and the acknowledgement gets lost, this keeps it from being removed again.
+                        if (shown == null) dismissedAfter.remove(id)
                     }
                     return true
                 }
                 if (settled == false) return false
                 if (ports.remove(record, shown)) {
-                    dismissedAfter.note(record)
+                    dismissedAfter.note(id)
                     sync()
                     return false
                 }

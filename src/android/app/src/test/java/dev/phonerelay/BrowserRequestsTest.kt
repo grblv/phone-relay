@@ -719,6 +719,76 @@ class BrowserRequestsTest {
     }
 
     @Test
+    fun aDismissalThatIsNeverListedAgainDoesNotSettleTheNextOneForTheSameNotification() {
+        dismissal("d")
+        collect()
+        // The phone was offline until the receiver dropped it, and then the app posted the notification again.
+        dismissals.clear()
+        sync(listing("signed"))
+        dismissal("another")
+        collect()
+        assertEquals(listOf("chat", "chat"), removed)
+        assertEquals(setOf("another"), dismissals.keys)
+        sync()
+        collect()
+        assertEquals(emptySet<String>(), dismissals.keys)
+    }
+
+    @Test
+    fun aDismissalListedAgainAfterItWasSettledDoesNotRemoveTheNotificationAgain() {
+        dismissal("d")
+        collect()
+        sync(listing("signed"))
+        acknowledge = false
+        assertThrows(IOException::class.java) { collect() }
+        acknowledge = true
+        collect()
+        assertEquals(listOf("chat"), removed)
+        assertEquals(emptySet<String>(), dismissals.keys)
+    }
+
+    @Test
+    fun aDismissalCollectedDuringTheSyncThatSettlesItLeavesNothingToAcknowledge() {
+        dismissal("d")
+        collect()
+        browserRequests.syncStarted()
+        // Nobody knows which snapshot the receiver has until it answers.
+        synced = null
+        collect()
+        synced = listing("signed")
+        browserRequests.syncAccepted()
+        collect()
+        assertEquals(emptySet<String>(), dismissals.keys)
+        assertEquals(listOf(emptySet<String>()), leftAtTheEnd)
+    }
+
+    @Test
+    fun anOutdatedDismissalDoesNotMakeThePhoneForgetWhatAnotherRemoved() {
+        dismissal("d")
+        dismissal("outdated") { put("hash", "0".repeat(64)) }
+        collect()
+        assertEquals(emptyList<Set<String>>(), leftAtTheEnd)
+        collect()
+        assertEquals(listOf("chat"), removed)
+        assertEquals(1, asked)
+        assertEquals(setOf("d"), dismissals.keys)
+    }
+
+    @Test
+    fun dismissalsOfTheSameNotificationFromTwoBrowsersAreBothSettledByASync() {
+        dismissal("d")
+        dismissal("other-browser", browserId = "desktop", key = keys.getValue("desktop"))
+        collect()
+        collect()
+        assertEquals(setOf("d", "other-browser"), dismissals.keys)
+        assertEquals("each asks for a sync, once", 2, asked)
+        sync()
+        collect()
+        assertEquals(emptySet<String>(), dismissals.keys)
+        assertEquals(listOf(emptySet<String>()), leftAtTheEnd)
+    }
+
+    @Test
     fun aSyncThatReadTheNotificationsWhileADismissalRemovedOneDoesNotSettleIt() {
         dismissal("d")
         onRemove = {
