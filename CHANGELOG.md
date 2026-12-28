@@ -18,6 +18,8 @@
   locked.
 - Dismissing a notification in the dashboard no longer leaves it on the phone when an earlier dismissal of
   it had expired while the phone was offline. You had to dismiss it twice.
+- An app you turn on again right after muting it in the dashboard stays on. With **Sync only while
+  unlocked** on, turning the screen off and on at that moment could mute it a second time.
 - Casting to a TV no longer lists a Google Play services notification that says **Content
   unavailable**. The controls for casting are left out.
 

@@ -7,10 +7,12 @@ import com.nimbusds.jose.JWEObject
 import com.nimbusds.jose.Payload
 import com.nimbusds.jose.crypto.DirectEncrypter
 import com.nimbusds.jose.util.Base64URL
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -988,6 +990,37 @@ class BrowserRequestsTest {
         off.clear()
         collect()
         assertEquals(emptySet<String>(), off)
+    }
+
+    @Test
+    fun anAppTurnedOnAgainStaysOnWhenTheNextCollectionStartsWhileItsMuteIsBeingCarriedOut() {
+        mute("m")
+        runBlocking {
+            withTimeout(5_000) {
+                val turningOff = CompletableDeferred<Unit>()
+                val finish = CompletableDeferred<Unit>()
+                onTurnOff = {
+                    turningOff.complete(Unit)
+                    finish.await()
+                }
+
+                fun collecting() = launch { browserRequests.watch(inUse = { false }, pause = {}, collected = {}) }
+                val cutOff = collecting()
+                turningOff.await()
+                // The screen turns off, with Sync only while unlocked on, and the owner turns the app on again.
+                cutOff.cancel()
+                off.clear()
+                val next = collecting()
+                withTimeoutOrNull(200) { next.join() }
+                finish.complete(Unit)
+                joinAll(cutOff, next)
+            }
+        }
+        assertEquals(emptySet<String>(), off)
+        assertEquals(1, asked)
+        sync()
+        collect()
+        assertEquals(emptySet<String>(), mutes.keys)
     }
 
     @Test

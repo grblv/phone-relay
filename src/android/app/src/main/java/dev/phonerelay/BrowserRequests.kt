@@ -16,6 +16,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -104,6 +106,9 @@ class BrowserRequests(
 
     /** The mutes this process carried out or found carried out, by ID, each with [started] at that time. */
     private val mutedAfter = mutableMapOf<String, Long>()
+
+    /** Held from the check whether a mute was carried out until that is saved: a collection cut off meanwhile still finishes it. */
+    private val muting = Mutex()
 
     /** A sync is about to read what the phone shows. Syncs run one at a time. */
     fun syncStarted() {
@@ -286,20 +291,21 @@ class BrowserRequests(
             id: String,
             appId: String,
             sentAt: Long,
-        ): Boolean {
-            mutedAfter.settled(id)?.let { return it }
-            // A restart loses whether a sync since the mute was accepted, so one already carried out waits for the next.
-            val packageName = if (id in carriedOutMutes) null else ports.installed(appId)
-            // The screen turning off can cancel this. Cut off halfway, it would turn the app off a second time later.
-            withContext(NonCancellable) {
-                packageName?.let { turnOff(it) }
-                // Before the rest, so that the next collection tries a failed save again.
-                rememberMute(id, sentAt)
-                mutedAfter.note(id)
-                sync()
+        ): Boolean =
+            muting.withLock {
+                mutedAfter.settled(id)?.let { return it }
+                // A restart loses whether a sync since the mute was accepted, so one already carried out waits for the next.
+                val packageName = if (id in carriedOutMutes) null else ports.installed(appId)
+                // The screen turning off can cancel this. Cut off halfway, it would turn the app off a second time later.
+                withContext(NonCancellable) {
+                    packageName?.let { turnOff(it) }
+                    // Before the rest, so that the next collection tries a failed save again.
+                    rememberMute(id, sentAt)
+                    mutedAfter.note(id)
+                    sync()
+                }
+                false
             }
-            return false
-        }
 
         /** Also forgets the mutes so old that the phone refuses them anyway. */
         private fun rememberMute(
